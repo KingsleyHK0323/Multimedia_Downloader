@@ -9,7 +9,8 @@ const full = owner + '/' + repo, target = 'Multimedia_Downloader_Website';
 const temp = 'automation/protected-workflows', marker = '<!-- automation-website-candidate:v1 -->';
 const source = 'a'.repeat(40), B = 'b'.repeat(40), H = 'c'.repeat(40);
 const bt = 'd'.repeat(40), ht = 'e'.repeat(40), gh = 'f'.repeat(40);
-const ciBlob = '7f8b062f29ee5286ef88c5f5ca4c7c73c5e8dc29';
+// OpenAI-Codex: fixture the independently verified protected website CI blob.
+const ciBlob = 'c4af3ee7f09ed98f1473fa3a3e798b45d8ed8932';
 const now = Date.parse('2026-11-22T12:00:00Z');
 const bot = { id: 359694872, login: 'kingsley-multimedia-automation[bot]', type: 'Bot' };
 const ownerUser = { id: 157894869, login: 'KingsleyHK0323', type: 'User' };
