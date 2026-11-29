@@ -53,6 +53,8 @@ function harness(options = {}) {
   };
   state.pr = {
     number: 12, state: 'open', user: bot, draft: false, auto_merge: null, labels: [],
+    title: 'chore: update scheduled CI health report',
+    body: 'Updates the scheduled CI health report from https://github.com/' + full + '/actions/runs/100.\n\nOpenAI-Codex_health_release_architecture',
     changed_files: 1, head: { ref: branch, sha: head, repo: { id: repositoryId, full_name: full } },
     base: { ref: 'Source_Code', sha: base, repo: { id: repositoryId, full_name: full } },
     html_url: 'https://github.com/' + full + '/pull/12',
@@ -222,6 +224,22 @@ test('advances only Source_Code from the tested base to the exact health head', 
     [{ name: 'refs/heads/Source_Code', beforeOid: base, afterOid: head, force: false }]);
   assert.equal(h.state.source, head);
   assert.equal(h.state.temp, head);
+});
+
+// OpenAI-Codex: keep formatter and health PR work sequential on the shared branch.
+test('defers only a marked formatter PR occupying the shared temporary branch', async () => {
+  const formatter = harness();
+  formatter.state.pr.title = 'style: format changed Python files';
+  formatter.state.pr.body = '<!-- automation-format-cas-v1 -->\n\nFormats verified Python files with Black 25.1.0.\n\nOpenAI-Codex_format_architecture';
+  await formatter.invoke();
+  assert.deepEqual(formatter.state.writes, []);
+  assert.ok(formatter.state.notices.some((message) => message.includes('formatter PR #12')));
+
+  const unmarked = harness();
+  unmarked.state.pr.title = 'style: format changed Python files';
+  unmarked.state.pr.body = 'OpenAI-Codex_format_architecture';
+  await assert.rejects(unmarked.invoke(), /Health PR identity/);
+  assert.deepEqual(unmarked.state.writes, []);
 });
 
 test('rejects unsafe rules or an App bypass before a ref write', async () => {

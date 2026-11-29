@@ -160,6 +160,15 @@ jobs:
             const oid = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
             const positive = (value) => Number.isSafeInteger(value) && value > 0;
             const isBot = (user) => user?.id === botId && user.login === botLogin && user.type === 'Bot';
+            // OpenAI-Codex: defer health writes while the verified formatter PR uses the shared branch.
+            const isFormatterPr = (item, head) => item?.state === 'open' && isBot(item.user) &&
+              item.title === 'style: format changed Python files' && typeof item.body === 'string' &&
+              item.body.includes('<!-- automation-format-cas-v1 -->') &&
+              item.body.includes('OpenAI-Codex_format_architecture') &&
+              item.head?.repo?.id === repoId && item.head.repo.full_name === full &&
+              item.head.ref === branch && item.head.sha === head &&
+              item.base?.repo?.id === repoId && item.base.repo.full_name === full && item.base.ref === base &&
+              item.html_url === 'https://github.com/' + full + '/pull/' + item.number;
             if (owner + '/' + repo !== full || context.ref !== 'refs/heads/' + base ||
                 !process.env.APP_TOKEN || process.env.APP_SLUG !== 'kingsley-multimedia-automation' ||
                 !oid(process.env.WORKFLOW_SHA) ||
@@ -325,6 +334,8 @@ jobs:
             };
             const validatePr = async (item, head) => {
               if (!item || !positive(item.number) || item.state !== 'open' || !isBot(item.user) ||
+                  item.title !== 'chore: update scheduled CI health report' ||
+                  typeof item.body !== 'string' || !item.body.includes('OpenAI-Codex_health_release_architecture') ||
                   item.head?.repo?.id !== repoId || item.head.repo.full_name !== full ||
                   item.head.ref !== branch || item.head.sha !== head ||
                   item.base?.repo?.id !== repoId || item.base.repo.full_name !== full ||
@@ -383,7 +394,8 @@ jobs:
               const first = await openSnapshot(head);
               const second = await openSnapshot(head);
               const key = (item) => item ? [item.number, item.state, item.user?.id, item.head?.sha,
-                item.head?.repo?.id, item.base?.ref, item.base?.sha, item.base?.repo?.id] : null;
+                item.head?.repo?.id, item.base?.ref, item.base?.sha, item.base?.repo?.id,
+                item.title, item.body, item.html_url] : null;
               if (JSON.stringify(key(first)) !== JSON.stringify(key(second))) {
                 throw new Error('Temporary branch PR inventory changed.');
               }
@@ -436,6 +448,11 @@ jobs:
               if (oldBytes.equals(reportBytes)) {
                 // OpenAI-Codex: an unchanged report needs no access to the occupied branch.
                 core.info('CI health report unchanged; preserving the occupied temporary branch.');
+                return;
+              }
+              if (pr && isFormatterPr(pr, head)) {
+                core.info('Health report update deferred while formatter PR #' + pr.number +
+                  ' occupies the shared temporary branch.');
                 return;
               }
               await refusePreviouslyClosed();

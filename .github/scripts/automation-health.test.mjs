@@ -44,6 +44,8 @@ function harness(options = {}) {
   ];
   const makePr = () => ({
     number: 41, state: 'open', user: bot, draft: false, auto_merge: null, labels: [], changed_files: 1,
+    title: 'chore: update scheduled CI health report',
+    body: 'Updates the scheduled CI health report from https://github.com/' + full + '/actions/runs/123.\n\nOpenAI-Codex_health_release_architecture',
     head: { ref: branch, sha: state.ref, repo: { id: 1251103365, full_name: full } },
     base: { ref: 'Source_Code', sha: state.base, repo: { id: 1251103365, full_name: full } },
     html_url: 'https://github.com/' + full + '/pull/41',
@@ -220,6 +222,34 @@ test('leaves an occupied temporary branch alone when its health report is curren
     assert.match(h.state.notices.join(' '), /unchanged.*preserving/);
     if (humanPr) assert.equal(h.state.pr.user.login, 'human');
   }
+});
+
+// OpenAI-Codex: verify that the shared branch is reused sequentially for formatter and health PRs.
+test('waits for a marked formatter PR to release the shared branch before proposing a health report', async () => {
+  const h = harness({ ref: '9'.repeat(40) });
+  h.state.pr = h.makePr();
+  h.state.pr.title = 'style: format changed Python files';
+  h.state.pr.body = '<!-- automation-format-cas-v1 -->\n\nFormats verified Python files with Black 25.1.0.\n\nOpenAI-Codex_format_architecture';
+
+  await h.invoke();
+  assert.deepEqual(h.state.writes, []);
+  assert.equal(h.state.ref, '9'.repeat(40));
+  assert.match(h.state.notices.join(' '), /formatter PR #41.*shared temporary branch/);
+
+  const unmarked = harness({ ref: '8'.repeat(40) });
+  unmarked.state.pr = unmarked.makePr();
+  unmarked.state.pr.title = 'style: format changed Python files';
+  unmarked.state.pr.body = 'OpenAI-Codex_format_architecture';
+  await assert.rejects(unmarked.invoke());
+  assert.deepEqual(unmarked.state.writes, []);
+  assert.equal(unmarked.state.ref, '8'.repeat(40));
+
+  h.state.ref = null;
+  h.state.pr = null;
+  await h.invoke();
+  assert.equal(h.state.ref, candidate);
+  assert.equal(h.state.pr.title, 'chore: update scheduled CI health report');
+  assert.ok(h.state.writes.includes('pr'));
 });
 
 test('preserves an unknown occupied temporary ref and a branch used as PR base', async () => {

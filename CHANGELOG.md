@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+- Defer scheduled health writes while the shared automation branch carries a marked formatter PR; keep health PR validation strict. (OpenAI-Codex)
+
 - Keep AI keys in session memory, remove legacy stored copies when possible, and apply CSP and security headers to desktop and web responses. (OpenAI-Codex)
 
 - Link update notifications to the release tag shown and clarify the matching-checkout Termux web build steps. (OpenAI-Codex)
