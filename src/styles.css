@@ -218,6 +218,12 @@ h1, h2, h3, p { margin-top: 0; }
 @keyframes reveal { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
 
+/* OpenAI-Codex: keep resource copy full-width and stack its actions at constrained widths. */
+@media (max-width: 1240px) {
+  .source-callout { align-items: stretch; flex-direction: column; }
+  .source-callout .source-actions { width: 100%; }
+}
+
 @media (max-width: 800px) {
   .topbar { grid-template-columns: 1fr auto; min-height: 72px; }
   .topbar nav { grid-column: 1 / -1; grid-row: 2; justify-content: center; gap: clamp(20px, 8vw, 60px); padding: 0 0 14px; }
