@@ -77,6 +77,14 @@ jobs:
               throw new Error('The automation App or bot identity cannot be verified.');
             }
             const isBot = (user) => user?.id === 359694872 && user.login === bot && user.type === 'Bot';
+            // OpenAI-Codex: wait for the formatter's marked PR before reusing the shared temporary branch.
+            const isFormatterPr = (pr) => pr?.state === 'open' && isBot(pr.user) &&
+              pr.title === 'style: format changed Python files' && typeof pr.body === 'string' &&
+              pr.body.includes('<!-- automation-format-cas-v1 -->') &&
+              pr.body.includes('OpenAI-Codex_format_architecture') &&
+              branchPattern.test(pr.head?.ref || '') && pr.head?.repo?.id === repositoryId &&
+              pr.head.repo.full_name === fullName && pr.base?.ref === baseName &&
+              pr.base?.repo?.id === repositoryId && pr.base.repo.full_name === fullName;
             const blobSha = (bytes) => crypto.createHash('sha1')
               .update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
             const getRef = async (branch) => {
@@ -261,6 +269,8 @@ jobs:
               const pr = (await github.rest.pulls.get({ owner, repo, pull_number: number })).data;
               const base = await getRef(baseName);
               if (!pr || pr.number !== number || pr.state !== 'open' || !isBot(pr.user) ||
+                  pr.title !== 'chore: update scheduled CI health report' ||
+                  typeof pr.body !== 'string' || !pr.body.includes('OpenAI-Codex_health_release_architecture') ||
                   base !== process.env.WORKFLOW_SHA ||
                   pr.base?.repo?.id !== repositoryId || pr.base.repo.full_name !== fullName ||
                   pr.base?.ref !== baseName || pr.base?.sha !== base ||
@@ -388,6 +398,16 @@ jobs:
             if (!Array.isArray(open) || open.length > 1000) throw new Error('Open PR listing is incomplete.');
             const candidates = open.filter((pr) => isBot(pr?.user) && typeof pr.head?.ref === 'string' &&
               branchPattern.test(pr.head.ref) && pr.head?.repo?.full_name === fullName);
+            const formatterCandidates = candidates.filter(isFormatterPr);
+            if (formatterCandidates.length > 0) {
+              if (candidates.length !== 1 || !Number.isSafeInteger(formatterCandidates[0].number) ||
+                  formatterCandidates[0].number < 1) {
+                throw new Error('The shared temporary branch has ambiguous formatter PR associations.');
+              }
+              core.info('Waiting for formatter PR #' + formatterCandidates[0].number +
+                ' to release the shared temporary branch.');
+              return;
+            }
             if (candidates.length === 0) {
               core.info('No open App health PR is eligible.');
               return;
