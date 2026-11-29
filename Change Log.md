@@ -2,6 +2,7 @@
 
 ## 2026-11-29
 
+- Added the official app icon to the site header, simulated app chrome, and favicon; displayed the full official banner and aligned site colors with the desktop app and brand artwork. (OpenAI-Codex)
 - Stacked the resource callout and allowed its actions to wrap at constrained widths so the heading keeps its reading width. (OpenAI-Codex)
 - Defined the site as the project guide and resource entry point; added direct Releases and user manual links in all three locales. (OpenAI-Codex)
 - Updated the website package name and removed the stale app-version label from the homepage. (OpenAI-Codex)

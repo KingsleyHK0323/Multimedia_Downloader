@@ -11,7 +11,7 @@
       pageTitle: 'Multimedia Downloader — official project guide', homeLabel: 'Multimedia Downloader home', navigationLabel: 'Main navigation', projectIndexLabel: 'Project index',
       navProject: 'Project', navWorkflows: 'Workflows', navAbout: 'About', navResources: 'Resources', tryDemo: 'Try the demo', tryFlow: 'Try this flow',
       title: 'A field guide to\nMultimedia Downloader.', intro: 'Learn what the source-available app can do, then explore its workflows in a browser-only simulation before installing it.',
-      demoLabel: 'Interactive app preview', simulated: 'SIMULATION · LOCAL ONLY', fieldGuide: 'FIELD GUIDE', mediaTools: 'MEDIA TOOLS', sourceAvailable: 'Source available', inBrowser: 'IN THE BROWSER', localSimulation: 'LOCAL SIMULATION',
+      demoLabel: 'Interactive app preview', bannerAlt: 'Official Multimedia Downloader banner with the app icon, project name, and interface preview.', simulated: 'SIMULATION · LOCAL ONLY', fieldGuide: 'FIELD GUIDE', mediaTools: 'MEDIA TOOLS', sourceAvailable: 'Source available', inBrowser: 'IN THE BROWSER', localSimulation: 'LOCAL SIMULATION',
       tabDownload: 'Download', tabConvert: 'Convert', tabAssistant: 'AI assistant', urlLabel: 'Media URL', urlPlaceholder: 'Paste a video or audio link', formatLabel: 'Output format', startDownload: 'Run sample download', startConvert: 'Run sample conversion', askAssistant: 'Draft a plan',
       queueTitle: 'Activity', queueEmpty: 'Your next example will appear here.', sampleTitle: 'Example item', sampleDetail: 'Sample media · 1080p', ready: 'Ready to preview', running: 'Simulating task…', complete: 'Example complete', output: 'Example output',
       expand: 'Open full view', close: 'Close full view', demoNotice: 'This is a browser-only simulation. It does not contact media sites, download files, or convert media.',
@@ -32,7 +32,7 @@
       pageTitle: 'Multimedia Downloader — 官方專案指南', homeLabel: 'Multimedia Downloader 首頁', navigationLabel: '主要導覽', projectIndexLabel: '專案索引',
       navProject: '專案', navWorkflows: '工作流程', navAbout: '關於', navResources: '專案資源', tryDemo: '試用模擬 App', tryFlow: '試走此流程',
       title: 'Multimedia Downloader\n互動專案指南。', intro: '認識這款原始碼可得 App 的功能，再以瀏覽器模擬常見流程，無須先安裝。',
-      demoLabel: '互動式 App 預覽', simulated: '模擬操作 · 僅限本機', fieldGuide: '互動指南', mediaTools: '媒體工具', sourceAvailable: '原始碼可得', inBrowser: '瀏覽器示範', localSimulation: '本機模擬',
+      demoLabel: '互動式 App 預覽', bannerAlt: 'Multimedia Downloader 官方橫幅，顯示 App 圖示、專案名稱與介面預覽。', simulated: '模擬操作 · 僅限本機', fieldGuide: '互動指南', mediaTools: '媒體工具', sourceAvailable: '原始碼可得', inBrowser: '瀏覽器示範', localSimulation: '本機模擬',
       tabDownload: '下載', tabConvert: '轉檔', tabAssistant: 'AI 助理', urlLabel: '媒體網址', urlPlaceholder: '貼上影片或音訊連結', formatLabel: '輸出格式', startDownload: '執行模擬下載', startConvert: '執行模擬轉檔', askAssistant: '產生計畫草稿',
       queueTitle: '活動記錄', queueEmpty: '下一個範例會顯示在這裡。', sampleTitle: '範例項目', sampleDetail: '示範媒體 · 1080p', ready: '等待預覽', running: '正在模擬…', complete: '範例已完成', output: '範例輸出',
       expand: '展開完整介面', close: '關閉完整介面', demoNotice: '這是純瀏覽器模擬，不會連線至媒體網站、下載檔案或轉換媒體。',
@@ -53,7 +53,7 @@
       pageTitle: 'Multimedia Downloader — 官方项目指南', homeLabel: 'Multimedia Downloader 首页', navigationLabel: '主导航', projectIndexLabel: '项目索引',
       navProject: '项目', navWorkflows: '工作流程', navAbout: '关于', navResources: '项目资源', tryDemo: '试用模拟 App', tryFlow: '体验此流程',
       title: 'Multimedia Downloader\n互动项目指南。', intro: '了解这款源代码可得 App 的功能，再通过浏览器模拟体验常见流程，无需先安装。',
-      demoLabel: '互动式 App 预览', simulated: '模拟操作 · 仅限本地', fieldGuide: '互动指南', mediaTools: '媒体工具', sourceAvailable: '源代码可得', inBrowser: '浏览器演示', localSimulation: '本地模拟',
+      demoLabel: '互动式 App 预览', bannerAlt: 'Multimedia Downloader 官方横幅，展示 App 图标、项目名称和界面预览。', simulated: '模拟操作 · 仅限本地', fieldGuide: '互动指南', mediaTools: '媒体工具', sourceAvailable: '源代码可得', inBrowser: '浏览器演示', localSimulation: '本地模拟',
       tabDownload: '下载', tabConvert: '转换', tabAssistant: 'AI 助手', urlLabel: '媒体网址', urlPlaceholder: '粘贴视频或音频链接', formatLabel: '输出格式', startDownload: '运行模拟下载', startConvert: '运行模拟转换', askAssistant: '生成计划草稿',
       queueTitle: '活动记录', queueEmpty: '下一个示例会显示在这里。', sampleTitle: '示例项目', sampleDetail: '演示媒体 · 1080p', ready: '等待预览', running: '正在模拟…', complete: '示例已完成', output: '示例输出',
       expand: '展开完整界面', close: '关闭完整界面', demoNotice: '这是纯浏览器模拟，不会连接媒体网站、下载文件或转换媒体。',
@@ -149,7 +149,7 @@
 </svelte:head>
 
 <header class="topbar">
-  <a class="wordmark" href="#top" aria-label={t.homeLabel}><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span>Multimedia<br />Downloader</span></a>
+  <a class="wordmark" href="#top" aria-label={t.homeLabel}><img class="brand-icon" src="/Multimedia_Downloader/app-icon.png" alt="" /><span>Multimedia<br />Downloader</span></a>
   <nav aria-label={t.navigationLabel}>
     <a href="#project">{t.navProject}</a><a href="#workflows">{t.navWorkflows}</a><a href="#about">{t.navAbout}</a><a href="#resources">{t.navResources}</a>
   </nav>
@@ -161,6 +161,8 @@
 
 <main id="top">
   <section class="hero page-grid" id="project">
+    <!-- OpenAI-Codex: use the official banner at its full aspect ratio. -->
+    <img class="brand-banner" src="/Multimedia_Downloader/brand-banner.png" alt={t.bannerAlt} />
     <div class="hero-copy">
       <h1>{t.title}</h1>
       <p class="hero-intro">{t.intro}</p>
@@ -177,7 +179,7 @@
     </div>
     <div class:demo-expanded={expanded} class="demo-workspace" data-ui>
       <div class="app-topline">
-        <div class="app-title"><span class="app-mark" aria-hidden="true"><i></i><i></i><i></i></span><strong>Multimedia Downloader</strong><span class="app-version">v4.3</span></div>
+        <div class="app-title"><img class="brand-icon" src="/Multimedia_Downloader/app-icon.png" alt="" /><strong>Multimedia Downloader</strong><span class="app-version">v4.3</span></div>
         <div class="app-window-actions"><span class="window-led"></span><button class="plain-button" aria-expanded={expanded} onclick={() => expanded = !expanded}>{expanded ? t.close : t.expand}</button></div>
       </div>
       <div class="app-body">
