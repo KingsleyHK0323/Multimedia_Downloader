@@ -29,7 +29,7 @@ const blob = (bytes) => createHash('sha1').update('blob ' + bytes.length + '\0')
 const missing = () => Object.assign(new Error('not found'), { status: 404 });
 
 function harness(options = {}) {
-  const state = { base, ref: null, pr: null, closed: [], basePrs: [], externalPrs: [], writes: [],
+  const state = { base, ref: null, pr: null, closed: [], basePrs: [], externalPrs: [], websiteFiles: [], writes: [],
     notices: [], commits: {}, report: null, reportBlob: null, baseReport: oldReport, badSignature: false, badTree: false,
     failCreatePr: false, moveAfterRef: false, ...options };
   state.run = state.run ?? { id: 123, run_attempt: 1, path: '.github/workflows/ci.yml', event: 'schedule',
@@ -93,14 +93,17 @@ function harness(options = {}) {
       list: async ({ state: kind, head, base: target }) => {
         if (kind === 'closed') return { data: state.closed };
         if (target === branch) return { data: state.basePrs };
-        if (head === owner + ':' + branch) return { data: state.pr?.state === 'open' ? [state.pr] : [] };
+        if (head === owner + ':' + branch) return { data: [
+          ...(state.pr?.state === 'open' ? [state.pr] : []), ...state.externalPrs,
+        ] };
         throw new Error('Unexpected PR query.');
       },
       get: async ({ pull_number }) => {
         if (!state.pr || state.pr.number !== pull_number) throw missing();
         return { data: state.pr };
       },
-      listFiles: async () => ({ data: [{ filename: path, status: 'modified', sha: state.reportBlob }] }),
+      listFiles: async () => ({ data: state.pr?.base?.ref === 'Multimedia_Downloader_Website'
+        ? state.websiteFiles : [{ filename: path, status: 'modified', sha: state.reportBlob }] }),
     },
   } };
   reader.paginate = async (method, args) => (await method(args)).data;
@@ -224,8 +227,8 @@ test('leaves an occupied temporary branch alone when its health report is curren
   }
 });
 
-// OpenAI-Codex: verify that the shared branch is reused sequentially for formatter and health PRs.
-test('waits for a marked formatter PR to release the shared branch before proposing a health report', async () => {
+// OpenAI-Codex: verify that the shared branch is reused sequentially for workflow and Website PRs.
+test('waits for marked formatter and verified Website PRs to release the shared branch before proposing a health report', async () => {
   const h = harness({ ref: '9'.repeat(40) });
   h.state.pr = h.makePr();
   h.state.pr.title = 'style: format changed Python files';
@@ -250,6 +253,70 @@ test('waits for a marked formatter PR to release the shared branch before propos
   assert.equal(h.state.ref, candidate);
   assert.equal(h.state.pr.title, 'chore: update scheduled CI health report');
   assert.ok(h.state.writes.includes('pr'));
+
+  const website = harness({ ref: '8096414651628dd31849560dedfcabec992b7713' });
+  website.state.pr = website.makePr();
+  website.state.pr.number = 140;
+  website.state.pr.user = { id: 157894869, login: owner, type: 'User' };
+  website.state.pr.title = 'Apply official Website branding through protected automation';
+  website.state.pr.changed_files = 6;
+  website.state.pr.html_url = 'https://github.com/' + full + '/pull/140';
+  website.state.pr.base = { ref: 'Multimedia_Downloader_Website', sha: 'f'.repeat(40),
+    repo: { id: 1251103365, full_name: full } };
+  website.state.websiteFiles = [
+    { filename: 'Change Log.md', status: 'modified' },
+    { filename: 'index.html', status: 'modified' },
+    { filename: 'public/app-icon.png', status: 'added' },
+    { filename: 'public/brand-banner.png', status: 'added' },
+    { filename: 'src/App.svelte', status: 'modified' },
+    { filename: 'src/styles.css', status: 'modified' },
+  ];
+  await website.invoke();
+  assert.deepEqual(website.state.writes, []);
+  assert.equal(website.state.ref, '8096414651628dd31849560dedfcabec992b7713');
+  assert.match(website.state.notices.join(' '), /Website PR #140.*shared temporary branch/);
+
+  website.state.ref = null;
+  website.state.pr = null;
+  await website.invoke();
+  assert.equal(website.state.ref, candidate);
+  assert.equal(website.state.pr.title, 'chore: update scheduled CI health report');
+  assert.ok(website.state.writes.includes('pr'));
+});
+
+test('rejects unknown, mixed, or out-of-scope Website PR associations without writing', async () => {
+  const unknown = harness({ ref: '8'.repeat(40) });
+  unknown.state.pr = unknown.makePr();
+  unknown.state.pr.user = { id: 1, login: 'human', type: 'User' };
+  unknown.state.pr.base = { ref: 'Multimedia_Downloader_Website', sha: 'f'.repeat(40),
+    repo: { id: 1251103365, full_name: full } };
+  unknown.state.websiteFiles = [{ filename: 'index.html', status: 'modified' }];
+  await assert.rejects(unknown.invoke());
+  assert.deepEqual(unknown.state.writes, []);
+  assert.equal(unknown.state.ref, '8'.repeat(40));
+
+  const mixed = harness({ ref: '9'.repeat(40) });
+  mixed.state.pr = mixed.makePr();
+  mixed.state.pr.user = { id: 157894869, login: owner, type: 'User' };
+  mixed.state.pr.base = { ref: 'Multimedia_Downloader_Website', sha: 'f'.repeat(40),
+    repo: { id: 1251103365, full_name: full } };
+  mixed.state.websiteFiles = [{ filename: 'index.html', status: 'modified' }];
+  mixed.state.externalPrs = [{ number: 42, state: 'open',
+    head: { ref: branch, sha: '9'.repeat(40), repo: { id: 1251103365, full_name: full } },
+    base: { ref: 'Source_Code', sha: base, repo: { id: 1251103365, full_name: full } } }];
+  await assert.rejects(mixed.invoke(), /multiple open PRs/);
+  assert.deepEqual(mixed.state.writes, []);
+  assert.equal(mixed.state.ref, '9'.repeat(40));
+
+  const outOfScope = harness({ ref: '6'.repeat(40) });
+  outOfScope.state.pr = outOfScope.makePr();
+  outOfScope.state.pr.user = { id: 157894869, login: owner, type: 'User' };
+  outOfScope.state.pr.base = { ref: 'Multimedia_Downloader_Website', sha: 'f'.repeat(40),
+    repo: { id: 1251103365, full_name: full } };
+  outOfScope.state.websiteFiles = [{ filename: '.github/workflows/unsafe.yml', status: 'modified' }];
+  await assert.rejects(outOfScope.invoke(), /unapproved or incomplete path set/);
+  assert.deepEqual(outOfScope.state.writes, []);
+  assert.equal(outOfScope.state.ref, '6'.repeat(40));
 });
 
 test('preserves an unknown occupied temporary ref and a branch used as PR base', async () => {

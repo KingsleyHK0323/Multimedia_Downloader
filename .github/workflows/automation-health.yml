@@ -153,10 +153,12 @@ jobs:
             const full = 'KingsleyHK0323/Multimedia_Downloader';
             const repoId = 1251103365;
             const base = 'Source_Code';
+            const websiteBase = 'Multimedia_Downloader_Website';
             const branch = 'automation/protected-workflows';
             const path = '.github/automation/ci-health.json';
             const botId = 359694872;
             const botLogin = 'kingsley-multimedia-automation[bot]';
+            const websiteOwnerId = 157894869;
             const oid = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
             const positive = (value) => Number.isSafeInteger(value) && value > 0;
             const isBot = (user) => user?.id === botId && user.login === botLogin && user.type === 'Bot';
@@ -169,6 +171,38 @@ jobs:
               item.head.ref === branch && item.head.sha === head &&
               item.base?.repo?.id === repoId && item.base.repo.full_name === full && item.base.ref === base &&
               item.html_url === 'https://github.com/' + full + '/pull/' + item.number;
+            // OpenAI-Codex: defer only for a verified owner Website PR within the Website CAS scope.
+            const safeWebsitePath = (value) => typeof value === 'string' && value.length > 0 && !value.startsWith('/') &&
+              !value.includes(String.fromCharCode(92)) &&
+              [...value].every((character) => character.codePointAt(0) >= 32 && character.codePointAt(0) !== 127) &&
+              value.split('/').every((part) => part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git');
+            const allowedWebsitePath = (value) => safeWebsitePath(value) &&
+              (['index.html', 'README.md', 'Change Log.md', 'PRODUCT.md'].includes(value) ||
+                value.startsWith('src/') || value.startsWith('public/'));
+            const isWebsitePr = async (item, head) => {
+              if (item?.state !== 'open' || item.user?.id !== websiteOwnerId || item.user.login !== owner ||
+                  item.user.type !== 'User' || !positive(item.number) || typeof item.title !== 'string' || !item.title ||
+                  item.head?.repo?.id !== repoId || item.head.repo.full_name !== full || item.head.ref !== branch ||
+                  item.head.sha !== head || item.base?.repo?.id !== repoId || item.base.repo.full_name !== full ||
+                  item.base.ref !== websiteBase || !oid(item.base.sha) || item.draft !== false ||
+                  !positive(item.changed_files) || item.changed_files > 300 ||
+                  item.html_url !== 'https://github.com/' + full + '/pull/' + item.number) return false;
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner, repo, pull_number: item.number, per_page: 100,
+              });
+              const seen = new Set();
+              if (!Array.isArray(files) || files.length !== item.changed_files || files.length > 300 ||
+                  files.some((file) => {
+                    const renamePath = file?.status === 'renamed' && allowedWebsitePath(file.previous_filename);
+                    const valid = file && allowedWebsitePath(file.filename) &&
+                      ['added', 'modified', 'removed', 'renamed'].includes(file.status) &&
+                      (file.status === 'renamed' ? renamePath : file.previous_filename === undefined) &&
+                      !seen.has(file.filename);
+                    if (valid) seen.add(file.filename);
+                    return !valid;
+                  })) throw new Error('Website PR changes an unapproved or incomplete path set.');
+              return true;
+            };
             if (owner + '/' + repo !== full || context.ref !== 'refs/heads/' + base ||
                 !process.env.APP_TOKEN || process.env.APP_SLUG !== 'kingsley-multimedia-automation' ||
                 !oid(process.env.WORKFLOW_SHA) ||
@@ -382,7 +416,7 @@ jobs:
                   !Array.isArray(association.nodes) || association.nodes.length !== association.totalCount ||
                   association.pageInfo?.hasNextPage !== false || association.totalCount !== heads.length ||
                   association.nodes.some((item) => !positive(item?.number) || item.state !== 'OPEN' ||
-                    item.headRefName !== branch || item.baseRefName !== base ||
+                    item.headRefName !== branch || ![base, websiteBase].includes(item.baseRefName) ||
                     item.headRepository?.nameWithOwner !== full || item.baseRepository?.nameWithOwner !== full ||
                     !heads.some((headPr) => headPr?.number === item.number))) {
                 throw new Error('Temporary branch has unknown or incomplete PR associations.');
@@ -452,6 +486,16 @@ jobs:
               }
               if (pr && isFormatterPr(pr, head)) {
                 core.info('Health report update deferred while formatter PR #' + pr.number +
+                  ' occupies the shared temporary branch.');
+                return;
+              }
+              if (pr && await isWebsitePr(pr, head)) {
+                const current = await stableOpen(head);
+                if (!current || current.number !== pr.number || current.head?.sha !== head ||
+                    !await isWebsitePr(current, head)) {
+                  throw new Error('Website PR changed while verifying the shared temporary branch.');
+                }
+                core.info('Health report update deferred while Website PR #' + pr.number +
                   ' occupies the shared temporary branch.');
                 return;
               }
