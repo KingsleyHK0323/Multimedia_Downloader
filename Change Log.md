@@ -1,5 +1,10 @@
 # Change Log
 
+## 2026-11-29
+
+- Defined the site as the project guide and resource entry point; added direct Releases and user manual links in all three locales. (OpenAI-Codex)
+- Updated the website package name and removed the stale app-version label from the homepage. (OpenAI-Codex)
+
 ## 2026-11-28
 
 - Follow the renamed Multimedia_Downloader_Website branch for website builds and GitHub Pages deployment. (OpenAI-Codex)
@@ -7,7 +12,6 @@
 ## 2026-11-22
 
 - Run the non-deploying website build for the approved temporary website candidate branch. (OpenAI-Codex_ruleset_architecture)
-
 - Added a non-deploying build check for website pushes and pull requests without persisted checkout credentials. (OpenAI-Codex)
 
 ## 2026-11-04

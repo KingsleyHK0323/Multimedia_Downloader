@@ -206,6 +206,9 @@ h1, h2, h3, p { margin-top: 0; }
 .source-callout .top-cta { flex: 0 0 auto; color: var(--ink); background: #1a2115; }
 .source-callout .top-cta:hover { background: #303c25; }
 .source-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* OpenAI-Codex: style direct release, manual, and source links with the callout. */
+.source-callout .resource-link { display: inline-flex; align-items: center; min-height: 42px; padding: 0 14px; border: 1px solid #51613d; color: #1a2115; font-size: 12px; font-weight: 650; text-decoration: none; transition: background .2s ease, color .2s ease; }
+.source-callout .resource-link:hover { color: #f0f3e9; background: #303c25; }
 .source-callout .community-link { display: inline-flex; align-items: center; min-height: 42px; padding: 0 14px; border: 1px solid #51613d; /* taste-skill-ignore: secondary community link needs a clear outline beside the primary repository action. */ color: #1a2115; font-size: 12px; font-weight: 650; text-decoration: none; transition: background .2s ease, color .2s ease; }
 .source-callout .community-link:hover { color: #f0f3e9; background: #303c25; }
 .site-footer > span { text-align: center; }
