@@ -1,26 +1,23 @@
-# Multimedia Downloader Web Preview
+# Multimedia Downloader Website
 
-An original, multilingual project guide and browser-only mock application for Multimedia Downloader. This branch contains only the static website and its simulated app UI.
+The official project guide for Multimedia Downloader. It explains the app, points visitors to its releases and user manual, and includes a browser-only simulation of common workflows.
 
-## What visitors can explore
+The simulation uses fictional URLs, files, progress, and outputs. It does not contact media services, access local files, download or convert media, call the app engine, or make API requests. Use the project’s release page and user manual for the real app.
 
-- Project overview and confirmed features of the real Multimedia Downloader app.
-- English, Traditional Chinese, and Simplified Chinese interface copy.
-- Simulated download, format conversion, activity queue, and AI-assisted plan review flows.
-- Responsive app preview with sample progress and fictional outputs.
+## What this website provides
+
+- A concise overview of the project and its confirmed workflows.
+- An interactive, browser-only walkthrough of download, conversion, queue, and AI plan review screens.
+- Direct links to the source repository, releases, user manual, and Discord community.
+- English, Traditional Chinese, and Simplified Chinese page copy.
 - Self-hosted League Spartan and Figtree variable fonts under the SIL Open Font License 1.1.
 
-## Copyright and licenses
+## Project resources
 
-Copyright (c) Kingsley.
-
-- Website code is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE).
-- Original website text, translations, and visuals are licensed under [CC BY-NC-SA 4.0](LICENSE-CONTENT.txt).
-- Third-party materials are excluded from those project licenses and retain their own terms. The bundled League Spartan and Figtree fonts remain under SIL Open Font License 1.1; see [Third-Party Notices](THIRD_PARTY_NOTICES.md).
-
-<!-- OpenAI-Codex: documented the separate code, content, and third-party licenses. -->
-
-The simulated app does not fetch media, access local files, call the Python engine, make API requests, or convert or download anything. Its URLs, filenames, progress, and activity records are generated examples. Use the real project for actual media workflows.
+- [Source repository](https://github.com/KingsleyHK0323/Multimedia_Downloader)
+- [Releases](https://github.com/KingsleyHK0323/Multimedia_Downloader/releases)
+- [User manual](https://github.com/KingsleyHK0323/Multimedia_Downloader/wiki)
+- [Discord community](https://discord.gg/aaUQVJeCgC)
 
 ## Development
 
@@ -38,25 +35,16 @@ npm run build
 npm run preview
 ```
 
-The build uses the repository project path `/Multimedia_Downloader/` so its static assets work on GitHub Pages. The GitHub Actions workflow builds `dist/` and publishes it through the GitHub Pages deployment environment when `Multimedia_Downloader_Website` is pushed. Configure the repository's Pages source to **GitHub Actions** before enabling its first deployment.
+The build uses the repository project path `/Multimedia_Downloader/` for GitHub Pages. The website workflow builds `dist/` and publishes it through the GitHub Pages deployment environment when the `Multimedia_Downloader_Website` branch is pushed.
 
 Owner pull requests from `automation/protected-workflows` can be applied automatically after the required website build succeeds. Changes to automation or build configuration require separate review.
 
-<!-- OpenAI-Codex: documented the protected website update flow. -->
+## Licenses
 
-## Contents
+Copyright (c) Kingsley.
 
-- `src/` — Svelte site and mock app UI.
-- `.github/workflows/pages.yml` — static Pages build and deployment.
-- `.github/workflows/website-ci.yml` — non-deploying build checks for website pull requests and approved temporary candidates.
-- `PRODUCT.md` — product truth and preview constraints.
-- `THIRD_PARTY_NOTICES.md` — bundled font licenses and notices.
+- Website code is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+- Original website text, translations, and visuals are licensed under [CC BY-NC-SA 4.0](LICENSE-CONTENT.txt).
+- Third-party materials keep their own license terms. See [Third-Party Notices](THIRD_PARTY_NOTICES.md) for the bundled fonts.
 
-## Project links
-
-- [Multimedia Downloader source repository](https://github.com/KingsleyHK0323/Multimedia_Downloader)
-- [Releases](https://github.com/KingsleyHK0323/Multimedia_Downloader/releases)
-- [User manual wiki](https://github.com/KingsleyHK0323/Multimedia_Downloader/wiki)
-- [Discord community](https://discord.gg/aaUQVJeCgC)
-
-<!-- OpenAI-Codex: updated project repository links. -->
+<!-- OpenAI-Codex: rewrote the website README for its project-guide role. -->
