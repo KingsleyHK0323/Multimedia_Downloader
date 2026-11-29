@@ -14,7 +14,7 @@
 
 - Align the website CAS trusted CI blob with the workflow that checks the protected website branch. (OpenAI-Codex)
 
-- Defer scheduled health writes while the shared automation branch carries a marked formatter PR; keep health PR validation strict. (OpenAI-Codex)
+- Defer scheduled health writes while the shared automation branch carries a marked formatter PR or a verified same-repository Website PR; keep health PR validation strict. (OpenAI-Codex)
 
 - Keep AI keys in session memory, remove legacy stored copies when possible, and apply CSP and security headers to desktop and web responses. (OpenAI-Codex)
 
