@@ -14,7 +14,9 @@ class WebSecurityHeaderTests(unittest.TestCase):
     def test_html_and_blocked_requests(self):
         client = web_app.app.test_client()
         frontend = Path(web_app.HERE) / "frontend"
-        with patch.object(web_app, "FRONTEND_DIST", str(frontend)), client.get("/") as page:
+        with patch.object(web_app, "FRONTEND_DIST", str(frontend)), client.get(
+            "/"
+        ) as page:
             self.assertEqual(page.status_code, 200)
             self.assertIn(b'<script src="/theme-init.js"></script>', page.data)
             self.assertTrue((frontend / "public" / "theme-init.js").is_file())
