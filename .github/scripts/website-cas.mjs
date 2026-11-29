@@ -8,7 +8,8 @@ const BOT_ID = 359694872;
 const BOT = 'kingsley-multimedia-automation[bot]';
 const APP_ID = 5868451;
 const ACTIONS_ID = 15368;
-const WEBSITE_CI_BLOB = '7f8b062f29ee5286ef88c5f5ca4c7c73c5e8dc29';
+// OpenAI-Codex: pin the exact current website CI workflow blob.
+const WEBSITE_CI_BLOB = 'c4af3ee7f09ed98f1473fa3a3e798b45d8ed8932';
 const TARGET = 'Multimedia_Downloader_Website';
 const TEMP = 'automation/protected-workflows';
 const SHA = /^[0-9a-f]{40}$/;
