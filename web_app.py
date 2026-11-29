@@ -73,6 +73,22 @@ DOWNLOADS_DIR = os.environ.get("MMDL_DOWNLOADS", os.path.join(HERE, "downloads")
 app = Flask(__name__, static_folder=None)
 
 
+@app.after_request
+def _security_headers(response):
+    """Apply the browser policy to all responses, including errors. OpenAI-Codex."""
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
+        "connect-src 'self' https://api.github.com/repos/KingsleyHK0323/Multimedia_Downloader/releases/latest; "
+        "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    )
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    return response
+
+
 def _configured_trusted_hosts(value):
     """Use explicit configured hosts, or only loopback hosts by default."""
     hosts = [host.strip() for host in (value or "").split(",") if host.strip()]

@@ -1,7 +1,7 @@
 // OpenAI-Codex_Fork_Source_Code: isolate update URL handling from real network and storage.
 import assert from "node:assert/strict";
 
-const canonical = "https://github.com/KingsleyHK0323/Multimedia_Downloader/releases/latest";
+const canonical = "https://github.com/KingsleyHK0323/Multimedia_Downloader/releases/tag/v4.3.21";
 let reply;
 let dismissed = null;
 let requests = 0;
@@ -94,4 +94,14 @@ for (const data of [
   reply = response(data);
   assert.equal(await checkForUpdate(), null);
 }
+// OpenAI-Codex: keep each banner destination tied to its displayed release.
+dismissed = null;
+reply = response({ tag_name: "v4.3.21" });
+const firstBanner = await checkForUpdate();
+reply = response({ tag_name: "v4.3.22" });
+assert.deepEqual(await checkForUpdate(), {
+  latest: "4.3.22",
+  url: "https://github.com/KingsleyHK0323/Multimedia_Downloader/releases/tag/v4.3.22",
+});
+assert.deepEqual(firstBanner, { latest: "4.3.21", url: canonical });
 console.log("Update link and dismissal checks passed using synthetic responses.");

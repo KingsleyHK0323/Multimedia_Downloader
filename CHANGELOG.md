@@ -12,6 +12,10 @@
 
 ### Unreleased
 
+- Keep AI keys in session memory, remove legacy stored copies when possible, and apply CSP and security headers to desktop and web responses. (OpenAI-Codex)
+
+- Link update notifications to the release tag shown and clarify the matching-checkout Termux web build steps. (OpenAI-Codex)
+
 - Fixed formatter recovery when GitHub returns stale pull request metadata and preserved existing Ruff annotations during formatting. (OpenAI-Codex_restore127)
 
 - Automate checked, same-major action-pin updates for the container login and stale issue workflows. (OpenAI-Codex_automerge_fix)

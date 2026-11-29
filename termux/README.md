@@ -50,10 +50,10 @@ The launchers check whether the Python modules and FFmpeg command can be found.
 They do not verify package versions, module importability, FFmpeg linking, or
 frontend compatibility. A later operation can still fail.
 
-For the Web UI, build the frontend separately with
-`npm run build:frontend:web`, or obtain and inspect the official
-`frontend-dist.zip` release asset and extract it without overwriting existing
-files. The launcher expects `frontend/dist/index.html`.
+<!-- OpenAI-Codex: build the web frontend from the matching source checkout. -->
+For the Web UI, build the frontend from the same source checkout as the Python
+server by running `npm run build:frontend:web` from the repository root. The
+launcher expects `frontend/dist/index.html`.
 
 > **Asset correction:** This source tree's release workflow selects installer
 > files for upload and does not select `frontend-dist.zip`. An older project
