@@ -43,8 +43,8 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     } catch {
       // Continue without a persisted dismissal.
     }
-    // OpenAI-Codex_Fork_Source_Code: only open the configured repository release page.
-    const canonicalReleaseUrl = `https://github.com/${REPO}/releases/latest`;
+    // OpenAI-Codex: keep the link tied to the version shown in the banner.
+    const canonicalReleaseUrl = `https://github.com/${REPO}/releases/tag/v${latest}`;
     return { latest, url: canonicalReleaseUrl };
   } catch {
     return null; // offline, rate-limited, blocked network, etc. -- fail silently

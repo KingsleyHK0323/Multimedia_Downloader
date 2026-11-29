@@ -20,15 +20,8 @@
 
     <!-- Apply saved theme BEFORE the app mounts to avoid a light-mode flash.
          Mirrors the logic in src/lib/theme.ts (localStorage key must match). -->
-    <script>
-      (function () {
-        try {
-          var t = localStorage.getItem("mmdl_theme") || "dark";
-          var dark = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
-          if (dark) document.documentElement.classList.add("dark");
-        } catch (e) { document.documentElement.classList.add("dark"); }
-      })();
-    </script>
+    <!-- OpenAI-Codex: load the startup theme under the same-origin script policy. -->
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="app"></div>

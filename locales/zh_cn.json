@@ -151,13 +151,10 @@
   "log_ai_plan_error": "🤖  AI 规划失败：{err}",
   "ai_api_key_label": "OpenRouter API Key",
   "ai_api_key_placeholder": "sk-or-...",
-  "ai_api_key_hint": "仅保存于本机设备。可到 openrouter.ai/keys 获取。",
-  "ai_remember_key": "在此设备记住密钥",
-  "ai_key_saved_hint": "密钥会保存在此设备的本地存储中。",
-  "ai_key_save_failed_hint": "本次无法保存密钥；程序会在本次会话中使用内存里的密钥。先前保存的密钥可能仍留在本地存储中。",
-  "ai_key_session_hint": "程序只在本次会话的内存中保留此密钥；浏览器密码管理器可能另行保存。",
-  "ai_key_legacy_hint": "先前保存的密钥仍在本地存储中；取消记住或清空此字段都不会移除它。",
-  "ai_key_legacy_possible_hint": "先前保存的密钥可能仍在本地存储中；取消记住或清空此字段都不会移除它。",
+  "ai_api_key_hint": "程序只在内存中保留此密钥。可到 openrouter.ai/keys 获取。",
+  "ai_key_session_hint": "程序只在内存中保留此密钥；浏览器密码管理器可能另行保存。",
+  "ai_key_legacy_removed_hint": "程序已从本地存储中移除旧版本保存的密钥，并在本次会话中保留于内存。",
+  "ai_key_cleanup_failed_hint": "程序无法确认或移除旧版本保存的 API 密钥；它可能仍留在本地存储中。请手动清除此程序的本地存储或网站数据；新密钥不会保存在此处。",
   "ai_key_web_hint": "密钥与提示会先传给此程序的服务器，再由服务器转发至 OpenRouter。",
   "ai_settings": "设置",
   "ai_default_save_path": "默认存放文件夹",
@@ -348,5 +345,6 @@
   "ai_plan_browser": "浏览器",
   "ai_plan_bitrate": "音频码率",
   "ai_plan_cookie_file": "Cookie 文件",
-  "ai_close_background": "关闭此面板不会停止队列。"
+  "ai_close_background": "关闭此面板不会停止队列。",
+  "x-codex-signature": "OpenAI-Codex"
 }

@@ -151,13 +151,10 @@
   "log_ai_plan_error": "🤖  AI 規劃失敗：{err}",
   "ai_api_key_label": "OpenRouter API Key",
   "ai_api_key_placeholder": "sk-or-...",
-  "ai_api_key_hint": "僅儲存於本機裝置。可至 openrouter.ai/keys 取得。",
-  "ai_remember_key": "在此裝置記住金鑰",
-  "ai_key_saved_hint": "金鑰會儲存在此裝置的本機儲存空間。",
-  "ai_key_save_failed_hint": "本次無法儲存金鑰；程式會於本次工作階段使用記憶體中的金鑰。先前儲存的金鑰可能仍留在本機儲存空間。",
-  "ai_key_session_hint": "程式只在本次工作階段的記憶體保留此金鑰；瀏覽器密碼管理員可能另行儲存。",
-  "ai_key_legacy_hint": "先前儲存的金鑰仍在本機儲存空間；取消記住或清空此欄位都不會移除它。",
-  "ai_key_legacy_possible_hint": "先前儲存的金鑰可能仍在本機儲存空間；取消記住或清空此欄位都不會移除它。",
+  "ai_api_key_hint": "程式只在記憶體保留此金鑰。可至 openrouter.ai/keys 取得。",
+  "ai_key_session_hint": "程式只在記憶體保留此金鑰；瀏覽器密碼管理員可能另行儲存。",
+  "ai_key_legacy_removed_hint": "程式已移除舊版儲存在本機的金鑰，並在本次工作階段保留於記憶體。",
+  "ai_key_cleanup_failed_hint": "程式無法確認或移除舊版儲存的 API 金鑰；它可能仍留在本機儲存空間。請手動清除此程式的本機儲存空間或網站資料；新金鑰不會儲存在此處。",
   "ai_key_web_hint": "金鑰與提示會先傳給此程式的伺服器，再由伺服器轉送至 OpenRouter。",
   "ai_settings": "設定",
   "ai_default_save_path": "預設存放資料夾",
@@ -348,5 +345,6 @@
   "ai_plan_browser": "瀏覽器",
   "ai_plan_bitrate": "音訊位元率",
   "ai_plan_cookie_file": "Cookie 檔案",
-  "ai_close_background": "關閉此面板不會停止佇列。"
+  "ai_close_background": "關閉此面板不會停止佇列。",
+  "x-codex-signature": "OpenAI-Codex"
 }

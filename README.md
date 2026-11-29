@@ -94,10 +94,13 @@ the app.
 
 1. Click the **✨ AI Assistant** button (or press `Ctrl/Cmd+K`).
 2. First time only: open **Settings** and paste your own
-   [OpenRouter](https://openrouter.ai/keys) API key. The interface can optionally save it in browser or app WebView localStorage,
-   not an OS keychain. An unsaved key lasts while the AI panel remains open;
-   turning off saving does not remove previously stored keys. In Web mode, the
+   [OpenRouter](https://openrouter.ai/keys) API key. The app keeps the key only
+   in memory for the current app session. A key saved by an earlier version is
+   migrated into memory and removed from local storage when possible. If cleanup
+   cannot be verified, clear this app's local storage or site data manually.
+   A browser password manager may store the key separately. In Web mode, the
    key is sent to the application server before OpenRouter.
+   <!-- OpenAI-Codex -->
    <!-- OpenAI-Codex_Fork_GitHub_REPO -->
 3. Describe your task, e.g. *"Download
    https://youtube.com/watch?v=... as mp4"* or *"Convert D:\videos\a.mov and

@@ -9,7 +9,7 @@
   import { toast } from "../lib/toast";
   import { operationOutcome, reconcileTaskStatuses, redactLog, isAbsoluteNativePath } from "../lib/operation";
   import { safeAiErrorText } from "../lib/operation"; // OpenAI-Codex_app_ui
-  import { keyStorageView, type KeySaveState } from "../lib/keyStorage";
+  import { keyStorageView, loadAndClearLegacyKey } from "../lib/keyStorage";
   import { QueuePreviewSession, queuePreviewInput } from "../lib/queuePreview";
   import { isValidQueueResult } from "../lib/queueResult";
 
@@ -17,39 +17,20 @@
 
   let { onclose, open }: { onclose: () => void; open: boolean } = $props();
 
-  // OpenAI-Codex_app_ui: session-only keys are never written to localStorage.
-  // Previously saved keys are preserved until the user explicitly removes them.
-  const KEY_STORAGE = "mmdl_or_api_key";
+  // OpenAI-Codex_Fork_Source_Code: keep API keys in memory and remove the older plaintext entry.
   const SAVE_PATH_STORAGE = "mmdl_ai_save_path";
-  let keyReadFailed = false;
 
   function readStored(key: string): string {
     try { return localStorage.getItem(key) ?? ""; }
-    catch { if (key === KEY_STORAGE) keyReadFailed = true; return ""; }
+    catch { return ""; }
   }
-  const storedApiKey = readStored(KEY_STORAGE);
-  let apiKey = $state(storedApiKey);
+  const legacyKeyResult = loadAndClearLegacyKey();
+  let apiKey = $state(legacyKeyResult.key);
   let defaultSavePath = $state(readStored(SAVE_PATH_STORAGE));
-  let rememberKey = $state(Boolean(storedApiKey));
-  let savedKeyExists = $state(Boolean(storedApiKey));
-  let possibleLegacy = $state(keyReadFailed);
-  let keySaveState = $state<KeySaveState>("pending");
-  let keyEditRevision = $state(0);
-  const keyStorageStatus = $derived(keyStorageView({ remember: rememberKey, hasValue: Boolean(apiKey),
-    saveState: keySaveState, savedKeyExists, possibleLegacy }));
-  let showSettings = $state(!storedApiKey && !IS_MOCK);
+  const keyStorageStatus = keyStorageView(legacyKeyResult.state);
+  let showSettings = $state(!IS_MOCK);
 
-  function markKeyStoragePending() { keySaveState = "pending"; keyEditRevision += 1; }
-
-  $effect(() => {
-    keyEditRevision;
-    if (rememberKey && apiKey) {
-      try { localStorage.setItem(KEY_STORAGE, apiKey); savedKeyExists = true; keySaveState = "saved"; }
-      catch { possibleLegacy = true; keySaveState = "failed"; }
-    } else keySaveState = "idle";
-  });
   $effect(() => { try { localStorage.setItem(SAVE_PATH_STORAGE, defaultSavePath); } catch { /* storage may be unavailable */ } });
-
   type Phase = "idle" | "planning" | "review" | "running" | "done" | "error";
   let phase = $state<Phase>("idle");
   let prompt = $state("");
@@ -313,14 +294,11 @@
         <label class="block">
           <span class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{tr("ai_api_key_label")}</span>
           <input type="password" autocomplete="off" class={inputCls} bind:value={apiKey} placeholder={tr("ai_api_key_placeholder")}
-                 oninput={markKeyStoragePending}
-                 aria-describedby={keyStorageStatus.legacy ? "ai-key-storage-hint ai-key-legacy-hint" : "ai-key-storage-hint"} />
+                 aria-describedby="ai-key-storage-hint" />
         </label>
-        <label class="flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300">
-          <input type="checkbox" bind:checked={rememberKey} onchange={markKeyStoragePending} />{tr("ai_remember_key")}
-        </label>
-        <p id="ai-key-storage-hint" role={keyStorageStatus.hint === "ai_key_save_failed_hint" ? "alert" : undefined} class="text-xs text-zinc-600 dark:text-zinc-400">{keyStorageStatus.hint ? tr(keyStorageStatus.hint) : ""}</p>
-        {#if keyStorageStatus.legacy}<p id="ai-key-legacy-hint" class="text-xs text-amber-700 dark:text-amber-400">{tr(keyStorageStatus.legacy)}</p>{/if}
+
+        <p id="ai-key-storage-hint" role={keyStorageStatus.alert ? "alert" : undefined}
+           class={keyStorageStatus.alert ? "text-xs text-amber-700 dark:text-amber-400" : "text-xs text-zinc-600 dark:text-zinc-400"}>{tr(keyStorageStatus.hint)}</p>
         {#if IS_WEB}<p class="text-xs text-zinc-600 dark:text-zinc-400">{tr("ai_key_web_hint")}</p>{/if}
         <label class="block">
           <span class="mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400">{tr("ai_default_save_path")}</span>

@@ -151,13 +151,10 @@
   "log_ai_plan_error": "🤖  AI planning failed: {err}",
   "ai_api_key_label": "OpenRouter API Key",
   "ai_api_key_placeholder": "sk-or-...",
-  "ai_api_key_hint": "Stored locally on this device only. Get one at openrouter.ai/keys.",
-  "ai_remember_key": "Remember this key on this device",
-  "ai_key_saved_hint": "The key is stored in local storage on this device.",
-  "ai_key_save_failed_hint": "The key could not be saved. The app will use its in-memory value for this session. A previously saved key may still exist in local storage.",
-  "ai_key_session_hint": "The app keeps this key in memory for this session. A browser password manager may store it separately.",
-  "ai_key_legacy_hint": "A previously saved key remains in local storage. Turning off remembering or clearing this field does not remove it.",
-  "ai_key_legacy_possible_hint": "A previously saved key may still be in local storage; turning off remembering or clearing this field does not remove it.",
+  "ai_api_key_hint": "The app keeps this key only in memory. Get one at openrouter.ai/keys.",
+  "ai_key_session_hint": "The app keeps this key only in memory. A browser password manager may store it separately.",
+  "ai_key_legacy_removed_hint": "A key saved by an earlier version was removed from this app's local storage and kept in memory for this session.",
+  "ai_key_cleanup_failed_hint": "The app could not verify or remove an older saved API key. It may still be in this app's local storage. Clear this app's local storage or site data manually; new keys are never saved there.",
   "ai_key_web_hint": "Your key and prompt go to this app server, which forwards them to OpenRouter.",
   "ai_settings": "Settings",
   "ai_default_save_path": "Default save folder",
@@ -348,5 +345,6 @@
   "ai_plan_browser": "Browser",
   "ai_plan_bitrate": "Audio bitrate",
   "ai_plan_cookie_file": "Cookie file",
-  "ai_close_background": "Closing this panel does not stop the queue."
+  "ai_close_background": "Closing this panel does not stop the queue.",
+  "x-codex-signature": "OpenAI-Codex"
 }
