@@ -31,7 +31,9 @@ def check_page(html: str, repository: str) -> str | None:
     if not page.has_mount:
         return "Pages health check failed: missing the app mount (div#app)."
     if not page.has_entry:
-        return f"Pages health check failed: no module script under /{repository}/assets/."
+        return (
+            f"Pages health check failed: no module script under /{repository}/assets/."
+        )
     return None
 
 
