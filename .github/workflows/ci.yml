@@ -372,6 +372,12 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
+      - name: Check out the Pages health check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
       - name: Check out preview branch
         uses: actions/checkout@v7
         with:
@@ -401,7 +407,7 @@ jobs:
           pages_url="https://${repository_owner,,}.github.io/${repository_name}/"
           status="$(curl --fail --silent --show-error --location --retry 3 --retry-delay 10 --retry-connrefused --max-time 30 --output page.html --write-out '%{http_code}' "$pages_url")"
           test "$status" = "200"
-          grep -Fq '<title>Multimedia Downloader — project field guide</title>' page.html
+          python3 scripts/check_pages_health.py page.html "$repository_name"
 
   # OpenAI-Codex: expose a stable, fail-closed merge-check status.
   ci-required:
