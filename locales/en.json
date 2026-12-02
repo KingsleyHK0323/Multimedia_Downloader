@@ -46,6 +46,7 @@
   "status_ready_cv": "Ready",
   "status_downloading": "Downloading ({n}/{t}): {url}",
   "status_progress": "Downloading {pct}%  ·  Speed {speed}  ·  ETA {eta}",
+  "download_progress_milestone": "Download reached {pct}%.",
   "status_all_done_dl": "✓  All {t} done!",
   "download_result_failed": "Finished: {ok} succeeded, {fail} failed (of {total}).",
   "download_result_incomplete": "Only {done} of {total} results were returned; the remaining outcomes are unknown.",

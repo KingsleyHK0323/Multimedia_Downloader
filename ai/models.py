@@ -38,7 +38,7 @@ class Model:
     context: int       # context window (tokens)
 
 
-# Default free-model roster (verified against the live catalogue 2026-09-13).
+# OpenAI-Codex_ai_ui_check: default free models verified against the catalogue on 2026-12-02.
 # Treated as preferences that resolve_roster() may override — never as
 # guaranteed-live slugs. Both meta-llama entries here before 2026-09-13 had
 # already been delisted again, which is why the resolver exists; refreshing
@@ -46,7 +46,7 @@ class Model:
 PLANNER = Model("nvidia/nemotron-3-ultra-550b-a55b:free", "planner", 1_000_000)
 EXECUTOR = Model("google/gemma-4-31b-it:free", "executor", 262_144)
 CHECKER = Model("google/gemma-4-26b-a4b-it:free", "checker", 262_144)
-SUMMARIZER = Model("liquid/lfm-2.5-2.6b:free", "summarizer", 65_536)
+SUMMARIZER = Model("liquid/lfm-3-1.7b:free", "summarizer", 262_144)
 
 ROSTER: list[Model] = [PLANNER, EXECUTOR, CHECKER, SUMMARIZER]
 

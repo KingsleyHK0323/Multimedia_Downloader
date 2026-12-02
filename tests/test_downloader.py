@@ -491,6 +491,29 @@ class DownloadSafetyTests(unittest.TestCase):
 
 
 class LogRedactionTests(unittest.TestCase):
+    # OpenAI-Codex_bili65_review: exercise the same failure as the desktop Run Log.
+    def test_colored_download_failure_is_plain_and_redacted_in_log_and_result(self):
+        logs = MagicMock()
+        downloader = _make_downloader(log_cb=logs)
+        url = "https://www.bilibili.com/video/example"
+        message = (
+            "\x1b[0;31mERROR:\x1b[0m HTTP Error 412: Precondition Failed\n"
+            "https://cdn.example/video?token=private and https://example.org/help"
+        )
+        expected = (
+            "ERROR: HTTP Error 412: Precondition Failed\n"
+            "https://cdn.example/video?[redacted] and https://example.org/help"
+        )
+        with patch.object(
+            downloader, "download_one", side_effect=RuntimeError(message)
+        ) as download:
+            results = downloader.download_batch([url])
+
+        download.assert_called_once_with(url)
+        self.assertEqual(results, [(url, False, expected)])
+        logs.assert_any_call("err", "log_item_error", i=1, t=1, err=expected)
+        logs.assert_any_call("warn", "log_hint_bilibili_412")
+
     def test_redacts_url_credentials_query_and_fragment(self):
         line = (
             "Downloading https://alice:password@example.com/watch?token=secret#private"

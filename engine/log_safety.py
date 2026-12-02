@@ -8,6 +8,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 _HTTP_URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 _TRAILING_PUNCTUATION = ".,;:!)}"
+# OpenAI-Codex_bili65_review: strip terminal styling before matching sensitive text.
+_ANSI_STYLE = re.compile(r"\x1b\[[0-9:;]*m")
 
 # OpenAI-Codex_web_ai: keep apostrophes within URLs while separating quoted URLs.
 _HTTP_URL = re.compile(
@@ -90,6 +92,7 @@ def redact_sensitive_urls(text: str) -> str:
             return raw
         return "[redacted URL]"
 
+    text = _ANSI_STYLE.sub("", text)
     text = re.sub(
         r"https?://[^\s<>]+", redact_ambiguous_quote, text, flags=re.IGNORECASE
     )

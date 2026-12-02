@@ -18,6 +18,12 @@
 
 - Automatically retry a failed Python matrix once when GitHub confirms that a macOS job never received a hosted runner. (OpenAI-Codex)
 
+- Keep keyboard focus on Start Download and Stop during a download. When the operation ends with focus still on Stop, return it to Start Download or the URL field. Announce progress at quarter intervals and expose each terminal result once through the toast status region. (OpenAI-Codex)
+
+- Remove terminal colors from download errors shown in the Run Log and task results while preserving HTTP status details and URL redaction. (OpenAI-Codex_bili65_review)
+
+- Use Liquid LFM3 1.7B as the preferred free summary model after OpenRouter delisted the previous model. (OpenAI-Codex_ai_ui_check)
+
 - Check the deployed Pages app and its project-scoped JavaScript entry point so editing the site title no longer breaks the weekly health check. (OpenAI-Codex)
 
 - Align the website CAS trusted CI blob with the workflow that checks the protected website branch. (OpenAI-Codex)

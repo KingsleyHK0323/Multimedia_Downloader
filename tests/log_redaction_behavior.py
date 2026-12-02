@@ -87,6 +87,11 @@ scope = {
     "ErrorKind": errors.ErrorKind,
     "OperationCancelled": errors.OperationCancelled,
     "redact_sensitive_urls": module.redact_sensitive_urls,
+    # OpenAI-Codex: model disk space and site selection for the synthetic URL.
+    "shutil": SimpleNamespace(
+        disk_usage=lambda _path: SimpleNamespace(free=200 * 1024**2)
+    ),
+    "_bilibili_url": lambda _url: False,
     "time": fake_time,
     "_MAX_RETRIES": 2,
     "_RETRY_DELAY_S": 2,
@@ -98,7 +103,7 @@ exec(compiled, scope)  # noqa: S102
 raw_url = "https://example.invalid/media?token=SYNTHETIC_INPUT_42"
 attempted, starts, log_events = [], [], []
 downloader = scope["Downloader"](
-    object(),
+    SimpleNamespace(save_path="synthetic-output"),
     log_cb=lambda level, key, **fmt: log_events.append((level, key, fmt)),
     item_start_cb=lambda _index, _total, value: starts.append(value),
 )
