@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+- Run formatter follow-ups only for the active formatter App pull request. Both planners use the checked commit, so a merged owner pull request or a reused branch cannot start formatting unrelated work. (OpenAI-Codex_ci_retry_review)
+
 - Automatically retry a failed Python matrix once when GitHub confirms that a macOS job never received a hosted runner. (OpenAI-Codex)
 
 - Check the deployed Pages app and its project-scoped JavaScript entry point so editing the site title no longer breaks the weekly health check. (OpenAI-Codex)

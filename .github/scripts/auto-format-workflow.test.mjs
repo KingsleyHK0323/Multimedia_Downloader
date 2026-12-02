@@ -151,6 +151,28 @@ test('manual dry-run plans independently while preventing every App-token step',
   assert.match(reconcile, /github\.event_name != 'workflow_dispatch' \|\| inputs\.dry_run != true/);
 });
 
+// OpenAI-Codex_ci_retry_review: bind both planners and every credentialed step to the trigger check.
+test('completed shared-branch checks require an owned PR before planning and before App credentials', () => {
+  const gate = main.split('  ready:\n')[1].split('\n  plan-one:')[0];
+  assert.match(gate, /pull-requests: read/);
+  assert.match(gate, /ref: \$\{\{ job\.workflow_sha \}\}/);
+  assert.match(gate, /github\.event_name != 'workflow_run' \|\| steps\.trigger\.outputs\.pr != ''/);
+  assert.match(gate, /await formatterTriggerPR\(github, context\)/);
+  const writer = main.split('\n  reconcile:\n')[1];
+  assert.match(writer, /needs: \[ready, plan-one, plan-two\]/);
+  assert.match(writer, /needs\.ready\.outputs\.trigger_pr/);
+  const check = writer.indexOf('await formatterTriggerPR(github, context)');
+  const token = writer.indexOf('name: Create repository-scoped App token');
+  assert.ok(check >= 0 && check < token);
+  assert.equal((writer.match(/if: steps\.current\.outputs\.eligible == 'true'/g) || []).length, 2);
+  assert.match(plan, /PLAN_TRIGGER_HEAD: \$\{\{ github\.event\.workflow_run\.head_sha \}\}/);
+  assert.match(plan, /if \[\[ -n "\$PLAN_TRIGGER_HEAD" \]\]; then[\s\S]+?source_ref="\$EXPECTED_WORKFLOW_SHA"/);
+  assert.match(plan, /service="\$PLAN_TRIGGER_HEAD"/);
+  assert.match(plan, /"\$service:refs\/heads\/service"/);
+  assert.doesNotMatch(plan, /refs\/heads\/automation\/protected-workflows:refs\/heads\/service/);
+  assert.match(plan, /\[\[ "\$status" == 2 \]\] \|\| exit "\$status"/);
+});
+
 const previewStart = "          # BEGIN FORMAT_PREVIEW_SUMMARY\n          python -I - <<'PY'\n";
 const previewEnd = "\n          PY\n          # END FORMAT_PREVIEW_SUMMARY";
 assert.equal(plan.split(previewStart).length, 2);
