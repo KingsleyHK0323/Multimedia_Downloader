@@ -90,9 +90,16 @@ function Show-Control($Element) {
     }
 }
 function Set-Input($Element, [string] $Text) {
-    $value = $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-    $value.SetValue($Text)
-    if ($value.Current.Value -cne $Text) { throw 'The visible input did not retain the test value.' }
+    Show-Control $Element
+    $Element.SetFocus()
+    [void](Wait-For { $Element.Current.HasKeyboardFocus } 'focus on the fixture input' 8)
+    [Windows.Forms.Clipboard]::SetText($Text)
+    [Windows.Forms.SendKeys]::SendWait('^a')
+    [Windows.Forms.SendKeys]::SendWait('^v')
+    [void](Wait-For {
+        $value = $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $value.Current.Value.TrimEnd([char]13, [char]10) -ceq $Text
+    } ("the fixture value in " + $Element.Current.Name) 8)
 }
 function Read-BrowserChoice($Element) {
     $value = $null
@@ -136,7 +143,7 @@ try {
     $version = [version]::new($info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart)
     $evidence.installedFileVersion = $version.ToString()
     if ($version -ne $ExpectedVersion) { throw "Unexpected installed executable version: $version" }
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
     $typeProperty = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
     $idProperty = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
     $nameProperty = [System.Windows.Automation.AutomationElement]::NameProperty
