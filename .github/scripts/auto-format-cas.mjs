@@ -118,58 +118,109 @@ export function readPlan(root) {
   return { plan, outputs, mergedCleanupRace };
 }
 
-// OpenAI-Codex_ci_retry_review: shared-branch check completions may outlive their PR.
-export async function formatterTriggerPR(github, context) {
-  const { owner, repo } = context.repo;
-  const run = context.payload?.workflow_run;
-  if (owner + '/' + repo !== FULL || context.ref !== 'refs/heads/' + SOURCE ||
-      context.eventName !== 'workflow_run' || run?.event !== 'push' || run.head_branch !== SERVICE ||
-      run.repository?.id !== REPO_ID || run.head_repository?.id !== REPO_ID || !isOid(run.head_sha)) {
-    fail('Unexpected formatter completion event.');
-  }
-  // Two results are sufficient to detect ambiguity across all base branches.
-  const { data: open } = await github.rest.pulls.list({ owner, repo, state: 'open', head: owner + ':' + SERVICE, per_page: 2 });
-  if (!Array.isArray(open) || open.length > 1) fail('Ambiguous formatter completion PR inventory.');
-  if (!open.length) return null;
-  const [pr] = open;
-  const sameRepo = value => value?.id === REPO_ID && value.full_name === FULL;
-  if (!Number.isSafeInteger(pr?.number) || pr.number < 1 || pr.state !== 'open' ||
-      !sameRepo(pr.head?.repo) || !sameRepo(pr.base?.repo) || pr.head.ref !== SERVICE ||
-      !isOid(pr.head.sha) || typeof pr.base.ref !== 'string' || !pr.base.ref ||
-      !(pr.body === null || typeof pr.body === 'string')) fail('Invalid formatter completion PR.');
-  let ref;
+// OpenAI-Codex_ci_retry_review: plan from one immutable, owned service snapshot for every entry point.
+const signedApp = (commit, head) => commit?.sha === head && isBot(commit.author) &&
+  commit.committer?.id === 19864447 && commit.committer.login === 'web-flow' && commit.committer.type === 'User' &&
+  commit.commit?.verification?.verified === true && commit.commit.verification.reason === 'valid';
+const formatMessage = /^style: format changed Python files\n\nOpenAI-Codex_format_architecture\nFormat-Plan-SHA256: [0-9a-f]{64}$/;
+const healthMessage = /^chore: update scheduled CI health report\n\nOpenAI-Codex_health_release_architecture\nHealth-CI: ([1-9][0-9]*)\/[1-9][0-9]*\nWriter-Run: [1-9][0-9]*\/[1-9][0-9]*$/;
+const patchMessage = /^chore: release v[0-9]+\.[0-9]+\.[0-9]+ after PR #([1-9][0-9]*)\n\nAutomatic patch release for merged PR #\1\nPatch-Source-SHA: ([0-9a-f]{40})\nPatch-Plan-Date: [0-9]{4}-[0-9]{2}-[0-9]{2}\nOpenAI-Codex_health_release_architecture$/;
+function otherAppWork(message, pr) {
+  const health = healthMessage.exec(message);
+  if (health) return !pr || (pr.title === 'chore: update scheduled CI health report' && pr.body ===
+    'Updates the scheduled CI health report from https://github.com/' + FULL + '/actions/runs/' +
+    health[1] + '.\n\nOpenAI-Codex_health_release_architecture');
+  const patch = patchMessage.exec(message);
+  return Boolean(patch && (!pr || (pr.title === 'chore: prepare automatic patch release after PR #' + patch[1] &&
+    pr.body === '<!-- automatic-patch-source:' + patch[1] + ':' + patch[2] + ' -->\n\n' +
+      'Prepares the version update for the verified merged source PR.\n\nOpenAI-Codex_health_release_architecture')));
+}
+const isOwner = user => user?.type === 'User' && user.id === 157894869 && user.login === 'KingsleyHK0323';
+const vacant = { key: 'vacant', head: '', pr: null };
+const retired = { status: 'formatter-trigger-no-longer-active' };
+
+async function serviceHead(github, args) {
   try {
-    ref = (await github.rest.git.getRef({ owner, repo, ref: 'heads/' + SERVICE })).data;
+    const { data } = await github.rest.git.getRef({ ...args, ref: 'heads/' + SERVICE });
+    if (data?.ref !== 'refs/heads/' + SERVICE || data.object?.type !== 'commit' || !isOid(data.object.sha)) {
+      fail('Invalid formatter service branch.');
+    }
+    return data.object.sha;
   } catch (error) {
     if (error.status === 404) return null;
     throw error;
   }
-  if (ref?.ref !== 'refs/heads/' + SERVICE || ref.object?.type !== 'commit' || !isOid(ref.object.sha)) {
-    fail('Invalid formatter completion branch.');
-  }
-  if (ref.object.sha !== run.head_sha) return null;
-  if (pr.head.sha !== run.head_sha) fail('The formatter completion PR and branch disagree.');
-  const marked = pr.body?.includes(MARKER);
-  if (isBot(pr.user)) {
-    if (!marked) return null;
-    if (pr.base.ref !== SOURCE) fail('Formatter completion PR targets an unexpected branch.');
-    return pr.number;
-  }
-  if (!marked && pr.user?.type === 'User' && pr.user.id === 157894869 && pr.user.login === owner) return null;
-  fail('Unknown formatter completion PR ownership.');
 }
 
-export async function reconcileFormatter({ github, app, context, appSlug, workflowSha, artifactRoot, triggerPr, log = console }) {
+export async function formatterServiceSnapshot(github, context) {
+  const { owner, repo } = context.repo;
+  const event = context.eventName;
+  const run = context.payload?.workflow_run;
+  if (owner + '/' + repo !== FULL || context.ref !== 'refs/heads/' + SOURCE ||
+      !['push', 'schedule', 'workflow_dispatch', 'workflow_run'].includes(event)) fail('Unexpected formatter event.');
+  if (event === 'workflow_dispatch') {
+    const dry = context.payload?.inputs?.dry_run;
+    if (dry === true || dry === 'true') return { key: 'preview', head: '', pr: null };
+    if (dry !== false && dry !== 'false') fail('Unknown formatter dispatch mode.');
+  }
+  if (event === 'workflow_run' && (run?.event !== 'push' || run.head_branch !== SERVICE ||
+      run.repository?.id !== REPO_ID || run.head_repository?.id !== REPO_ID || !isOid(run.head_sha))) {
+    fail('Unexpected formatter completion event.');
+  }
+  const args = { owner, repo };
+  const head = await serviceHead(github, args);
+  const all = await github.paginate(github.rest.pulls.list, { ...args, state: 'all', head: owner + ':' + SERVICE, per_page: 100 });
+  if (!Array.isArray(all) || all.length > 1000 || all.some(pr => !Number.isSafeInteger(pr?.number) || pr.number < 1 ||
+      !['open', 'closed'].includes(pr.state) || pr.head?.ref !== SERVICE) ||
+      new Set(all.map(pr => pr.number)).size !== all.length) fail('Incomplete formatter service PR inventory.');
+  const open = all.filter(pr => pr.state === 'open');
+  if (open.length > 1) fail('Ambiguous formatter service PR inventory.');
+  if (await serviceHead(github, args) !== head) return null;
+  if (event === 'workflow_run' && run.head_sha !== head) return null;
+  if (!head && !open.length) return event === 'workflow_run' ? null : vacant;
+  const closed = all.filter(pr => pr.state === 'closed' && pr.head.sha === head);
+  if (closed.length > 1 || (open.length && closed.length)) fail('Ambiguous formatter service head ownership.');
+  const pr = open[0] ?? closed[0];
+  if (pr) {
+    const sameRepo = r => r?.id === REPO_ID && r.full_name === FULL;
+    if (!head || !sameRepo(pr.head.repo) || !sameRepo(pr.base?.repo) || !isOid(pr.head.sha) ||
+        pr.head.sha !== head || ![SOURCE, 'Multimedia_Downloader_Website'].includes(pr.base.ref) ||
+        !(pr.body === null || typeof pr.body === 'string')) fail('Invalid formatter completion PR or service head.');
+    const marked = pr.body?.includes(MARKER);
+    if (isOwner(pr.user) && !marked) return null;
+    if (!isBot(pr.user) || pr.base.ref !== SOURCE) fail('Unknown formatter service PR ownership or unexpected branch.');
+    if (marked && (pr.title !== 'style: format changed Python files' || !pr.body.includes('OpenAI-Codex_format_architecture'))) {
+      fail('Invalid formatter App PR identity.');
+    }
+  }
+  if (event === 'workflow_run' && !pr) return null;
+  const commit = (await github.rest.repos.getCommit({ ...args, ref: head })).data;
+  if (!signedApp(commit, head)) fail('The unclaimed or marked service head is not a verified App commit.');
+  const message = commit.commit.message;
+  if (otherAppWork(message, pr)) return null;
+  if (pr && !pr.body?.includes(MARKER)) fail('Unrecognized automation App PR or mismatched signed commit.');
+  if (!formatMessage.test(message)) fail('The service head is not signed formatter output.');
+  if (pr?.state === 'closed') return null;
+  return { key: pr ? 'pr:' + pr.number + ':' + head : 'orphan:' + head, head, pr: pr?.number ?? null };
+}
+
+export async function reconcileFormatter(args) {
+  if (typeof args.serviceSnapshot !== 'string' || !/^(?:vacant|orphan:[0-9a-f]{40}|pr:[1-9][0-9]*:[0-9a-f]{40})$/.test(args.serviceSnapshot)) {
+    fail('Missing writable formatter snapshot.');
+  }
+  const inspect = () => formatterServiceSnapshot(args.github, args.context);
+  const snapshot = await inspect();
+  if (snapshot?.key !== args.serviceSnapshot) return retired;
+  return reconcileVerifiedPlan({ ...args, snapshot, stillCurrent: async expected => (await inspect())?.key === expected });
+}
+
+// The writer verifies plans, checks and both refs independently of admission.
+export async function reconcileVerifiedPlan({ github, app, context, appSlug, workflowSha, artifactRoot, snapshot, stillCurrent, log = console }) {
   const { owner, repo } = context.repo || {};
   if (owner + '/' + repo !== FULL || context.ref !== 'refs/heads/' + SOURCE ||
       appSlug !== 'kingsley-multimedia-automation' || !isOid(workflowSha)) {
     fail('Unexpected repository, source ref, App, or workflow revision.');
   }
-  const followUp = context.eventName === 'workflow_run';
-  const retired = { status: 'formatter-trigger-no-longer-active' };
-  if (followUp && (!Number.isSafeInteger(triggerPr) || triggerPr < 1)) fail('Missing formatter trigger PR.');
-  const triggerActive = async () => !followUp || await formatterTriggerPR(github, context) === triggerPr;
-  if (!await triggerActive()) return retired;
   const application = (await app.request('GET /apps/{app_slug}', { app_slug: appSlug })).data;
   const actor = (await app.rest.users.getByUsername({ username: BOT_LOGIN })).data;
   const repository = (await app.rest.repos.get({ owner, repo })).data;
@@ -179,7 +230,7 @@ export async function reconcileFormatter({ github, app, context, appSlug, workfl
     fail('The repository or automation App identity is unexpected.');
   }
   const { plan, outputs, mergedCleanupRace } = readPlan(artifactRoot);
-  if (followUp && plan.service !== context.payload.workflow_run.head_sha) fail('Formatter plan targets another push.');
+  if (snapshot && (mergedCleanupRace || plan.service !== (snapshot.head || null))) fail('Formatter plan targets another service snapshot.');
   const getRef = async (branch, missing = false) => {
     try {
       const value = (await github.rest.git.getRef({ owner, repo, ref: 'heads/' + branch })).data;
@@ -291,10 +342,7 @@ export async function reconcileFormatter({ github, app, context, appSlug, workfl
   const message = 'style: format changed Python files\n\nOpenAI-Codex_format_architecture\nFormat-Plan-SHA256: ' + messageDigest;
   const commitsBot = async sha => {
     const detail = (await github.rest.repos.getCommit({ owner, repo, ref: sha })).data;
-    if (detail?.sha !== sha || !isBot(detail.author) || detail.committer?.id !== 19864447 ||
-        detail.committer?.login !== 'web-flow' || detail.committer?.type !== 'User' ||
-        detail.commit?.verification?.verified !== true || detail.commit.verification.reason !== 'valid' ||
-        !/^style: format changed Python files\n\nOpenAI-Codex_format_architecture\nFormat-Plan-SHA256: [0-9a-f]{64}$/.test(detail.commit.message || '')) {
+    if (!signedApp(detail, sha) || !formatMessage.test(detail.commit.message || '')) {
       fail('The formatter branch is not a verified App commit.');
     }
     return detail;
@@ -341,13 +389,13 @@ export async function reconcileFormatter({ github, app, context, appSlug, workfl
   const allPrs = await listPrs();
   const open = allPrs.filter(pr => pr.state === 'open');
   if (open.length > 1) fail('More than one PR uses the service branch.');
-  if (followUp && (!open.length || open[0].number !== triggerPr)) return retired;
+  if (snapshot && (open[0]?.number ?? null) !== snapshot.pr) return retired;
   if (open.length && (!isBot(open[0].user) || typeof open[0].body !== 'string' || !open[0].body.includes(MARKER))) {
     fail('The service branch is occupied by another PR.');
   }
   const previous = allPrs.find(pr => isBot(pr.user) && typeof pr.body === 'string' && pr.body.includes(MARKER));
   let serviceHead = await getRef(SERVICE, true);
-  if (followUp && serviceHead !== plan.service) return retired;
+  if (snapshot && serviceHead !== plan.service) return retired;
   // OpenAI-Codex_format_architecture: the ref can also disappear after both snapshots.
   const noWork = plan.files.length === 0 && plan.warning_count === 0 &&
     plan.warnings.length === 0 && plan.prior.length === 0 && plan.limited === false;
@@ -448,6 +496,7 @@ export async function reconcileFormatter({ github, app, context, appSlug, workfl
   if (recoveredOrphan) {
     await requireBase();
     if ((await listPrs()).some(value => value.state === 'open')) fail('Another service PR appeared.');
+    if (!await stillCurrent(snapshot?.key)) return retired;
     const opened = (await app.rest.pulls.create({ owner, repo, head: SERVICE, base: SOURCE,
       title: 'style: format changed Python files',
       body: MARKER + '\n\nFormats verified Python files with Black 25.1.0.\n\nOpenAI-Codex_format_architecture' })).data;
@@ -464,7 +513,7 @@ export async function reconcileFormatter({ github, app, context, appSlug, workfl
     }
   }
   if (!currentMatches) {
-    if (!await triggerActive()) return retired;
+    if (!await stillCurrent(snapshot?.key)) return retired;
     if (!pr && serviceHead) {
       const comparison = (await github.rest.repos.compareCommits({ owner, repo, base: serviceHead, head: base })).data;
       if (comparison?.merge_base_commit?.sha !== serviceHead || comparison.behind_by !== 0 ||
@@ -500,7 +549,7 @@ export async function reconcileFormatter({ github, app, context, appSlug, workfl
     await requireBase();
     if (await rulesSnapshot() !== firstRules) fail('Source_Code rules changed before updating the service branch.');
     if (pr) await prInfo(pr.number, serviceHead, true);
-    if (!await triggerActive()) return retired;
+    if (!await stillCurrent(snapshot?.key)) return retired;
     if (serviceHead) {
       const mutation = await app.graphql('mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }', {
         input: { repositoryId: repository.node_id, clientMutationId: 'format-service-' + serviceHead,
@@ -518,6 +567,7 @@ export async function reconcileFormatter({ github, app, context, appSlug, workfl
     if (!pr) {
       await requireBase();
       if ((await listPrs()).some(value => value.state === 'open')) fail('Another service PR appeared.');
+      if (!await stillCurrent('orphan:' + serviceHead)) return retired;
       const opened = (await app.rest.pulls.create({ owner, repo, head: SERVICE, base: SOURCE,
         title: 'style: format changed Python files',
         body: MARKER + '\n\nFormats verified Python files with Black 25.1.0.\n\nOpenAI-Codex_format_architecture' })).data;
@@ -622,7 +672,7 @@ export async function reconcileFormatter({ github, app, context, appSlug, workfl
   if (JSON.stringify(evidence) !== JSON.stringify(again)) fail('Required job attempts changed before source update.');
   await requireBase();
   await verifyHistoricalProof();
-  if (!await triggerActive()) return retired;
+  if (!await stillCurrent(snapshot?.key)) return retired;
   const mutation = await app.graphql('mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }', {
     input: { repositoryId: repository.node_id, clientMutationId: 'format-source-' + serviceHead,
       refUpdates: [{ name: 'refs/heads/' + SOURCE, beforeOid: base, afterOid: serviceHead, force: false }] },

@@ -40,8 +40,9 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      ready: ${{ toJSON(steps.check.outputs.ready == 'true' && (github.event_name != 'workflow_run' || steps.trigger.outputs.pr != '')) }}
-      trigger_pr: ${{ steps.trigger.outputs.pr }}
+      ready: ${{ toJSON(steps.check.outputs.ready == 'true' && steps.trigger.outputs.snapshot != '') }}
+      service_snapshot: ${{ steps.trigger.outputs.snapshot }}
+      service_head: ${{ steps.trigger.outputs.head }}
     steps:
       - name: Avoid planning until both push workflows complete
         id: check
@@ -76,26 +77,27 @@ jobs:
             });
             core.setOutput('ready', ready ? 'true' : 'false');
             // END FORMAT_READY_GATE
-      # OpenAI-Codex_ci_retry_review: only an active formatter PR consumes its push results.
+      # OpenAI-Codex_ci_retry_review: bind all planning to one read-only ownership decision.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: github.event_name == 'workflow_run' && steps.check.outputs.ready == 'true'
+        if: steps.check.outputs.ready == 'true'
         with:
           ref: ${{ job.workflow_sha }}
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: /.github/scripts/auto-format-cas.mjs
-      - name: Identify the active formatter PR
-        if: github.event_name == 'workflow_run' && steps.check.outputs.ready == 'true'
+      - name: Identify the shared branch before planning
+        if: steps.check.outputs.ready == 'true'
         id: trigger
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const { pathToFileURL } = require('node:url');
             const file = require('node:path').join(process.env.GITHUB_WORKSPACE, '.github/scripts/auto-format-cas.mjs');
-            const { formatterTriggerPR } = await import(pathToFileURL(file).href);
-            const pr = await formatterTriggerPR(github, context);
-            core.setOutput('pr', pr ?? '');
-            if (!pr) core.notice('The shared branch check no longer belongs to an active formatter PR.');
+            const { formatterServiceSnapshot } = await import(pathToFileURL(file).href);
+            const state = await formatterServiceSnapshot(github, context);
+            core.setOutput('snapshot', state?.key ?? '');
+            core.setOutput('head', state?.head ?? '');
+            if (!state) core.notice('Formatting deferred while the shared branch is in another task or completing cleanup.');
   plan-one:
     needs: [ready]
     if: >-
@@ -112,6 +114,7 @@ jobs:
     uses: ./.github/workflows/formatter-plan.yml
     with:
       replica: one
+      service_sha: ${{ needs.ready.outputs.service_head }}
       include_service: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
   plan-two:
     needs: [ready]
@@ -129,6 +132,7 @@ jobs:
     uses: ./.github/workflows/formatter-plan.yml
     with:
       replica: two
+      service_sha: ${{ needs.ready.outputs.service_head }}
       include_service: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run != true }}
   dry-run:
     needs: [plan-one, plan-two]
@@ -179,18 +183,6 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - name: Verify exact workflow revision
-        if: github.event_name != 'workflow_run'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ACTUAL_REF: ${{ github.ref }}
-          WORKFLOW_SHA: ${{ job.workflow_sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$ACTUAL_REF" == refs/heads/Source_Code && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
-          tip="$(gh api repos/KingsleyHK0323/Multimedia_Downloader/git/ref/heads/Source_Code --jq '.object.sha')"
-          [[ "$tip" == "$WORKFLOW_SHA" ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ job.workflow_sha }}
@@ -341,7 +333,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
-          FORMAT_TRIGGER_PR: ${{ needs.ready.outputs.trigger_pr }}
+          FORMAT_SERVICE_SNAPSHOT: ${{ needs.ready.outputs.service_snapshot }}
         with:
           script: |
             const ref = (await github.rest.git.getRef({ ...context.repo, ref: 'heads/Source_Code' })).data;
@@ -350,16 +342,13 @@ jobs:
                 ref.object?.type !== 'commit' || !/^[0-9a-f]{40}$/.test(ref.object.sha)) {
               throw new Error('Invalid protected formatter revision.');
             }
-            if (context.eventName === 'workflow_run') {
-              if (ref.object.sha !== sha) { core.notice('A newer source revision superseded this formatter check.'); return; }
-              const file = require('node:path').join(process.env.GITHUB_WORKSPACE, 'trusted-automation', '.github/scripts/auto-format-cas.mjs');
-              const { formatterTriggerPR } = await import(require('node:url').pathToFileURL(file).href);
-              if (await formatterTriggerPR(github, context) !== Number(process.env.FORMAT_TRIGGER_PR)) {
-                core.notice('The formatter PR changed while the independent plans were running.');
-                return;
-              }
-            } else if (ref.object.sha !== sha) {
-              throw new Error('Source_Code moved before formatting.');
+            if (ref.object.sha !== sha) { core.notice('A newer source revision superseded the formatting plan.'); return; }
+            const file = require('node:path').join(process.env.GITHUB_WORKSPACE, 'trusted-automation', '.github/scripts/auto-format-cas.mjs');
+            const { formatterServiceSnapshot } = await import(require('node:url').pathToFileURL(file).href);
+            const state = await formatterServiceSnapshot(github, context);
+            if (!state || state.key === 'preview' || state.key !== process.env.FORMAT_SERVICE_SNAPSHOT) {
+              core.notice('The shared branch changed while the independent plans were running.');
+              return;
             }
             core.setOutput('eligible', 'true');
       - name: Create repository-scoped App token
@@ -379,7 +368,7 @@ jobs:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
-          FORMAT_TRIGGER_PR: ${{ needs.ready.outputs.trigger_pr }}
+          FORMAT_SERVICE_SNAPSHOT: ${{ needs.ready.outputs.service_snapshot }}
         with:
           script: |
             const path = require('node:path');
@@ -388,7 +377,7 @@ jobs:
             const { reconcileFormatter } = await import(pathToFileURL(file).href);
             const app = getOctokit(process.env.APP_TOKEN);
             const result = await reconcileFormatter({ github, app, context, appSlug: process.env.APP_SLUG,
-              workflowSha: process.env.WORKFLOW_SHA, triggerPr: Number(process.env.FORMAT_TRIGGER_PR),
+              workflowSha: process.env.WORKFLOW_SHA, serviceSnapshot: process.env.FORMAT_SERVICE_SNAPSHOT,
               artifactRoot: path.join(process.env.RUNNER_TEMP, 'format-artifacts'),
               log: { warn: message => core.warning(message) } });
             core.notice('Formatter reconciliation: ' + JSON.stringify(result));

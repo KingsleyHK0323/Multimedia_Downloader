@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
-import { formatterTriggerPR, readPlan, reconcileFormatter } from './auto-format-cas.mjs';
+import { formatterServiceSnapshot, readPlan, reconcileFormatter as runFormatter, reconcileVerifiedPlan as reconcileFormatter } from './auto-format-cas.mjs';
 
 const owner = 'KingsleyHK0323', repo = 'Multimedia_Downloader';
 const full = owner + '/' + repo, service = 'automation/protected-workflows';
@@ -226,7 +226,7 @@ function fixture(options = {}) {
     },
   };
   const args = { github, app, context, appSlug: 'kingsley-multimedia-automation', workflowSha: oid('a'),
-    artifactRoot: root, log: { warn() {} } };
+    artifactRoot: root, stillCurrent: async () => true, log: { warn() {} } };
   return { state, args, writePlan, dispose: () => rmSync(root, { recursive: true, force: true }) };
 }
 
@@ -435,7 +435,7 @@ test('the merged owner PR #148 cannot launch a plan before or after branch clean
       base: { ref: 'Source_Code', repo: repository } };
     f.state.prs.push(pr);
     f.state.refs.set(service, head);
-    const active = () => formatterTriggerPR(f.args.github, completion(head));
+    const active = () => formatterServiceSnapshot(f.args.github, completion(head));
     assert.equal(await active(), null);
     pr.state = 'closed';
     assert.equal(await active(), null);
@@ -451,8 +451,8 @@ test('active formatter completion requires one owned PR, the source base and the
     await reconcileFormatter(f.args);
     const [pr] = f.state.prs;
     const event = completion(pr.head.sha);
-    const active = () => formatterTriggerPR(f.args.github, event);
-    assert.equal(await active(), pr.number);
+    const active = () => formatterServiceSnapshot(f.args.github, event);
+    assert.equal((await active()).pr, pr.number);
     event.payload.workflow_run.head_sha = oid('f');
     assert.equal(await active(), null);
     event.payload.workflow_run.head_sha = pr.head.sha;
@@ -464,9 +464,11 @@ test('active formatter completion requires one owned PR, the source base and the
     pr.base.ref = 'Source_Code';
     const body = pr.body;
     pr.body = 'Scheduled health update';
-    assert.equal(await active(), null);
+    await assert.rejects(active, /Unrecognized automation App PR/);
     pr.body = body;
     pr.user = { id: 2, login: owner, type: 'User' };
+    await assert.rejects(active, /ownership/);
+    pr.user = { id: 157894869, login: owner, type: 'User' };
     await assert.rejects(active, /ownership/);
     pr.user = bot;
     pr.head.repo.id = 1;
@@ -477,6 +479,128 @@ test('active formatter completion requires one owned PR, the source base and the
   } finally { f.dispose(); }
 });
 
+// OpenAI-Codex_ci_retry_review: replay the squash merge and delayed service-ref cleanup from run 46859902168.
+test('push, schedule and manual apply defer the #150 owner head, then resume when the ref is vacant', async () => {
+  const head = '3276d1c70b27356047663047011bdb088c985b36';
+  const merge = '190c0c9bcd77839344b13e65da6ec1fc530585a1';
+  const repository = { id: 1251103365, full_name: full };
+  const f = fixture();
+  try {
+    const pr = { number: 150, state: 'open', user: { id: 157894869, login: owner, type: 'User' },
+      body: 'Formatter ownership fix', head: { ref: service, sha: head, repo: repository },
+      base: { ref: 'Source_Code', repo: repository } };
+    f.state.refs.set('Source_Code', merge);
+    f.state.refs.set(service, head);
+    f.state.prs.push(pr);
+    const entries = ['push', 'schedule', 'workflow_dispatch'].map(eventName => ({
+      ...context, eventName, payload: { inputs: { dry_run: 'false' } },
+    }));
+    for (const state of ['open', 'closed']) {
+      pr.state = state;
+      if (state === 'closed') Object.assign(pr, { merged_at: '2026-12-02T10:18:58Z', merge_commit_sha: merge });
+      for (const entry of [...entries, completion(head)]) {
+        assert.equal(await formatterServiceSnapshot(f.args.github, entry), null);
+      }
+    }
+    f.state.refs.delete(service);
+    for (const entry of entries) {
+      assert.deepEqual(await formatterServiceSnapshot(f.args.github, entry), { key: 'vacant', head: '', pr: null });
+    }
+    assert.equal(await formatterServiceSnapshot(f.args.github, completion(head)), null);
+    assert.deepEqual(f.state.writes, []);
+  } finally { f.dispose(); }
+});
+
+test('manual dry runs preview only the source without reading or writing the service branch', async () => {
+  const entry = { ...context, eventName: 'workflow_dispatch', payload: { inputs: { dry_run: 'true' } } };
+  assert.deepEqual(await formatterServiceSnapshot({}, entry), { key: 'preview', head: '', pr: null });
+  await assert.rejects(runFormatter({ context: entry, serviceSnapshot: 'preview' }), /writable formatter snapshot/);
+  entry.payload.inputs = {};
+  await assert.rejects(formatterServiceSnapshot({}, entry), /dispatch mode/);
+});
+
+test('signed health and version-update commits defer, and a mismatched purpose or signature fails', async () => {
+  const f = fixture();
+  try {
+    await reconcileFormatter(f.args);
+    const [pr] = f.state.prs;
+    const head = pr.head.sha;
+    const commit = f.state.commits.get(head);
+    const entry = { ...context, eventName: 'schedule' };
+    const snapshot = () => formatterServiceSnapshot(f.args.github, entry);
+    const health = 'chore: update scheduled CI health report';
+    const signature = 'OpenAI-Codex_health_release_architecture';
+    const healthBody = 'Updates the scheduled CI health report from https://github.com/' + full + '/actions/runs/46383025631.\n\n' + signature;
+    const patchBody = '<!-- automatic-patch-source:150:' + oid('a') + ' -->\n\nPrepares the version update for the verified merged source PR.\n\n' + signature;
+    for (const [title, body, message] of [
+      [health, healthBody, health + '\n\n' + signature + '\nHealth-CI: 46383025631/1\nWriter-Run: 46383315196/1'],
+      ['chore: prepare automatic patch release after PR #150', patchBody, 'chore: release v4.3.26 after PR #150\n\n' +
+        'Automatic patch release for merged PR #150\nPatch-Source-SHA: ' + oid('a') + '\nPatch-Plan-Date: 2026-12-02\n' + signature],
+    ]) {
+      Object.assign(pr, { title, body });
+      commit.message = message;
+      assert.equal(await snapshot(), null);
+      f.state.prs.pop();
+      assert.equal(await snapshot(), null);
+      f.state.prs.push(pr);
+      pr.body += '\nother purpose';
+      await assert.rejects(snapshot, /Unrecognized automation App PR/);
+      pr.body = body;
+      f.state.options.badBot = true;
+      await assert.rejects(snapshot, /verified App commit/);
+      f.state.options.badBot = false;
+    }
+    f.state.prs.pop();
+    commit.message = 'Unknown service purpose';
+    await assert.rejects(snapshot, /signed formatter output/);
+  } finally { f.dispose(); }
+});
+
+test('a service ref appearing after preflight or changing during classification controls no writes', async () => {
+  for (const moment of ['before writer', 'during writer', 'between ref reads']) {
+    const f = fixture();
+    try {
+      const ctx = { ...context, eventName: 'push' };
+      const initial = await formatterServiceSnapshot(f.args.github, ctx);
+      assert.equal(initial.key, 'vacant');
+      const head = oid('e');
+      const occupy = () => {
+        const repo = { id: 1251103365, full_name: full };
+        f.state.refs.set(service, head);
+        f.state.prs.push({ number: 150, state: 'open', body: 'Owner change', user: { id: 157894869, login: owner, type: 'User' },
+          head: { ref: service, sha: head, repo }, base: { ref: 'Source_Code', repo } });
+      };
+      if (moment === 'before writer') occupy();
+      if (moment === 'during writer') {
+        const tree = f.args.github.rest.git.getTree;
+        f.args.github.rest.git.getTree = args => { occupy(); return tree(args); };
+      }
+      if (moment === 'between ref reads') {
+        const original = f.args.github.paginate;
+        f.args.github.paginate = async (method, args) => {
+          const result = await original(method, args);
+          if (!f.state.refs.has(service)) occupy();
+          return result;
+        };
+      }
+      const result = await runFormatter({ ...f.args, context: ctx, serviceSnapshot: initial.key });
+      assert.equal(result.status, 'formatter-trigger-no-longer-active');
+      assert.deepEqual(f.state.writes, []);
+    } finally { f.dispose(); }
+  }
+});
+
+test('a vacant authoritative branch permits normal source formatting and the owned PR then updates Source_Code', async () => {
+  const f = fixture();
+  try {
+    const ctx = { ...context, eventName: 'push' };
+    const snapshot = async () => (await formatterServiceSnapshot(f.args.github, ctx)).key;
+    assert.equal((await runFormatter({ ...f.args, context: ctx, serviceSnapshot: await snapshot() })).status, 'created');
+    f.writePlan();
+    assert.equal((await runFormatter({ ...f.args, context: ctx, serviceSnapshot: await snapshot() })).status, 'updated-source');
+  } finally { f.dispose(); }
+});
+
 test('the writer binds a completion to its original PR until the protected update', async () => {
   for (const state of ['active', 'closed', 'replacement', 'closed-during-checks']) {
     const f = fixture();
@@ -484,7 +608,7 @@ test('the writer binds a completion to its original PR until the protected updat
       await reconcileFormatter(f.args);
       f.writePlan();
       const [pr] = f.state.prs;
-      const args = { ...f.args, context: completion(pr.head.sha), triggerPr: pr.number };
+      const args = { ...f.args, context: completion(pr.head.sha), serviceSnapshot: 'pr:' + pr.number + ':' + pr.head.sha };
       const writes = f.state.writes.length;
       if (state === 'closed') pr.state = 'closed';
       if (state === 'replacement') pr.number++;
@@ -496,7 +620,7 @@ test('the writer binds a completion to its original PR until the protected updat
           return get(value);
         };
       }
-      const result = await reconcileFormatter(args);
+      const result = await runFormatter(args);
       assert.equal(result.status, state === 'active' ? 'updated-source' : 'formatter-trigger-no-longer-active');
       assert.deepEqual(f.state.writes.slice(writes), state === 'active' ? ['source-cas'] : []);
     } finally { f.dispose(); }
@@ -569,9 +693,9 @@ test('a verified orphan branch is recovered without replacing its commit', async
     f.writePlan();
     const head = f.state.refs.get(service);
     const writes = f.state.writes.length;
-    assert.equal(await formatterTriggerPR(f.args.github, completion(head)), null);
+    assert.equal(await formatterServiceSnapshot(f.args.github, completion(head)), null);
     assert.equal(f.state.writes.length, writes);
-    const result = await reconcileFormatter({ ...f.args, context: { ...context, eventName: 'schedule' } });
+    const result = await runFormatter({ ...f.args, context: { ...context, eventName: 'schedule' }, serviceSnapshot: 'orphan:' + head });
     assert.equal(result.status, 'recovered');
     assert.equal(f.state.refs.get(service), oid('c'));
     assert.equal(f.state.writes.filter(value => value === 'service-create').length, 1);
