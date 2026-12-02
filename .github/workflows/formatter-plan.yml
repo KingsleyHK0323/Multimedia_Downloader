@@ -61,6 +61,7 @@ jobs:
           EXPECTED_WORKFLOW_SHA: ${{ job.workflow_sha }}
           PLAN_REPLICA: ${{ inputs.replica }}
           PLAN_INCLUDE_SERVICE: ${{ inputs.include_service }}
+          PLAN_TRIGGER_HEAD: ${{ github.event.workflow_run.head_sha }}
           GIT_CONFIG_NOSYSTEM: '1'
           GIT_CONFIG_GLOBAL: /dev/null
           GIT_TERMINAL_PROMPT: '0'
@@ -70,29 +71,32 @@ jobs:
           [[ "$PLAN_REPLICA" == one || "$PLAN_REPLICA" == two ]]
           [[ "$EXPECTED_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
           git init --bare --quiet "$FORMAT_GIT_DIR"
-          git -C "$FORMAT_GIT_DIR" -c core.hooksPath=/dev/null fetch --no-recurse-submodules --no-tags https://github.com/KingsleyHK0323/Multimedia_Downloader.git refs/heads/Source_Code:refs/heads/source
+          remote=https://github.com/KingsleyHK0323/Multimedia_Downloader.git
+          source_ref=refs/heads/Source_Code
+          if [[ -n "$PLAN_TRIGGER_HEAD" ]]; then
+            [[ "$PLAN_TRIGGER_HEAD" =~ ^[0-9a-f]{40}$ && "$PLAN_INCLUDE_SERVICE" == true ]]
+            source_ref="$EXPECTED_WORKFLOW_SHA"
+          fi
+          git -C "$FORMAT_GIT_DIR" -c core.hooksPath=/dev/null fetch --no-recurse-submodules --no-tags "$remote" "$source_ref:refs/heads/source"
           [[ "$(git -C "$FORMAT_GIT_DIR" rev-parse refs/heads/source)" == "$EXPECTED_WORKFLOW_SHA" ]]
           [[ "$PLAN_INCLUDE_SERVICE" == true || "$PLAN_INCLUDE_SERVICE" == false ]]
-          if [[ "$PLAN_INCLUDE_SERVICE" == false ]]; then
-            printf 'service=\n' >> "$GITHUB_OUTPUT"
-          else
-            set +e
-            git ls-remote --exit-code https://github.com/KingsleyHK0323/Multimedia_Downloader.git refs/heads/automation/protected-workflows > "$RUNNER_TEMP/service-ref"
-          status=$?
-          set -e
-          if [[ "$status" == 0 ]]; then
-            [[ "$(wc -l < "$RUNNER_TEMP/service-ref")" == 1 ]]
-            read -r service name < "$RUNNER_TEMP/service-ref"
-            [[ "$service" =~ ^[0-9a-f]{40}$ && "$name" == refs/heads/automation/protected-workflows ]]
-            git -C "$FORMAT_GIT_DIR" -c core.hooksPath=/dev/null fetch --no-recurse-submodules --no-tags https://github.com/KingsleyHK0323/Multimedia_Downloader.git refs/heads/automation/protected-workflows:refs/heads/service
+          # OpenAI-Codex_ci_retry_review: resolve the shared branch once and fetch the selected commit.
+          service="$PLAN_TRIGGER_HEAD"
+          if [[ "$PLAN_INCLUDE_SERVICE" == true && -z "$service" ]]; then
+            if git ls-remote --exit-code "$remote" refs/heads/automation/protected-workflows > "$RUNNER_TEMP/service-ref"; then
+              [[ "$(wc -l < "$RUNNER_TEMP/service-ref")" == 1 ]]
+              read -r service name < "$RUNNER_TEMP/service-ref"
+              [[ "$service" =~ ^[0-9a-f]{40}$ && "$name" == refs/heads/automation/protected-workflows ]]
+            else
+              status=$?
+              [[ "$status" == 2 ]] || exit "$status"
+            fi
+          fi
+          if [[ -n "$service" ]]; then
+            git -C "$FORMAT_GIT_DIR" -c core.hooksPath=/dev/null fetch --no-recurse-submodules --no-tags "$remote" "$service:refs/heads/service"
             [[ "$(git -C "$FORMAT_GIT_DIR" rev-parse refs/heads/service)" == "$service" ]]
-            printf 'service=%s\n' "$service" >> "$GITHUB_OUTPUT"
-          elif [[ "$status" == 2 ]]; then
-            printf 'service=\n' >> "$GITHUB_OUTPUT"
-          else
-            exit "$status"
           fi
-          fi
+          printf 'service=%s\n' "$service" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.12.8'

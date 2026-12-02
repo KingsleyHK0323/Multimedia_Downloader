@@ -38,8 +38,10 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     outputs:
-      ready: ${{ steps.check.outputs.ready }}
+      ready: ${{ toJSON(steps.check.outputs.ready == 'true' && (github.event_name != 'workflow_run' || steps.trigger.outputs.pr != '')) }}
+      trigger_pr: ${{ steps.trigger.outputs.pr }}
     steps:
       - name: Avoid planning until both push workflows complete
         id: check
@@ -74,6 +76,26 @@ jobs:
             });
             core.setOutput('ready', ready ? 'true' : 'false');
             // END FORMAT_READY_GATE
+      # OpenAI-Codex_ci_retry_review: only an active formatter PR consumes its push results.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: github.event_name == 'workflow_run' && steps.check.outputs.ready == 'true'
+        with:
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/scripts/auto-format-cas.mjs
+      - name: Identify the active formatter PR
+        if: github.event_name == 'workflow_run' && steps.check.outputs.ready == 'true'
+        id: trigger
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { pathToFileURL } = require('node:url');
+            const file = require('node:path').join(process.env.GITHUB_WORKSPACE, '.github/scripts/auto-format-cas.mjs');
+            const { formatterTriggerPR } = await import(pathToFileURL(file).href);
+            const pr = await formatterTriggerPR(github, context);
+            core.setOutput('pr', pr ?? '');
+            if (!pr) core.notice('The shared branch check no longer belongs to an active formatter PR.');
   plan-one:
     needs: [ready]
     if: >-
@@ -141,7 +163,7 @@ jobs:
           // END FORMAT_DRY_RUN_SUMMARY
           NODE
   reconcile:
-    needs: [plan-one, plan-two]
+    needs: [ready, plan-one, plan-two]
     if: >-
       !cancelled() && needs.plan-one.result == 'success' && needs.plan-two.result == 'success' &&
       vars.AUTOMATION_FORMAT_MODE == 'enabled' &&
@@ -158,6 +180,7 @@ jobs:
       pull-requests: read
     steps:
       - name: Verify exact workflow revision
+        if: github.event_name != 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
           ACTUAL_REF: ${{ github.ref }}
@@ -314,15 +337,33 @@ jobs:
           PY
           # END FORMAT_SAFE_UNZIP_PYTHON
       - name: Verify source tip before App token
+        id: current
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          GH_TOKEN: ${{ github.token }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$(gh api repos/KingsleyHK0323/Multimedia_Downloader/git/ref/heads/Source_Code --jq '.object.sha')" == "$WORKFLOW_SHA" ]]
+          FORMAT_TRIGGER_PR: ${{ needs.ready.outputs.trigger_pr }}
+        with:
+          script: |
+            const ref = (await github.rest.git.getRef({ ...context.repo, ref: 'heads/Source_Code' })).data;
+            const sha = process.env.WORKFLOW_SHA;
+            if (!/^[0-9a-f]{40}$/.test(sha) || ref?.ref !== 'refs/heads/Source_Code' ||
+                ref.object?.type !== 'commit' || !/^[0-9a-f]{40}$/.test(ref.object.sha)) {
+              throw new Error('Invalid protected formatter revision.');
+            }
+            if (context.eventName === 'workflow_run') {
+              if (ref.object.sha !== sha) { core.notice('A newer source revision superseded this formatter check.'); return; }
+              const file = require('node:path').join(process.env.GITHUB_WORKSPACE, 'trusted-automation', '.github/scripts/auto-format-cas.mjs');
+              const { formatterTriggerPR } = await import(require('node:url').pathToFileURL(file).href);
+              if (await formatterTriggerPR(github, context) !== Number(process.env.FORMAT_TRIGGER_PR)) {
+                core.notice('The formatter PR changed while the independent plans were running.');
+                return;
+              }
+            } else if (ref.object.sha !== sha) {
+              throw new Error('Source_Code moved before formatting.');
+            }
+            core.setOutput('eligible', 'true');
       - name: Create repository-scoped App token
+        if: steps.current.outputs.eligible == 'true'
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
@@ -332,11 +373,13 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
       - name: Reconcile verified formatter plan
+        if: steps.current.outputs.eligible == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
+          FORMAT_TRIGGER_PR: ${{ needs.ready.outputs.trigger_pr }}
         with:
           script: |
             const path = require('node:path');
@@ -345,6 +388,7 @@ jobs:
             const { reconcileFormatter } = await import(pathToFileURL(file).href);
             const app = getOctokit(process.env.APP_TOKEN);
             const result = await reconcileFormatter({ github, app, context, appSlug: process.env.APP_SLUG,
-              workflowSha: process.env.WORKFLOW_SHA, artifactRoot: path.join(process.env.RUNNER_TEMP, 'format-artifacts'),
+              workflowSha: process.env.WORKFLOW_SHA, triggerPr: Number(process.env.FORMAT_TRIGGER_PR),
+              artifactRoot: path.join(process.env.RUNNER_TEMP, 'format-artifacts'),
               log: { warn: message => core.warning(message) } });
             core.notice('Formatter reconciliation: ' + JSON.stringify(result));

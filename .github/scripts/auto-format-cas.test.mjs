@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
-import { readPlan, reconcileFormatter } from './auto-format-cas.mjs';
+import { formatterTriggerPR, readPlan, reconcileFormatter } from './auto-format-cas.mjs';
 
 const owner = 'KingsleyHK0323', repo = 'Multimedia_Downloader';
 const full = owner + '/' + repo, service = 'automation/protected-workflows';
@@ -96,7 +96,12 @@ function fixture(options = {}) {
         },
       },
       pulls: {
-        list: 'pulls.list',
+        list: async ({ state, head, per_page }) => {
+          assert.equal(state, 'open');
+          assert.equal(head, owner + ':' + service);
+          assert.equal(per_page, 2);
+          return { data: prs.filter(pr => pr.state === state && pr.head.ref === service).slice(0, per_page) };
+        },
         get: async ({ pull_number }) => {
           const pr = prs.find(item => item.number === pull_number);
           if (pr?.state === 'open') {
@@ -136,7 +141,7 @@ function fixture(options = {}) {
       checks: { get: async ({ check_run_id }) => ({ data: checks.get(check_run_id) }) },
     },
     paginate: async (method, params) => {
-      if (method === 'pulls.list') return prs
+      if (method === github.rest.pulls.list) return prs
         .filter(pr => params.state !== 'open' || pr.state === 'open')
         .filter(pr => !params.head || pr.head.ref === service)
         .map(pr => ({ ...pr }));
@@ -203,8 +208,8 @@ function fixture(options = {}) {
           writes.push('pr');
           if (options.failCreateOnce) { options.failCreateOnce = false; throw new Error('network'); }
           const pr = { number: 200, state: 'open', merged_at: null, title, body, user: bot, draft: false,
-            auto_merge: null, labels: [], head: { ref: head, sha: refs.get(head), repo: { full_name: full } },
-            base: { ref: base, sha: refs.get(base), repo: { full_name: full } } };
+            auto_merge: null, labels: [], head: { ref: head, sha: refs.get(head), repo: { id: 1251103365, full_name: full } },
+            base: { ref: base, sha: refs.get(base), repo: { id: 1251103365, full_name: full } } };
           prs.push(pr);
           return { data: pr };
         },
@@ -358,7 +363,7 @@ test('cleanup no-op rechecks source, service, and merged PR before returning', a
       const paginate = f.args.github.paginate;
       let inventories = 0;
       f.args.github.paginate = async (method, args) => {
-        if (method === 'pulls.list' && ++inventories === 2 && changed === 'pr') {
+        if (method === f.args.github.rest.pulls.list && ++inventories === 2 && changed === 'pr') {
           f.state.prs[0].merge_commit_sha = oid('b');
         }
         return paginate(method, args);
@@ -408,6 +413,92 @@ test('other independent plan differences remain blocked', async () => {
       writeFileSync(path, JSON.stringify(plan));
       await assert.rejects(reconcileFormatter(f.args), /Independent formatting plans disagree/);
       assert.deepEqual(f.state.writes, []);
+    } finally { f.dispose(); }
+  }
+});
+
+// OpenAI-Codex_ci_retry_review: replay the shared head and PR ownership from #148.
+function completion(head) {
+  return { ...context, eventName: 'workflow_run', payload: { workflow_run: {
+    event: 'push', head_branch: service, head_sha: head,
+    repository: { id: 1251103365 }, head_repository: { id: 1251103365 },
+  } } };
+}
+
+test('the merged owner PR #148 cannot launch a plan before or after branch cleanup', async () => {
+  const f = fixture();
+  try {
+    const head = 'b0e5fbe09c995f59ef3f3be22dba46f59b2fd01c';
+    const repository = { id: 1251103365, full_name: full };
+    const pr = { number: 148, state: 'open', user: { id: 157894869, login: owner, type: 'User' },
+      body: 'Retry the Python matrix', head: { ref: service, sha: head, repo: repository },
+      base: { ref: 'Source_Code', repo: repository } };
+    f.state.prs.push(pr);
+    f.state.refs.set(service, head);
+    const active = () => formatterTriggerPR(f.args.github, completion(head));
+    assert.equal(await active(), null);
+    pr.state = 'closed';
+    assert.equal(await active(), null);
+    f.state.refs.delete(service);
+    assert.equal(await active(), null);
+    assert.deepEqual(f.state.writes, []);
+  } finally { f.dispose(); }
+});
+
+test('active formatter completion requires one owned PR, the source base and the live head', async () => {
+  const f = fixture();
+  try {
+    await reconcileFormatter(f.args);
+    const [pr] = f.state.prs;
+    const event = completion(pr.head.sha);
+    const active = () => formatterTriggerPR(f.args.github, event);
+    assert.equal(await active(), pr.number);
+    event.payload.workflow_run.head_sha = oid('f');
+    assert.equal(await active(), null);
+    event.payload.workflow_run.head_sha = pr.head.sha;
+    f.state.prs.push({ ...pr, number: 201 });
+    await assert.rejects(active, /Ambiguous/);
+    f.state.prs.pop();
+    pr.base.ref = 'Multimedia_Downloader_Website';
+    await assert.rejects(active, /unexpected branch/);
+    pr.base.ref = 'Source_Code';
+    const body = pr.body;
+    pr.body = 'Scheduled health update';
+    assert.equal(await active(), null);
+    pr.body = body;
+    pr.user = { id: 2, login: owner, type: 'User' };
+    await assert.rejects(active, /ownership/);
+    pr.user = bot;
+    pr.head.repo.id = 1;
+    await assert.rejects(active, /Invalid formatter completion PR/);
+    pr.head.repo.id = 1251103365;
+    f.args.github.rest.git.getRef = async () => { throw Object.assign(new Error('API unavailable'), { status: 503 }); };
+    await assert.rejects(active, /API unavailable/);
+  } finally { f.dispose(); }
+});
+
+test('the writer binds a completion to its original PR until the protected update', async () => {
+  for (const state of ['active', 'closed', 'replacement', 'closed-during-checks']) {
+    const f = fixture();
+    try {
+      await reconcileFormatter(f.args);
+      f.writePlan();
+      const [pr] = f.state.prs;
+      const args = { ...f.args, context: completion(pr.head.sha), triggerPr: pr.number };
+      const writes = f.state.writes.length;
+      if (state === 'closed') pr.state = 'closed';
+      if (state === 'replacement') pr.number++;
+      if (state === 'closed-during-checks') {
+        const get = args.github.rest.checks.get;
+        let checkReads = 0;
+        args.github.rest.checks.get = value => {
+          if (++checkReads === 27) pr.state = 'closed';
+          return get(value);
+        };
+      }
+      const result = await reconcileFormatter(args);
+      assert.equal(result.status, state === 'active' ? 'updated-source' : 'formatter-trigger-no-longer-active');
+      assert.deepEqual(f.state.writes.slice(writes), state === 'active' ? ['source-cas'] : []);
     } finally { f.dispose(); }
   }
 });
@@ -476,7 +567,11 @@ test('a verified orphan branch is recovered without replacing its commit', async
   try {
     await assert.rejects(reconcileFormatter(f.args), /network/);
     f.writePlan();
-    const result = await reconcileFormatter(f.args);
+    const head = f.state.refs.get(service);
+    const writes = f.state.writes.length;
+    assert.equal(await formatterTriggerPR(f.args.github, completion(head)), null);
+    assert.equal(f.state.writes.length, writes);
+    const result = await reconcileFormatter({ ...f.args, context: { ...context, eventName: 'schedule' } });
     assert.equal(result.status, 'recovered');
     assert.equal(f.state.refs.get(service), oid('c'));
     assert.equal(f.state.writes.filter(value => value === 'service-create').length, 1);
