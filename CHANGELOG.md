@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+- Check shared-branch ownership before automatic or manual formatting. Planners use the same source and service commits, wait for merged or occupied branches to clear, and can recover a signed formatter commit awaiting its pull request. (OpenAI-Codex_ci_retry_review)
+
 - Run formatter follow-ups only for the active formatter App pull request. Both planners use the checked commit, so a merged owner pull request or a reused branch cannot start formatting unrelated work. (OpenAI-Codex_ci_retry_review)
 
 - Automatically retry a failed Python matrix once when GitHub confirms that a macOS job never received a hosted runner. (OpenAI-Codex)

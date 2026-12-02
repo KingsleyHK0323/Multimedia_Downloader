@@ -152,25 +152,27 @@ test('manual dry-run plans independently while preventing every App-token step',
 });
 
 // OpenAI-Codex_ci_retry_review: bind both planners and every credentialed step to the trigger check.
-test('completed shared-branch checks require an owned PR before planning and before App credentials', () => {
+test('each entry point uses one ownership snapshot before planning and before App credentials', () => {
   const gate = main.split('  ready:\n')[1].split('\n  plan-one:')[0];
   assert.match(gate, /pull-requests: read/);
   assert.match(gate, /ref: \$\{\{ job\.workflow_sha \}\}/);
-  assert.match(gate, /github\.event_name != 'workflow_run' \|\| steps\.trigger\.outputs\.pr != ''/);
-  assert.match(gate, /await formatterTriggerPR\(github, context\)/);
+  assert.match(gate, /steps\.check\.outputs\.ready == 'true' && steps\.trigger\.outputs\.snapshot != ''/);
+  assert.match(gate, /await formatterServiceSnapshot\(github, context\)/);
+  assert.doesNotMatch(gate, /if: github\.event_name == 'workflow_run' && steps\.check/);
   const writer = main.split('\n  reconcile:\n')[1];
   assert.match(writer, /needs: \[ready, plan-one, plan-two\]/);
-  assert.match(writer, /needs\.ready\.outputs\.trigger_pr/);
-  const check = writer.indexOf('await formatterTriggerPR(github, context)');
+  assert.match(writer, /needs\.ready\.outputs\.service_snapshot/);
+  const check = writer.indexOf('await formatterServiceSnapshot(github, context)');
   const token = writer.indexOf('name: Create repository-scoped App token');
   assert.ok(check >= 0 && check < token);
   assert.equal((writer.match(/if: steps\.current\.outputs\.eligible == 'true'/g) || []).length, 2);
-  assert.match(plan, /PLAN_TRIGGER_HEAD: \$\{\{ github\.event\.workflow_run\.head_sha \}\}/);
-  assert.match(plan, /if \[\[ -n "\$PLAN_TRIGGER_HEAD" \]\]; then[\s\S]+?source_ref="\$EXPECTED_WORKFLOW_SHA"/);
-  assert.match(plan, /service="\$PLAN_TRIGGER_HEAD"/);
+  assert.equal((main.match(/service_sha: \$\{\{ needs\.ready\.outputs\.service_head \}\}/g) || []).length, 2);
+  assert.match(plan, /PLAN_SERVICE_HEAD: \$\{\{ inputs\.service_sha \}\}/);
+  assert.match(plan, /"\$EXPECTED_WORKFLOW_SHA:refs\/heads\/source"/);
+  assert.match(plan, /service="\$PLAN_SERVICE_HEAD"/);
   assert.match(plan, /"\$service:refs\/heads\/service"/);
   assert.doesNotMatch(plan, /refs\/heads\/automation\/protected-workflows:refs\/heads\/service/);
-  assert.match(plan, /\[\[ "\$status" == 2 \]\] \|\| exit "\$status"/);
+  assert.doesNotMatch(plan, /git ls-remote|refs\/heads\/Source_Code:refs\/heads\/source/);
 });
 
 const previewStart = "          # BEGIN FORMAT_PREVIEW_SUMMARY\n          python -I - <<'PY'\n";
