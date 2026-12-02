@@ -46,6 +46,7 @@
   "status_ready_cv": "等待转换⋯",
   "status_downloading": "下载中（{n}/{t}）：{url}",
   "status_progress": "下载中 {pct}%  ·  速度 {speed}  ·  ETA {eta}",
+  "download_progress_milestone": "下载进度已达 {pct}%。",
   "status_all_done_dl": "✓  全部 {t} 项已完成！",
   "download_result_failed": "已完成：{ok} 项成功、{fail} 项失败，共 {total} 项。",
   "download_result_incomplete": "只收到 {done}/{total} 项结果，其余结果未知。",

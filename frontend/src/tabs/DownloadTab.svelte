@@ -16,6 +16,10 @@
   const tr = $derived($t);
   // OpenAI-Codex: render the batch result even after returning to this tab.
   const terminalSummary = $derived(downloadTerminalSummary($downloadItems, mode));
+  const liveProgress = $derived($activeOperation === "download" && $downloadMode === mode &&
+    canDisplayDownloadBatch($downloadItems, mode) ? $progress : null);
+  // OpenAI-Codex: announce milestones without repeating each speed or ETA change.
+  const milestone = $derived(liveProgress && liveProgress.pct < 100 ? Math.floor(liveProgress.pct / 25) * 25 : 0);
 
   let urls = $state("");
   let videoFmt = $state("mp4");
@@ -27,6 +31,15 @@
   let browser = $state("none");
   let cookieFile = $state("");
   let stopping = $state(false);
+  let startButton: HTMLButtonElement;
+  let stopButton: HTMLButtonElement;
+  let urlInput: HTMLTextAreaElement;
+  // OpenAI-Codex: return focus only if it is still on the finished operation's Stop button.
+  $effect(() => {
+    if ($activeOperation !== "download" && document.activeElement === stopButton) {
+      (startButton.disabled ? urlInput : startButton).focus();
+    }
+  });
   // OpenAI-Codex_app_ui: hide unconfirmed per-item statuses after a missing or inconsistent result.
   let downloadResultUnreliable = $state(false);
   // OpenAI-Codex_Fork_Source_Code: keep metadata preview separate from downloads.
@@ -256,6 +269,7 @@
   <Card title={tr("sec_urls")}>
     <label class={labelCls} for={`download-urls-${mode}`}>{tr("sec_urls")}</label>
     <textarea
+      bind:this={urlInput}
       id={`download-urls-${mode}`}
       rows="4"
       class={inputCls + " resize-y font-mono text-[13px]"}
@@ -394,13 +408,16 @@
     </div>
   </Card>
 
+  <div role="status" aria-atomic="true" class="sr-only">
+    {#if !terminalSummary && milestone > 0}{tr("download_progress_milestone", { pct: milestone })}{/if}
+  </div>
   {#if terminalSummary}
-    <Card><p role="status">{tr(`operation_${operationOutcome(terminalSummary)}`, terminalSummary)}</p></Card>
-  {:else if $progress && $activeOperation === "download" && $downloadMode === mode && canDisplayDownloadBatch($downloadItems, mode)}
+    <Card><p>{tr(`operation_${operationOutcome(terminalSummary)}`, terminalSummary)}</p></Card>
+  {:else if liveProgress}
     <Card>
       <ProgressBar
-        pct={$progress.pct}
-        label={tr("status_progress", { pct: Math.round($progress.pct * 10) / 10, speed: $progress.speed, eta: $progress.eta })}
+        pct={liveProgress.pct}
+        label={tr("status_progress", { pct: Math.round(liveProgress.pct * 10) / 10, speed: liveProgress.speed, eta: liveProgress.eta })}
       />
     </Card>
   {/if}
@@ -410,19 +427,23 @@
     <button
       class="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-500
              text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-600
-             active:scale-[0.99] disabled:opacity-50 sm:flex-none sm:px-6"
+             active:scale-[0.99] disabled:opacity-50 aria-disabled:opacity-50 sm:flex-none sm:px-6"
       onclick={start}
-      disabled={$busy || !$eventReady || !formats || !validSavePath || !validCookieFile || urlsToDownload.length === 0 || playlistPreviewLoading}
+      bind:this={startButton}
+      aria-disabled={$busy || undefined}
+      disabled={!$busy && (!$eventReady || !formats || !validSavePath || !validCookieFile || urlsToDownload.length === 0 || playlistPreviewLoading)}
     >
       <!-- OpenAI-Codex: use the dedicated download-action artwork. -->
       <img src="/icons/download-action.png" class="size-5" alt="" aria-hidden="true" />{tr("btn_start_download")}
     </button>
     <button
       class="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-zinc-300
-             px-4 text-sm text-zinc-600 hover:bg-zinc-100 disabled:opacity-40
+             px-4 text-sm text-zinc-600 hover:bg-zinc-100 aria-disabled:opacity-40
              dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
       onclick={stop}
-      disabled={$activeOperation !== "download" || stopping}
+      bind:this={stopButton}
+      aria-disabled={$activeOperation !== "download" || stopping || undefined}
+      tabindex={$activeOperation === "download" ? undefined : -1}
     >
       <Square class="size-3.5" aria-hidden="true" />{stopping ? tr("stop_requested") : tr("btn_stop")}
     </button>

@@ -190,6 +190,9 @@ resetSynthetic();
 const videoA = mountSynthetic("video", ["synthetic-video-a"]);
 const pendingA = videoA.vm.startDownload();
 assert.equal(get(store.busy), true);
+// OpenAI-Codex: repeated activation of the focusable Start button must be inert.
+await videoA.vm.startDownload();
+assert.equal(requests.length, 1, "a busy Start button must not submit another download");
 store.markDownloadItem(0, "done");
 videoA.unmount();
 const videoRemounted = mountSynthetic("video", ["synthetic-video-b"]);
@@ -247,6 +250,8 @@ for (const [firstMode, nextMode, lateStop, lateStart] of [
   const first = mountSynthetic(firstMode, ["synthetic-first"]);
   const firstRun = first.vm.startDownload();
   const firstStop = first.vm.stopDownload();
+  await first.vm.stopDownload();
+  assert.equal(stopRequests.length, 1, "a pending Stop request must not be sent twice");
   store.busy.set(false);
   store.activeOperation.set(null);
   const next = firstMode === nextMode ? first : mountSynthetic(nextMode, ["synthetic-next"]);
