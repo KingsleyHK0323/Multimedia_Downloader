@@ -8,7 +8,7 @@ The simulation uses fictional URLs, files, progress, and outputs. It does not co
 
 - A concise overview of the project and its confirmed workflows.
 - An interactive, browser-only walkthrough of download, conversion, queue, and AI plan review screens.
-- Direct links to the source repository, releases, user manual, and Discord community.
+- Direct links to the source repository, releases, user manual, API reference, and Discord community.
 - English, Traditional Chinese, and Simplified Chinese page copy.
 - Self-hosted League Spartan and Figtree variable fonts under the SIL Open Font License 1.1.
 
@@ -17,6 +17,7 @@ The simulation uses fictional URLs, files, progress, and outputs. It does not co
 - [Source repository](https://github.com/KingsleyHK0323/Multimedia_Downloader)
 - [Releases](https://github.com/KingsleyHK0323/Multimedia_Downloader/releases)
 - [User manual](https://github.com/KingsleyHK0323/Multimedia_Downloader/wiki)
+- [API reference](https://kingsleyhk0323.github.io/Multimedia_Downloader/api/)
 - [Discord community](https://discord.gg/aaUQVJeCgC)
 
 ## Development

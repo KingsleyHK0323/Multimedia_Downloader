@@ -1,5 +1,9 @@
 # Change Log
 
+## 2026-12-02
+
+- Added a direct link to the published API reference in Resources for all three languages. (OpenAI-Codex)
+
 ## 2026-11-29
 
 - Added the official app icon to the site header, simulated app chrome, and favicon; displayed the full official banner and aligned site colors with the desktop app and brand artwork. (OpenAI-Codex)
