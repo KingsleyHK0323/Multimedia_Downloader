@@ -517,7 +517,7 @@ jobs:
                 body += '\n\n' + generated.body;
               }
               const options = { ...params, tag_name: tag, target_commitish: target, draft: true, prerelease: beta,
-                name: beta ? tag + ' Public Beta' : tag, body };
+                name: beta || tag === 'v4.3.26' ? tag + ' Public Beta' : tag, body };
               try {
                 release = (await github.rest.repos.createRelease(options)).data;
               } catch (createError) {
@@ -695,7 +695,12 @@ jobs:
           [ "$verified" = true ] || { echo "::error::CI and matrix must both pass for the tagged Source_Code commit."; exit 1; }
           node automation/.github/scripts/upload-release-assets.mjs "$TAG" --verify-inventory
           node automation/.github/scripts/verify-tag-protection.mjs
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          # OpenAI-Codex: publish the next Public Beta as Latest through the stable checks.
+          if [[ "$TAG" == v4.3.26 ]]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest --title "$TAG Public Beta"
+          else
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          fi
 
   # OpenAI-Codex: dispatch package publication after a verified stable release.
   request-npm-package:

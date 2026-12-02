@@ -379,7 +379,10 @@ test('approved Public Beta tags create and validate prerelease drafts', async ()
   }
   const stable = await run('v4.3.26');
   assert.equal(stable.prerelease, false);
-  assert.equal(stable.name, 'v4.3.26');
+  assert.equal(stable.name, 'v4.3.26 Public Beta');
+  const next = await run('v4.3.27');
+  assert.equal(next.prerelease, false);
+  assert.equal(next.name, 'v4.3.27');
   await assert.rejects(run('v4.3.3'), /Invalid release target/);
 });
 
@@ -398,4 +401,14 @@ test('approved Public Beta tags route only through verified beta publication', (
   assert.match(beta, /gh release edit "\$TAG" --repo "\$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false/);
   assert.match(beta, /upload-release-assets\.mjs "\$TAG" --verify-inventory/);
   assert.match(beta, /verify-release-assets\.mjs "\$TAG"/);
+  // OpenAI-Codex: the v4.3.26 title uses the stable publication path after exact-asset checks.
+  const publish = stable.split('node automation/.github/scripts/verify-tag-protection.mjs').at(-1);
+  const commands = publish.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+  assert.deepEqual(commands, [
+    'if [[ "$TAG" == v4.3.26 ]]; then',
+    'gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest --title "$TAG Public Beta"',
+    'else',
+    'gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false',
+    'fi',
+  ]);
 });

@@ -425,7 +425,7 @@ async function prepareRelease() {
   const baseTree = state.trees.get(state.commits.get(fixedSha('a')).tree.sha);
   const headTree = state.trees.get(state.commits.get(prepared.head).tree.sha);
   const pins = [
-    ['.github/workflows/release.yml', '0080bc40cd8ca29941874c25893f5aa24d121d81'],
+    ['.github/workflows/release.yml', 'b31a78f3da97f115f204cdc1c41ac05de24de6d0'],
     ['.github/workflows/release-build.yml', '31ffddae74a463787901b1318375949d3feabe00'],
     ['.github/scripts/upload-release-assets.mjs', 'dfc8465957eedc56448bc1fe71fc086acaad509c'],
     ['.github/scripts/verify-tag-protection.mjs', '12d61171e87bec08779e52648a77a7d7d5ac62ea'],

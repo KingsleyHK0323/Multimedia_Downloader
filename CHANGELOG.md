@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+- Publish v4.3.26 with the title `v4.3.26 Public Beta` and mark it Latest after the stable release checks pass. (OpenAI-Codex)
+
 - Add a hosted Windows GUI acceptance check for the v4.3.25 MSI using a local media fixture. (OpenAI-Codex)
 
 - Check shared-branch ownership before automatic or manual formatting. Planners use the same source and service commits, wait for merged or occupied branches to clear, and can recover a signed formatter commit awaiting its pull request. (OpenAI-Codex_ci_retry_review)
