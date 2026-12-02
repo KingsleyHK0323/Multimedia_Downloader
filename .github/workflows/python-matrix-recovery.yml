@@ -1,0 +1,46 @@
+# OpenAI-Codex: retry an unassigned macOS job only on a verified first attempt.
+name: Recover Python matrix runner capacity
+
+on:
+  workflow_run:
+    workflows: [Python matrix tests]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  recover:
+    if: >-
+      github.repository_id == '1251103365' && github.ref == 'refs/heads/Source_Code' &&
+      github.run_attempt == 1 && github.event.workflow_run.workflow_id == 422035428 &&
+      github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.id == 1251103365 &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'pull_request')
+    concurrency:
+      group: python-matrix-capacity-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Load recovery policy from the trusted workflow commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/scripts/python-matrix-recovery.cjs
+
+      - name: Verify capacity failures and retry failed jobs
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TRUSTED_WORKFLOW_SHA: ${{ job.workflow_sha }}
+        with:
+          retries: 0
+          script: |
+            const recover = require(process.env.GITHUB_WORKSPACE + '/.github/scripts/python-matrix-recovery.cjs');
+            core.info(await recover(github, context.payload.workflow_run, process.env.TRUSTED_WORKFLOW_SHA));

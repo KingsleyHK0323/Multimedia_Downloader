@@ -168,6 +168,9 @@ jobs:
       - name: Test required check outcomes
         run: node --test .github/scripts/required-checks.test.mjs
 
+      - name: Test Python matrix capacity recovery
+        run: node --test .github/scripts/python-matrix-recovery.test.mjs
+
       # OpenAI-Codex: verify commit and pull request changelog coverage.
       - name: Test release commit changelog
         run: node --test .github/scripts/release-commit-notes.test.mjs

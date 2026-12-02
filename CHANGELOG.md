@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+- Automatically retry a failed Python matrix once when GitHub confirms that a macOS job never received a hosted runner. (OpenAI-Codex)
+
 - Check the deployed Pages app and its project-scoped JavaScript entry point so editing the site title no longer breaks the weekly health check. (OpenAI-Codex)
 
 - Align the website CAS trusted CI blob with the workflow that checks the protected website branch. (OpenAI-Codex)

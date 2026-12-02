@@ -1,0 +1,30 @@
+{
+  "_source": "OpenAI-Codex. GitHub REST responses for KingsleyHK0323/Multimedia_Downloader, run 46775031078, attempt 1. Only fields read by the policy are retained.",
+  "run": {"check_suite_id":126505088050,"conclusion":"failure","event":"push","head_branch":"Source_Code","head_repository":{"full_name":"KingsleyHK0323/Multimedia_Downloader","id":1251103365},"head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":46775031078,"name":"Python matrix tests","path":".github/workflows/python-matrix.yml","repository":{"full_name":"KingsleyHK0323/Multimedia_Downloader","id":1251103365},"run_attempt":1,"status":"completed","workflow_id":422035428},
+  "jobs": {
+    "total_count": 17,
+    "jobs": [
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098150122,"labels":["ubuntu-latest"],"name":"dependabot-context-5eff6f365e1b370f3dec80e4141080a7300db47d-5eff6f365e1b370f3dec80e4141080a7300db47d-5eff6f365e1b370f3dec80e4141080a7300db47d","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098150716,"labels":["ubuntu-22.04"],"name":"python-tests (ubuntu-22.04, 3.12)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151010,"labels":["windows-latest"],"name":"python-tests (windows-latest, 3.10)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151061,"labels":["ubuntu-22.04"],"name":"python-tests (ubuntu-22.04, 3.11)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151094,"labels":["macos-15"],"name":"python-tests (macos-15, 3.10)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"cancelled","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151158,"labels":["macos-15"],"name":"python-tests (macos-15, 3.11)","run_attempt":1,"run_id":46775031078,"runner_id":0,"runner_name":"","status":"completed","steps":[]},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151159,"labels":["macos-15"],"name":"python-tests (macos-15, 3.14)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151165,"labels":["macos-15"],"name":"python-tests (macos-15, 3.13)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151182,"labels":["windows-latest"],"name":"python-tests (windows-latest, 3.12)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151193,"labels":["windows-latest"],"name":"python-tests (windows-latest, 3.11)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151199,"labels":["macos-15"],"name":"python-tests (macos-15, 3.12)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151201,"labels":["ubuntu-22.04"],"name":"python-tests (ubuntu-22.04, 3.13)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151214,"labels":["ubuntu-22.04"],"name":"python-tests (ubuntu-22.04, 3.10)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151228,"labels":["windows-latest"],"name":"python-tests (windows-latest, 3.14)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151233,"labels":["ubuntu-22.04"],"name":"python-tests (ubuntu-22.04, 3.14)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"success","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151403,"labels":["windows-latest"],"name":"python-tests (windows-latest, 3.13)","run_attempt":1,"run_id":46775031078,"status":"completed"},
+      {"conclusion":"failure","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143106273191,"labels":["ubuntu-latest"],"name":"Required Python matrix","run_attempt":1,"run_id":46775031078,"status":"completed","steps":[{"conclusion":"success","name":"Set up job"},{"conclusion":"failure","name":"Require every prerequisite to succeed"},{"conclusion":"success","name":"Complete job"}]}
+    ]
+  },
+  "check": {"app":{"id":15368},"check_suite":{"id":126505088050},"conclusion":"cancelled","head_sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","id":143098151158},
+  "annotations": [{"annotation_level":"failure","message":"The job was not acquired by Runner of type hosted even after multiple attempts","path":".github"},{"annotation_level":"notice","message":"Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.","path":".github"}],
+  "blob": {"sha":"bb1581f0c7a23face8297562a4a1ef1f59f5b2e4","type":"file"},
+  "ref": {"object":{"sha":"5eff6f365e1b370f3dec80e4141080a7300db47d","type":"commit"},"ref":"refs/heads/Source_Code"}
+}

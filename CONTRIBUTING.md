@@ -42,6 +42,19 @@ npm run build:frontend:web && npm run web
 
 ## Commit / PR
 
+The Python matrix recovery workflow watches the first completed attempt on
+`Source_Code`, the shared automation branch, and same-repository PRs into
+`Source_Code`. If all unsuccessful matrix cells are unstarted macOS 15 jobs
+with GitHub's hosted-runner acquisition failure annotation, it requests one
+retry of the failed jobs and their required aggregate. Both the original run
+and its retry are visible under the same Actions run. Other failures need
+review. Recovery compares the tested matrix workflow to the version at the
+recovery workflow's own trusted commit on the default branch. When changing
+the matrix dimensions or required job, update the expected jobs in
+`.github/scripts/python-matrix-recovery.cjs`. An open PR must still match its
+tested head and merge context. A merged PR with a deleted head branch is
+eligible only while its exact head is the current source commit.
+
 Open a PR against `Source_Code` with a clear description of what and why. Small,
 reviewable PRs are easier to merge. See the PR template for the checklist.
 
