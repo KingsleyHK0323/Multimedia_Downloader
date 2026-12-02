@@ -121,7 +121,9 @@ function Read-BrowserChoice($Element) {
                 }
             } 'the selected browser option' 8
         } finally {
-            $expand.Collapse()
+            if ($expand.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Expanded) {
+                $expand.Collapse()
+            }
         }
         return $result
     }
@@ -180,6 +182,16 @@ try {
         $evidence.controls[$pair.Key] = Describe-Control $pair.Value
     }
 
+    Set-Stage 'enter-fixture-and-wait-for-engine'
+    Set-Input $url $MediaUrl.AbsoluteUri
+    Set-Input $save ([IO.Path]::GetFullPath($OutputDirectory))
+    [void](Wait-For {
+        if ($start.Current.IsEnabled) { return $true }
+        $diagnostics = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.PropertyCondition]::new($typeProperty, [System.Windows.Automation.ControlType]::Text))
+        $evidence.engineMessages = @($diagnostics | ForEach-Object { $_.Current.Name } |
+            Where-Object { $_ -match 'format|connect|engine|retry|failed|sidecar' } | Select-Object -First 12)
+    } 'the enabled Start Download button with formats and an event stream' 60)
     Set-Stage 'check-cookie-controls'
     $evidence.controls.browserPatterns = @($browser.GetSupportedPatterns() | ForEach-Object ProgrammaticName)
     $cookieValue = $cookie.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
@@ -190,10 +202,6 @@ try {
     $evidence.controls.cookieFileEmpty = $true
     $evidence.controls.browserChoice = 'none'
 
-    Set-Stage 'enter-fixture-and-destination'
-    Set-Input $url $MediaUrl.AbsoluteUri
-    Set-Input $save ([IO.Path]::GetFullPath($OutputDirectory))
-    [void](Wait-For { $start.Current.IsEnabled } 'the enabled Start Download button')
     Show-Control $start
     $start.SetFocus()
 
