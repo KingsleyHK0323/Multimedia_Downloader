@@ -1,0 +1,40 @@
+# OpenAI-Codex: exercise the published installer on a disposable Windows VM.
+name: Windows MSI download acceptance
+
+on:
+  pull_request:
+    branches: [Source_Code]
+    paths:
+      - .github/workflows/windows-msi-acceptance.yml
+      - tests/windows-msi/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msi-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  download:
+    name: Installed v4.3.25 download GUI
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/windows-msi
+
+      - name: Install the pinned MSI and observe a loopback download
+        run: python -u tests/windows-msi/run_acceptance.py
+
+      - name: Save observed GUI values and file digests
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msi-v4.3.25-evidence
+          path: ${{ runner.temp }}/issue64-msi/evidence/*.json
+          if-no-files-found: error
+          retention-days: 7
