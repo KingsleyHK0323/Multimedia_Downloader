@@ -101,10 +101,30 @@ function Read-BrowserChoice($Element) {
     }
     $selection = $null
     if ($Element.TryGetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern, [ref] $selection)) {
-        $selected = $selection.Current.GetSelection()
+        $selected = @($selection.Current.GetSelection())
         if ($selected.Length -eq 1) { return $selected[0].Current.Name }
     }
-    throw 'UI Automation could not read the choice in the browser cookie selector.'
+    # Chromium can expose the current option as the combo's accessible text.
+    $text = Find-ByProperty $Element $typeProperty ([System.Windows.Automation.ControlType]::Text)
+    if ($text -and -not $text.Current.IsOffscreen) { return $text.Current.Name }
+    $expand = $null
+    if ($Element.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref] $expand)) {
+        $expand.Expand()
+        try {
+            $result = Wait-For {
+                $condition = [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.SelectionItemPattern]::IsSelectedProperty, $true)
+                foreach ($item in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+                    if (-not $item.Current.IsOffscreen -and $item.Current.ControlType -in @([System.Windows.Automation.ControlType]::ListItem, [System.Windows.Automation.ControlType]::MenuItem)) {
+                        return $item.Current.Name
+                    }
+                }
+            } 'the selected browser option' 8
+        } finally {
+            $expand.Collapse()
+        }
+        return $result
+    }
 }
 
 try {
@@ -161,8 +181,10 @@ try {
     }
 
     Set-Stage 'check-cookie-controls'
+    $evidence.controls.browserPatterns = @($browser.GetSupportedPatterns() | ForEach-Object ProgrammaticName)
     $cookieValue = $cookie.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-    if ($cookieValue -cne '' -or (Read-BrowserChoice $browser) -cne 'none') {
+    $choice = Wait-For { Read-BrowserChoice $browser } 'the populated browser cookie selector'
+    if ($cookieValue -cne '' -or $choice -cne 'none') {
         throw 'The cookie path must be empty and the selected browser must be none.'
     }
     $evidence.controls.cookieFileEmpty = $true
