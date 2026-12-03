@@ -49,8 +49,8 @@ function Counts {
     $p=File-At 'counts.json'
     if (Test-Path $p) {
         $snapshot=Get-Content -Raw $p | ConvertFrom-Json
-        if ($snapshot.phase -eq $phase -and $snapshot.synth -eq 'espeak') {
-            $result.observedSynth = 'espeak'
+        if ($snapshot.phase -eq $phase -and $snapshot.synth -cin @('espeak','oneCore') -and $snapshot.synth -ceq $result.controlSynth) {
+            $result.observedSynth = $snapshot.synth
             return $snapshot.counts
         }
     }
@@ -127,6 +127,9 @@ autoCheck = False
     }
     if (Test-Path (File-At 'probe-state.json')) {
         $result.controlState=Get-Content -Raw (File-At 'probe-state.json') | ConvertFrom-Json
+    }
+    if (Test-Path (File-At 'control-observed')) {
+        $result.controlSynth=[IO.File]::ReadAllText((File-At 'control-observed'))
     }
     foreach($phase in 'success','cancel'){
         $result.stage="$phase-focus-video-editor"
@@ -214,7 +217,7 @@ autoCheck = False
         foreach($id in $expected){if($c.$id -ne 1){throw "Expected one $id speech phrase."}}
         if($c.speed -or !$result.phases[$phase].returnFocusStart){throw 'Unexpected speed announcement or terminal focus.'}
     }
-    if (!(Test-Path (File-At 'control-observed'))) { throw 'Missing independent eSpeak positive control.' }
+    if ($result.controlSynth -cnotin @('espeak','oneCore')) { throw 'Missing positive control from an identified speech driver.' }
     $result.verdict='passed'
     $result.stage='complete'
 }finally{

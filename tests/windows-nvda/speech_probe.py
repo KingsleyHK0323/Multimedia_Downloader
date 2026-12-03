@@ -34,6 +34,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self.counts = Counter()
         self.phase = ""
         self.diagnostics = None
+        self.control_driver = None
         pre_synthSpeak.register(self.observe)
         self.record_diagnostics("", False, False, False)
         (self.root / "probe-ready").touch()
@@ -42,7 +43,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     def record_diagnostics(self, phase, callback, window_matches, process_matches):
         synth = getSynth()
         name = getattr(synth, "name", None)
-        driver = name if name in ("espeak", "silence") else ("other" if name else "none")
+        driver = name if name in ("espeak", "silence", "oneCore", "sapi5") else ("other" if name else "none")
         state = dict(phase=phase, callback=callback, windowMatched=window_matches,
                      processMatched=process_matches, driver=driver)
         if state != self.diagnostics:
@@ -74,7 +75,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
         process_matches = pid.value == target["pid"]
         driver = self.record_diagnostics(phase, callback, True, process_matches)
-        if process_matches and driver == "espeak":
+        if process_matches and driver in ("espeak", "oneCore") and (
+            self.control_driver is None or driver == self.control_driver
+        ):
             return phase
 
     def check_control(self):
@@ -84,6 +87,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if phase != "control":
             self.control_timer = core.callLater(500, self.check_control)
             return
+        self.control_driver = self.diagnostics["driver"]
         (self.root / "control-requested").touch()
         speech.speakMessage(CONTROL_PHRASE)
 
@@ -93,8 +97,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return
         utterance = " ".join(s for s in speechSequence if isinstance(s, str)).casefold()
         if phase == "control":
-            if CONTROL_PHRASE in utterance and (self.root / "control-requested").is_file():
-                (self.root / "control-observed").touch()
+            if CONTROL_PHRASE in utterance and self.control_driver:
+                (self.root / "control-observed").write_text(self.control_driver, encoding="ascii")
+            return
+        if not self.control_driver or not (self.root / "control-observed").is_file():
             return
         if phase != self.phase:
             self.phase = phase
@@ -102,7 +108,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         for label, regex in PATTERNS.items():
             self.counts[label] += len(re.findall(regex, utterance))
         tmp = self.root / "counts.tmp"
-        snapshot = {"phase": phase, "synth": "espeak", "counts": dict(self.counts)}
+        snapshot = {"phase": phase, "synth": self.control_driver, "counts": dict(self.counts)}
         tmp.write_text(json.dumps(snapshot), encoding="utf-8")
         os.replace(tmp, self.root / "counts.json")
 

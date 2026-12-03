@@ -106,8 +106,14 @@ function Set-Input($Element, [string] $Text) {
     } ("the fixture value in " + $Element.Current.Name) 8)
 }
 # OpenAI-Codex: address only the tested app and its foreground Win32 file dialog.
-function Invoke-Control($Element) {
-    $Element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+function Invoke-DialogButton($Dialog,$Element,[int] $Id) {
+    $hwnd=[IntPtr]$Dialog.Current.NativeWindowHandle
+    $button=[IntPtr]$Element.Current.NativeWindowHandle
+    if ([PickerWindow]::GetForegroundWindow() -ne $hwnd -or $button -eq [IntPtr]::Zero -or
+        [PickerWindow]::GetDlgItem($hwnd,$Id) -ne $button -or $Element.Current.ClassName -cne 'Button' -or
+        !$Element.Current.IsEnabled -or ![PickerWindow]::PostMessage($button,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)) {
+        throw 'Could not activate the verified native dialog button.'
+    }
 }
 function Get-PickerButton($Panel) {
     # Two buttons have the same accessible name. The native picker precedes the
@@ -175,11 +181,14 @@ function Test-NativePicker {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class PickerWindow {
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr handle);
     [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr child);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr size, StringBuilder text);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 }
 '@
     $mainHandle = $app.MainWindowHandle
@@ -223,54 +232,34 @@ public static class PickerWindow {
         if ($action -eq 'select') {
             $open = Wait-For { Find-DialogButton $dialog '1' } 'the standard Open button'
             $round.openButton = Describe-Control $open
-            $round.dialogControls = @($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.Condition]::TrueCondition) | Select-Object -First 120 | ForEach-Object { Describe-DialogControl $_ })
+            # The hosted dialog exposes the focused filename Edit as a Pane.
+            # Accept only its verified native HWND, ID and parent dialog.
+            $fileEdit = Wait-For {
+                $focus = [System.Windows.Automation.AutomationElement]::FocusedElement
+                if ($focus -and $focus.Current.AutomationId -ceq '1148' -and $focus.Current.ClassName -ceq 'Edit' -and
+                    $focus.Current.HasKeyboardFocus -and (Test-InDialog $focus $dialog)) { return $focus }
+            } 'the focused native file name edit' 8
+            $round.fileNameField = Describe-DialogControl $fileEdit
+            $editHwnd=[IntPtr]$fileEdit.Current.NativeWindowHandle
+            if ($editHwnd -eq [IntPtr]::Zero -or ![PickerWindow]::IsChild($handle,$editHwnd) -or
+                [PickerWindow]::GetForegroundWindow() -ne $handle) { throw 'File name field lost dialog ownership.' }
+            $quotedPaths = ($expectedFiles | ForEach-Object { '"' + $_ + '"' }) -join ' '
+            [Windows.Forms.Clipboard]::SetText($quotedPaths)
+            [Windows.Forms.SendKeys]::SendWait('^a')
+            [Windows.Forms.SendKeys]::SendWait('^v')
+            [void](Wait-For {
+                $value=[Text.StringBuilder]::new($quotedPaths.Length + 2)
+                [void][PickerWindow]::SendMessage($editHwnd,0x000D,[IntPtr]$value.Capacity,$value)
+                $value.ToString() -ceq $quotedPaths
+            } 'the exact two fixture paths in the native file name edit' 8)
+            $round.verifiedFileNames = @($expectedFiles | ForEach-Object { [IO.Path]::GetFileName($_) })
             Save-Evidence
-            # Navigate with the shell's address bar. The file-name widget's UIA
-            # ID and label vary between Windows dialog providers.
-            if ([PickerWindow]::GetForegroundWindow() -ne $handle) { throw 'Open dialog lost foreground.' }
-            [Windows.Forms.SendKeys]::SendWait('^l')
-            $address = Wait-For {
-                $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
-                $inside=$null -ne $focused -and (Test-InDialog $focused $dialog)
-                $round.focusInDialog=$inside
-                if ($inside) {
-                    $round.focusControl=Describe-DialogControl $focused
-                    $round.sameProviderProcess=($focused.Current.ProcessId -eq $app.Id)
-                    if (($focused.Current.ControlType -eq $edit -or $focused.Current.ClassName -ceq 'Edit') -and
-                        [PickerWindow]::GetForegroundWindow() -eq $handle) { return $focused }
-                }
-            } 'the focused address field in the Open dialog' 8
-            $round.addressField = Describe-Control $address
-            $folder = [IO.Path]::GetDirectoryName($FirstFile)
-            Set-Input $address $folder
-            if ([PickerWindow]::GetForegroundWindow() -ne $handle) { throw 'Open dialog lost foreground.' }
-            [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-            $selected = @()
-            foreach ($path in $expectedFiles) {
-                $pattern = '^' + [regex]::Escape([IO.Path]::GetFileNameWithoutExtension($path)) + '(?:\.mp4)?$'
-                $entry = Wait-For {
-                    $item = Find-ByCaption $dialog ([System.Windows.Automation.ControlType]::ListItem) $pattern
-                    if ($item) { return $item }
-                    Find-ByCaption $dialog ([System.Windows.Automation.ControlType]::DataItem) $pattern
-                } "the shell item $([IO.Path]::GetFileName($path))" 12
-                $selection = $entry.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
-                if ($selected.Count -eq 0) { $selection.Select() } else { $selection.AddToSelection() }
-                $selected += $entry
-            }
-            $round.selectedItems = @($selected | ForEach-Object {
-                if (-not $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected) {
-                    throw 'The native dialog did not select both items together.'
-                }
-                Describe-Control $_
-            })
-            Save-Evidence
-            Invoke-Control (Wait-For { Find-DialogButton $dialog '1' } 'the Open button after multi-selection')
+            Invoke-DialogButton $dialog $open 1
         } else {
             $cancel = Wait-For { Find-DialogButton $dialog '2' } 'the standard Cancel button'
             $round.cancelButton = Describe-Control $cancel
             Save-Evidence
-            Invoke-Control $cancel
+            Invoke-DialogButton $dialog $cancel 2
         }
         Set-Stage "return-to-convert-$action"
         [void](Wait-For {
