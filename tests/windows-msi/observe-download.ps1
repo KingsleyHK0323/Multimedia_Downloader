@@ -154,6 +154,23 @@ function Find-DialogButton($Dialog, [int] $Id) {
         if ($control) { return $control }
     }
 }
+function Test-InDialog($Control, $Dialog) {
+    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+    for ($node = $Control; $null -ne $node; $node = $walker.GetParent($node)) {
+        if ([System.Windows.Automation.Automation]::Compare($node, $Dialog)) { return $true }
+        $hwnd = [IntPtr]$node.Current.NativeWindowHandle
+        $dialogHwnd = [IntPtr]$Dialog.Current.NativeWindowHandle
+        if ($hwnd -ne [IntPtr]::Zero -and ($hwnd -eq $dialogHwnd -or [PickerWindow]::IsChild($dialogHwnd,$hwnd))) { return $true }
+        if ($hwnd -ne [IntPtr]::Zero) { return $false }
+    }
+    return $false
+}
+function Describe-DialogControl($Control) {
+    $info=$Control.Current
+    [ordered]@{type=$info.ControlType.ProgrammaticName; id=$info.AutomationId; class=$info.ClassName
+        focused=$info.HasKeyboardFocus; enabled=$info.IsEnabled
+        name=$(if($info.Name -in @('Open','Cancel','File name:','Address','File name')){$info.Name})}
+}
 function Test-NativePicker {
     Add-Type -TypeDefinition @'
 using System;
@@ -162,6 +179,7 @@ public static class PickerWindow {
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr handle);
+    [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr child);
 }
 '@
     $mainHandle = $app.MainWindowHandle
@@ -205,6 +223,8 @@ public static class PickerWindow {
         if ($action -eq 'select') {
             $open = Wait-For { Find-DialogButton $dialog '1' } 'the standard Open button'
             $round.openButton = Describe-Control $open
+            $round.dialogControls = @($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition) | Select-Object -First 120 | ForEach-Object { Describe-DialogControl $_ })
             Save-Evidence
             # Navigate with the shell's address bar. The file-name widget's UIA
             # ID and label vary between Windows dialog providers.
@@ -212,8 +232,14 @@ public static class PickerWindow {
             [Windows.Forms.SendKeys]::SendWait('^l')
             $address = Wait-For {
                 $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
-                if ($focused.Current.ProcessId -eq $app.Id -and $focused.Current.ControlType -eq $edit -and
-                    [PickerWindow]::GetForegroundWindow() -eq $handle) { return $focused }
+                $inside=$null -ne $focused -and (Test-InDialog $focused $dialog)
+                $round.focusInDialog=$inside
+                if ($inside) {
+                    $round.focusControl=Describe-DialogControl $focused
+                    $round.sameProviderProcess=($focused.Current.ProcessId -eq $app.Id)
+                    if (($focused.Current.ControlType -eq $edit -or $focused.Current.ClassName -ceq 'Edit') -and
+                        [PickerWindow]::GetForegroundWindow() -eq $handle) { return $focused }
+                }
             } 'the focused address field in the Open dialog' 8
             $round.addressField = Describe-Control $address
             $folder = [IO.Path]::GetDirectoryName($FirstFile)

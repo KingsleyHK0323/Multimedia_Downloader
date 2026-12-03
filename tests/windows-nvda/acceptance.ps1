@@ -119,6 +119,15 @@ autoCheck = False
         [System.Windows.Automation.AutomationElement]::AutomationIdProperty,'panel-video')
     $buttonCondition=[System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
+    $result.stage='speech-positive-control'
+    Write-Atomic 'scope.json' (@{pid=$app.Id;hwnd=$windowHandle.ToInt64();phase='control'}|ConvertTo-Json -Compress)
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    while (!(Test-Path (File-At 'control-observed')) -and $timer.Elapsed.TotalSeconds -lt 15) {
+        Start-Sleep -Milliseconds 100
+    }
+    if (Test-Path (File-At 'probe-state.json')) {
+        $result.controlState=Get-Content -Raw (File-At 'probe-state.json') | ConvertFrom-Json
+    }
     foreach($phase in 'success','cancel'){
         $result.stage="$phase-focus-video-editor"
         $ready=@{urlVerified=$false; startFound=$false; startEnabled=$false; startFocusable=$false; startFocused=$false}
@@ -154,9 +163,23 @@ autoCheck = False
                 if ($ready.startEnabled -and $ready.startFocusable) { $button }
             }
         }
-        $start.SetFocus()
-        [void](Until 'Start keyboard focus' { $start.Current.HasKeyboardFocus })
+        $result.stage="$phase-tab-to-start"
+        $editCondition=[System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
+        $previous=Until 'empty cookie-path editor before Start in video panel' {
+            foreach ($inputControl in $panel.FindAll([System.Windows.Automation.TreeScope]::Descendants,$editCondition)) {
+                if ($inputControl.Current.Name -notmatch 'Cookie file path') { continue }
+                $value=$inputControl.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                if ($value.Current.Value -ceq '') { return $inputControl }
+            }
+        }
+        $previous.SetFocus()
+        [void](Until 'keyboard focus on the preceding empty editor' { $previous.Current.HasKeyboardFocus })
+        Key '{TAB}'
+        [void](Until 'Tab moved focus from the preceding editor to Start' { $start.Current.HasKeyboardFocus })
         $ready.startFocused=$true
+        $ready.tabReachedStart=$true
+        $result.stage="$phase-hear-start"
         Heard 'start'
         Key '{ENTER}'
         $batch=if($phase -eq 'success'){1}else{2}
@@ -191,9 +214,18 @@ autoCheck = False
         foreach($id in $expected){if($c.$id -ne 1){throw "Expected one $id speech phrase."}}
         if($c.speed -or !$result.phases[$phase].returnFocusStart){throw 'Unexpected speed announcement or terminal focus.'}
     }
+    if (!(Test-Path (File-At 'control-observed'))) { throw 'Missing independent eSpeak positive control.' }
     $result.verdict='passed'
     $result.stage='complete'
 }finally{
+    $result.controlRequested=Test-Path (File-At 'control-requested')
+    $result.controlObserved=Test-Path (File-At 'control-observed')
+    if (Test-Path (File-At 'probe-state.json')) {
+        $result.probeState=Get-Content -Raw (File-At 'probe-state.json') | ConvertFrom-Json
+    }
+    if (Test-Path (File-At 'counts.json')) {
+        $result.lastCounts=Get-Content -Raw (File-At 'counts.json') | ConvertFrom-Json
+    }
     $result.formatsRequested=Test-Path (File-At 'formats-requested')
     $result.eventsConnected=Test-Path (File-At 'events-connected')
     [IO.File]::WriteAllText((File-At 'result.json'),($result|ConvertTo-Json -Depth 6),$utf)

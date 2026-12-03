@@ -7,10 +7,13 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import core
 import globalPluginHandler
+import speech
 from synthDriverHandler import getSynth, pre_synthSpeak
 
 
+CONTROL_PHRASE = "cobalt lantern checkpoint"
 PATTERNS = {
     "start": r"\bstart download\b",
     "stop": r"\bstop\b(?! requested|ped)",
@@ -30,10 +33,26 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self.root = Path(os.environ["MMDL_SPEECH_ROOT"])
         self.counts = Counter()
         self.phase = ""
+        self.diagnostics = None
         pre_synthSpeak.register(self.observe)
+        self.record_diagnostics("", False, False, False)
         (self.root / "probe-ready").touch()
+        self.control_timer = core.callLater(500, self.check_control)
 
-    def observe(self, speechSequence):
+    def record_diagnostics(self, phase, callback, window_matches, process_matches):
+        synth = getSynth()
+        name = getattr(synth, "name", None)
+        driver = name if name in ("espeak", "silence") else ("other" if name else "none")
+        state = dict(phase=phase, callback=callback, windowMatched=window_matches,
+                     processMatched=process_matches, driver=driver)
+        if state != self.diagnostics:
+            tmp = self.root / "probe-state.tmp"
+            tmp.write_text(json.dumps(state), encoding="utf-8")
+            os.replace(tmp, self.root / "probe-state.json")
+            self.diagnostics = state
+        return driver
+
+    def scoped_phase(self, callback):
         # Only accept the foreground top-level window from our dedicated Edge process.
         scope = self.root / "scope.json"
         if not scope.is_file():
@@ -42,25 +61,44 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             target = json.loads(scope.read_text(encoding="utf-8-sig"))
         except (ValueError, OSError):
             return
+        phase = target["phase"]
+        if phase not in ("control", "success", "cancel"):
+            return
         user32 = ctypes.windll.user32
         user32.GetForegroundWindow.restype = ctypes.c_void_p
         hwnd = user32.GetForegroundWindow()
         if hwnd != target["hwnd"]:
+            self.record_diagnostics(phase, callback, False, False)
             return
         pid = ctypes.c_ulong()
         user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
-        if pid.value != target["pid"]:
+        process_matches = pid.value == target["pid"]
+        driver = self.record_diagnostics(phase, callback, True, process_matches)
+        if process_matches and driver == "espeak":
+            return phase
+
+    def check_control(self):
+        phase = self.scoped_phase(False)
+        if phase in ("success", "cancel"):
             return
-        synth = getSynth()
-        if synth is None or synth.name != "espeak":
+        if phase != "control":
+            self.control_timer = core.callLater(500, self.check_control)
             return
-        phase = target["phase"]
-        if phase not in ("success", "cancel"):
+        (self.root / "control-requested").touch()
+        speech.speakMessage(CONTROL_PHRASE)
+
+    def observe(self, speechSequence):
+        phase = self.scoped_phase(True)
+        if not phase:
+            return
+        utterance = " ".join(s for s in speechSequence if isinstance(s, str)).casefold()
+        if phase == "control":
+            if CONTROL_PHRASE in utterance and (self.root / "control-requested").is_file():
+                (self.root / "control-observed").touch()
             return
         if phase != self.phase:
             self.phase = phase
             self.counts.clear()
-        utterance = " ".join(s for s in speechSequence if isinstance(s, str)).casefold()
         for label, regex in PATTERNS.items():
             self.counts[label] += len(re.findall(regex, utterance))
         tmp = self.root / "counts.tmp"
@@ -69,5 +107,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         os.replace(tmp, self.root / "counts.json")
 
     def terminate(self):
+        self.control_timer.Stop()
         pre_synthSpeak.unregister(self.observe)
         super().terminate()
