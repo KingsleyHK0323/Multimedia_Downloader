@@ -1,0 +1,159 @@
+# OpenAI-Codex_acceptance. Run only in a disposable hosted Windows desktop.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') { throw 'A hosted Windows VM is required.' }
+$root = Join-Path $env:RUNNER_TEMP 'mmdl-nvda'
+[void](New-Item -ItemType Directory $root)
+$env:MMDL_SPEECH_ROOT = $root
+$result = [ordered]@{
+    verdict = 'failed'
+    stage = 'setup'
+    sourceSha = $env:GITHUB_SHA
+    scope = 'built frontend with deterministic loopback backend'
+    sensor = 'NVDA pre_synthSpeak'
+    phases = @{}
+}
+$utf = [Text.UTF8Encoding]::new($false)
+function File-At($name) { Join-Path $root $name }
+function Write-Atomic($name,$value) {
+    $dest = File-At $name
+    $tmp = "$dest.new"
+    [IO.File]::WriteAllText($tmp,$value,$utf)
+    if ([IO.File]::Exists($dest)) {
+        [IO.File]::Replace($tmp, $dest, [System.Management.Automation.Language.NullString]::Value)
+    } else {
+        [IO.File]::Move($tmp, $dest)
+    }
+}
+function Until($label,[scriptblock]$read,$seconds=30) {
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $v=& $read
+        if ($v) { return $v }
+        Start-Sleep -Milliseconds 100
+    } while ($timer.Elapsed.TotalSeconds -lt $seconds)
+    throw "Observation timed out: $label"
+}
+function Focus-Element { [System.Windows.Automation.AutomationElement]::FocusedElement }
+function Focus-Label { (Focus-Element).Current.Name }
+function Key($key) {
+    if ([WindowScope]::GetForegroundWindow() -ne $windowHandle) { throw 'Test window lost foreground.' }
+    [Windows.Forms.SendKeys]::SendWait($key)
+    Start-Sleep -Milliseconds 150
+}
+function Tab-To($pattern) {
+    for($i=0;$i -lt 45;$i++) {
+        if ((Focus-Label) -match $pattern) { return }
+        Key '{TAB}'
+    }
+    throw 'Keyboard traversal did not reach the expected control.'
+}
+function Counts {
+    $p=File-At 'counts.json'
+    if (Test-Path $p) {
+        $snapshot=Get-Content -Raw $p | ConvertFrom-Json
+        if ($snapshot.phase -eq $phase -and $snapshot.synth -eq 'espeak') {
+            $result.observedSynth = 'espeak'
+            return $snapshot.counts
+        }
+    }
+}
+function Heard($id) {
+    [void](Until $id {
+        $counts = Counts
+        if ($counts) { return $counts.$id -ge 1 }
+    })
+}
+$children=@()
+try {
+    if(-not [Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0){throw 'Interactive desktop unavailable.'}
+    $nvda=File-At 'release.exe'
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/nvaccess/nvda/releases/download/release-2026.3.2/nvda_2026.3.2.exe' -OutFile $nvda
+    $result.nvdaSha256=(Get-FileHash $nvda).Hash.ToLowerInvariant()
+    if($result.nvdaSha256 -ne 'daf2abfe6f94ba4cb842d39f1a65224a6c6954ad1cb965332d554b70169bd13e'){throw 'Unexpected NVDA SHA-256.'}
+    $sig=Get-AuthenticodeSignature $nvda
+    if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(?i)(?:CN|O)=NV Access(?: Limited| Ltd| Pty Ltd)?(?:,|$)'){throw 'Unexpected NV Access Authenticode signature.'}
+    $result.nvdaPublisher=$sig.SignerCertificate.Subject
+    $result.nvdaVersion=(Get-Item $nvda).VersionInfo.ProductVersion
+    if($result.nvdaVersion -notmatch '^2026\.3\.2\b'){throw 'Unexpected launcher version.'}
+    $portable=File-At 'portable'
+    $creation=Start-Process $nvda -ArgumentList "--create-portable-silent --portable-path `"$portable`"" -Wait -PassThru
+    if($creation.ExitCode){throw 'NVDA portable extraction failed.'}
+    $cfg=File-At 'profile'
+    $plugins=Join-Path $cfg 'scratchpad/globalPlugins'
+    [void](New-Item -ItemType Directory -Force $plugins)
+    Copy-Item (Join-Path $PSScriptRoot 'speech_probe.py') $plugins
+    $config = @'
+[development]
+enableScratchpadDir = True
+[general]
+showWelcomeDialogAtStartup = False
+askToExit = False
+language = en
+[speech]
+synth = espeak
+[update]
+askedAllowUsageStats = True
+allowUsageStats = False
+autoCheck = False
+'@
+    [IO.File]::WriteAllText((Join-Path $cfg 'nvda.ini'),$config,$utf)
+    $children+=Start-Process (Join-Path $portable 'nvda.exe') -ArgumentList "--config-path `"$cfg`" --no-sr-flag --no-logging" -PassThru
+    [void](Until 'NVDA speech observer' {Test-Path (File-At 'probe-ready')} 60)
+    $children+=Start-Process (Get-Command node.exe).Source -ArgumentList 'tests/windows-nvda/fixture.mjs' -WindowStyle Hidden -PassThru
+    [void](Until 'loopback fixture' {Test-Path (File-At 'port')})
+    $site='http://127.0.0.1:'+[IO.File]::ReadAllText((File-At 'port'))+'/'
+    $edge=Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
+    $profile=File-At 'edge'
+    $app=Start-Process $edge -ArgumentList "--user-data-dir=`"$profile`" --no-first-run --no-default-browser-check --disable-sync --disable-background-networking --disable-extensions --force-renderer-accessibility --app=$site" -PassThru
+    $children+=$app
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
+    Add-Type 'using System; using System.Runtime.InteropServices; public static class WindowScope { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); }'
+    $windowHandle=Until 'dedicated Edge foreground' {
+        $app.Refresh()
+        if($app.MainWindowHandle -ne [IntPtr]::Zero -and [WindowScope]::GetForegroundWindow() -eq $app.MainWindowHandle){$app.MainWindowHandle}
+    }
+    foreach($phase in 'success','cancel'){
+        $result.stage=$phase
+        Write-Atomic 'scope.json' (@{pid=$app.Id;hwnd=$windowHandle.ToInt64();phase=$phase}|ConvertTo-Json -Compress)
+        Tab-To '^URLs\b'
+        Key '^a'
+        [Windows.Forms.Clipboard]::SetText($site+'sample.mp4')
+        Key '^v'
+        Tab-To 'Start Download\s*$'
+        Heard 'start'
+        Key '{ENTER}'
+        $batch=if($phase -eq 'success'){1}else{2}
+        [void](Until 'operation started by keyboard' {Test-Path (File-At "active-$batch")})
+        if((Focus-Label) -notmatch 'Start Download\s*$'){throw 'Start lost focus.'}
+        if($phase -eq 'success'){
+            foreach($pair in @(@('25','quarter'),@('50','half'),@('75','three_quarters'))){
+                Write-Atomic 'command' $pair[0]
+                Heard $pair[1]
+                if ($pair[0] -eq '25') {
+                    Write-Atomic 'command' '26'
+                    Start-Sleep -Seconds 1
+                }
+            }
+            Write-Atomic 'command' 'success'
+            Heard 'done'
+        }else{
+            Tab-To '\bStop\s*$'
+            Heard 'stop'
+            Key ' '
+            Heard 'request'
+            Write-Atomic 'command' 'cancel'
+            Heard 'cancelled'
+        }
+        Start-Sleep -Seconds 8
+        $c=Counts
+        $result.phases[$phase]=@{counts=$c; returnFocusStart=((Focus-Label) -match 'Start Download\s*$')}
+        $expected=if($phase -eq 'success'){@('quarter','half','three_quarters','done')}else{@('cancelled')}
+        foreach($id in $expected){if($c.$id -ne 1){throw "Expected one $id speech phrase."}}
+        if($c.speed -or !$result.phases[$phase].returnFocusStart){throw 'Unexpected speed announcement or terminal focus.'}
+    }
+    $result.verdict='passed'
+    $result.stage='complete'
+}finally{
+    [IO.File]::WriteAllText((File-At 'result.json'),($result|ConvertTo-Json -Depth 6),$utf)
+    foreach($child in $children){if(!$child.HasExited){$child.Kill()}}
+}

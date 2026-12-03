@@ -1,0 +1,77 @@
+// OpenAI-Codex_acceptance: real built UI with a deterministic loopback backend.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const dist = path.resolve('frontend/dist');
+const root = process.env.MMDL_SPEECH_ROOT;
+const peers = new Set();
+let download, sequence = 0;
+const json = (res, value) => {
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(value));
+};
+function send(event) {
+  for (const res of peers) res.write('data: ' + JSON.stringify({...event, operation_id: download.id}) + '\n\n');
+}
+const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml'};
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (req.headers.host !== '127.0.0.1:' + server.address().port) {
+      res.writeHead(403).end(); return;
+    }
+    if (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) {
+      res.writeHead(403).end(); return;
+    }
+    if (url.pathname === '/events') {
+      res.writeHead(200, {'Content-Type':'text/event-stream','Cache-Control':'no-store'});
+      res.write(': open\n\n'); peers.add(res); res.on('close', () => peers.delete(res)); return;
+    }
+    if (url.pathname === '/api/formats') return json(res, {video:['mp4'],audio:['mp3'],quality:['best'],browsers:['none'],video_encoders:['software'],hardware_video_formats:[]});
+    if (url.pathname === '/api/uploads/config') return json(res, {enabled:false,reason:'disabled'});
+    if (req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) { body += chunk; if (body.length > 8192) throw Error(); }
+      const input = JSON.parse(body);
+      switch (url.pathname) {
+        case '/api/operations':
+          return json(res, {operation_id:'nvda-'+(++sequence),instance_id:'speech-test',command:'download',expires_in:120});
+        case '/api/operations/release': return json(res, {released:true});
+        case '/api/download':
+          if (download || input.urls?.length !== 1 || input.urls[0] !== 'http://' + req.headers.host + '/sample.mp4') throw Error();
+          download = {res, id:input.operation_id, url:input.urls[0], stopped:false};
+          send({type:'item_start',index:1,total:1,url:download.url});
+          fs.writeFileSync(path.join(root,'active-'+sequence),''); return;
+        case '/api/stop':
+          if (!download || input.operation_id !== download.id) throw Error();
+          download.stopped = true;
+          return json(res,{stopping:true});
+        default: res.writeHead(404).end(); return;
+      }
+    }
+    const file = path.resolve(dist, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
+    if (!file.startsWith(dist+path.sep) || !fs.statSync(file,{throwIfNoEntry:false})?.isFile()) {
+      res.writeHead(404).end(); return;
+    }
+    res.setHeader('Content-Type',mime[path.extname(file)] || 'application/octet-stream');
+    res.setHeader('Content-Security-Policy',"connect-src 'self'");
+    fs.createReadStream(file).pipe(res);
+  } catch {
+    if (!res.headersSent) res.writeHead(400);
+    res.end();
+  }
+});
+server.listen(0,'127.0.0.1',()=>fs.writeFileSync(path.join(root,'port'),String(server.address().port)));
+const command = path.join(root,'command');
+setInterval(()=>{
+  if (!download || !fs.existsSync(command)) return;
+  const op = fs.readFileSync(command,'utf8').trim(); fs.unlinkSync(command);
+  if (['25','26','50','75'].includes(op)) {
+    send({type:'progress',pct:Number(op),speed:'2 MiB/s',eta:'00:03'}); return;
+  }
+  const cancelled = op === 'cancel';
+  if (!(op === 'success' || cancelled && download.stopped)) throw Error('Unexpected test transition');
+  json(download.res,{results:cancelled?[]:[[download.url,true,'']],summary:{total:1,succeeded:Number(!cancelled),failed:0,skipped:Number(cancelled),cancelled}});
+  download = undefined;
+},80);

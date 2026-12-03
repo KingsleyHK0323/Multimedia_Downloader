@@ -20,7 +20,7 @@ jobs:
   download:
     name: Installed v4.3.25 download GUI
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -29,6 +29,11 @@ jobs:
 
       - name: Install the pinned MSI and observe a loopback download
         run: python -u tests/windows-msi/run_acceptance.py
+
+      # OpenAI-Codex: reuse the verified installation and media on the same VM.
+      - name: Select two files and cancel in the native Convert dialog
+        if: ${{ !cancelled() }}
+        run: python -u tests/windows-msi/run_acceptance.py --picker
 
       - name: Save observed GUI values and file digests
         if: ${{ !cancelled() }}

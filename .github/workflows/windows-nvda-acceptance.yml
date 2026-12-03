@@ -1,0 +1,38 @@
+name: Windows NVDA download announcements
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [Source_Code]
+    paths:
+      - .github/workflows/windows-nvda-acceptance.yml
+      - tests/windows-nvda/**
+
+permissions:
+  contents: read
+
+jobs:
+  speech:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build the checked-out web application
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund --prefix frontend
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build:web --prefix frontend
+      - name: Exercise keyboard downloads with portable NVDA
+        shell: powershell
+        run: ./tests/windows-nvda/acceptance.ps1
+      - name: Preserve fixed-phrase counts and focus observations
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-nvda-speech
+          path: ${{ runner.temp }}/mmdl-nvda/result.json
+          if-no-files-found: error
+          retention-days: 7
