@@ -15,6 +15,13 @@ function send(event) {
   for (const res of peers) res.write('data: ' + JSON.stringify({...event, operation_id: download.id}) + '\n\n');
 }
 const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml'};
+// Independent browser-to-screen-reader control, outside the application mount.
+// It never changes app state, moves focus or sends any app announcement.
+const ariaControl = '<div id="speech-control" role="status" aria-live="polite" aria-atomic="true"></div>' +
+  '<script>async function checkSpeechControl(){' +
+  'if(await (await fetch("/fixture/aria-control",{cache:"no-store"})).json())' +
+  '{document.getElementById("speech-control").textContent="Amber garden beacon";}' +
+  'else{setTimeout(checkSpeechControl,400);}}checkSpeechControl();</script>';
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -24,6 +31,7 @@ const server = http.createServer(async (req, res) => {
     if (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) {
       res.writeHead(403).end(); return;
     }
+    if (url.pathname === '/fixture/aria-control') return json(res, fs.existsSync(path.join(root,'aria-control-request')));
     if (url.pathname === '/events') {
       res.writeHead(200, {'Content-Type':'text/event-stream','Cache-Control':'no-store'});
       const connected = path.join(root,'events-connected');
@@ -66,6 +74,9 @@ const server = http.createServer(async (req, res) => {
     }
     res.setHeader('Content-Type',mime[path.extname(file)] || 'application/octet-stream');
     res.setHeader('Content-Security-Policy',"connect-src 'self'");
+    if (file === path.join(dist,'index.html')) {
+      return res.end(fs.readFileSync(file,'utf8').replace('</body>',ariaControl+'</body>'));
+    }
     fs.createReadStream(file).pipe(res);
   } catch {
     if (!res.headersSent) res.writeHead(400);

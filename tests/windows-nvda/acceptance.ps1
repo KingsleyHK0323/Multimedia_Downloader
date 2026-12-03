@@ -91,6 +91,8 @@ enableScratchpadDir = True
 showWelcomeDialogAtStartup = False
 askToExit = False
 language = en
+[presentation]
+reportDynamicContentChanges = True
 [speech]
 synth = espeak
 [update]
@@ -99,7 +101,7 @@ allowUsageStats = False
 autoCheck = False
 '@
     [IO.File]::WriteAllText((Join-Path $cfg 'nvda.ini'),$config,$utf)
-    $children+=Start-Process (Join-Path $portable 'nvda.exe') -ArgumentList "--config-path `"$cfg`" --no-sr-flag --no-logging" -PassThru
+    $children+=Start-Process (Join-Path $portable 'nvda.exe') -ArgumentList "--config-path `"$cfg`" --no-logging" -PassThru
     [void](Until 'NVDA speech observer' {Test-Path (File-At 'probe-ready')} 60)
     $children+=Start-Process (Get-Command node.exe).Source -ArgumentList 'tests/windows-nvda/fixture.mjs' -WindowStyle Hidden -PassThru
     [void](Until 'loopback fixture' {Test-Path (File-At 'port')})
@@ -140,6 +142,20 @@ autoCheck = False
     $result.controlSynth=[IO.File]::ReadAllText((File-At 'control-observed'))
     if ($result.controlSynth -cnotin @('espeak','oneCore')) { throw 'Unrecognized control speech driver.' }
     $result.missingSpeech=@()
+    $result.stage='browser-live-control'
+    Write-Atomic 'scope.json' (@{pid=$app.Id;hwnd=$windowHandle.ToInt64();phase='browser-control'}|ConvertTo-Json -Compress)
+    Write-Atomic 'aria-control-request' '1'
+    $ariaText=[System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty,'Amber garden beacon')
+    [void](Until 'browser live control exposed in dedicated Edge' {
+        $edgeWindow.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$ariaText)
+    })
+    $result.browserControlExposed=$true
+    $deadline=[Diagnostics.Stopwatch]::StartNew()
+    while (!(Test-Path (File-At 'aria-control-observed')) -and $deadline.Elapsed.TotalSeconds -lt 20) {
+        Start-Sleep -Milliseconds 150
+    }
+    $result.browserControlObserved=Test-Path (File-At 'aria-control-observed')
     $result.milestones=@{}
     foreach($phase in 'success','cancel'){
         $result.stage="$phase-focus-video-editor"
@@ -225,9 +241,23 @@ autoCheck = False
             Heard 'done'
         }else{
             $result.stage='cancel-tab-to-stop'
-            $stop=Until 'Stop in active video panel' { Find-Action $panel '\bStop\s*$' }
+            $stop=Until 'enabled focusable Stop in active video panel' {
+                $b=Find-Action $panel '\bStop\s*$'
+                if ($b -and $b.Current.IsEnabled -and $b.Current.IsKeyboardFocusable) { $b }
+            }
+            $ready.stopReady=$true
+            $ready.beforeTabStartFocused=$start.Current.HasKeyboardFocus
+            $ready.beforeTabStopFocused=$stop.Current.HasKeyboardFocus
             Key '{TAB}'
-            [void](Until 'Tab moved focus from Start to Stop' { $stop.Current.HasKeyboardFocus })
+            $waitFocus=[Diagnostics.Stopwatch]::StartNew()
+            while (!$stop.Current.HasKeyboardFocus -and $waitFocus.Elapsed.TotalSeconds -lt 4) { Start-Sleep -Milliseconds 100 }
+            $ready.tabReachedStop=$stop.Current.HasKeyboardFocus
+            $ready.afterTabStartFocused=$start.Current.HasKeyboardFocus
+            if (!$ready.tabReachedStop) {
+                $result.missingSpeech += 'cancel/tab-to-stop'
+                $stop.SetFocus()
+                [void](Until 'focused Stop for independent keyboard cancellation' { $stop.Current.HasKeyboardFocus })
+            }
             Heard 'stop'
             Key ' '
             Heard 'request'
@@ -244,6 +274,7 @@ autoCheck = False
         if($c.speed -or !$result.phases[$phase].returnFocusStart){$result.missingSpeech += "$phase/speed-or-terminal-focus"}
     }
     if ($result.controlSynth -cnotin @('espeak','oneCore')) { throw 'Missing positive control from an identified speech driver.' }
+    if (!$result.browserControlObserved) { $result.missingSpeech += 'browser-live-control' }
     if ($result.missingSpeech.Count) { $result.stage='speech-verdict'; throw ('Unmet speech or focus checks: '+($result.missingSpeech -join ', ')) }
     $result.verdict='passed'
     $result.stage='complete'

@@ -66,7 +66,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         except (ValueError, OSError):
             return
         phase = target["phase"]
-        if phase not in ("control", "success", "cancel"):
+        if phase not in ("control", "browser-control", "success", "cancel"):
             return
         user32 = ctypes.windll.user32
         user32.GetForegroundWindow.restype = ctypes.c_void_p
@@ -99,6 +99,10 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if not phase:
             return
         utterance = " ".join(" ".join(s for s in speechSequence if isinstance(s, str)).casefold().split())
+        if phase == "browser-control":
+            if self.control_driver and re.search(r"\bamber garden beacon\b", utterance):
+                (self.root / "aria-control-observed").touch()
+            return
         if phase == "control":
             if self.control_driver:
                 for word in re.findall(r"\w+", utterance):
