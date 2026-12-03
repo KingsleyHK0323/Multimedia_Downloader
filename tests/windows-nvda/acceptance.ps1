@@ -40,12 +40,13 @@ function Key($key) {
     [Windows.Forms.SendKeys]::SendWait($key)
     Start-Sleep -Milliseconds 150
 }
-function Tab-To($pattern) {
+function Tab-To($pattern,$controlName) {
+    $result.stage="$phase-tab-to-$controlName"
     for($i=0;$i -lt 45;$i++) {
         if ((Focus-Label) -match $pattern) { return }
         Key '{TAB}'
     }
-    throw 'Keyboard traversal did not reach the expected control.'
+    throw "Keyboard traversal did not reach $controlName."
 }
 function Counts {
     $p=File-At 'counts.json'
@@ -112,14 +113,24 @@ autoCheck = False
         $app.Refresh()
         if($app.MainWindowHandle -ne [IntPtr]::Zero -and [WindowScope]::GetForegroundWindow() -eq $app.MainWindowHandle){$app.MainWindowHandle}
     }
+    # The Edge window can own focus before the built app has mounted. Establish
+    # the starting point in its video editor before testing real Tab traversal.
+    $edgeWindow=[System.Windows.Automation.AutomationElement]::FromHandle($windowHandle)
+    $editorCondition=[System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty,'download-urls-video')
     foreach($phase in 'success','cancel'){
-        $result.stage=$phase
+        $result.stage="$phase-focus-video-editor"
         Write-Atomic 'scope.json' (@{pid=$app.Id;hwnd=$windowHandle.ToInt64();phase=$phase}|ConvertTo-Json -Compress)
-        Tab-To '^URLs\b'
+        $editor=Until 'visible video URL editor in dedicated Edge' {
+            $element=$edgeWindow.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$editorCondition)
+            if ($element -and $element.Current.IsKeyboardFocusable -and $element.Current.IsEnabled) { $element }
+        }
+        $editor.SetFocus()
+        [void](Until 'video editor keyboard focus' { $editor.Current.HasKeyboardFocus })
         Key '^a'
         [Windows.Forms.Clipboard]::SetText($site+'sample.mp4')
         Key '^v'
-        Tab-To 'Start Download\s*$'
+        Tab-To 'Start Download\s*$' 'start'
         Heard 'start'
         Key '{ENTER}'
         $batch=if($phase -eq 'success'){1}else{2}
@@ -137,7 +148,7 @@ autoCheck = False
             Write-Atomic 'command' 'success'
             Heard 'done'
         }else{
-            Tab-To '\bStop\s*$'
+            Tab-To '\bStop\s*$' 'stop'
             Heard 'stop'
             Key ' '
             Heard 'request'

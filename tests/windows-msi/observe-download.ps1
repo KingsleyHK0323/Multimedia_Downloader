@@ -139,17 +139,27 @@ function Test-PickerQueue([string[]] $Queue, [string[]] $Files) {
     return ($Queue.Count -eq 2 -and $Files.Count -eq 2 -and $Files[0] -ne $Files[1] -and
         $Queue -contains $Files[0] -and $Queue -contains $Files[1])
 }
-function Find-DialogButton($Dialog, [string] $Id) {
-    $condition = [System.Windows.Automation.AndCondition]::new(
-        [System.Windows.Automation.PropertyCondition]::new($typeProperty, $buttonType),
-        [System.Windows.Automation.PropertyCondition]::new($idProperty, $Id))
-    $Dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+function Find-DialogButton($Dialog, [int] $Id) {
+    # Open can be a Win32 split button. Resolve the standard dialog ID
+    # independently of how UIA classifies the button's primary action.
+    $parent = [IntPtr]$Dialog.Current.NativeWindowHandle
+    $child = [PickerWindow]::GetDlgItem($parent, $Id)
+    $caption = if ($Id -eq 1) { '^&?Open$' } else { '^&?Cancel$' }
+    if ($child -ne [IntPtr]::Zero) {
+        $control = [System.Windows.Automation.AutomationElement]::FromHandle($child)
+        if ($control.Current.Name -match $caption) { return $control }
+    }
+    foreach ($type in @($buttonType, [System.Windows.Automation.ControlType]::SplitButton)) {
+        $control = Find-ByCaption $Dialog $type $caption
+        if ($control) { return $control }
+    }
 }
 function Test-NativePicker {
     Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class PickerWindow {
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr handle);
 }
@@ -194,6 +204,8 @@ public static class PickerWindow {
         Set-Stage "native-$action"
         if ($action -eq 'select') {
             $open = Wait-For { Find-DialogButton $dialog '1' } 'the standard Open button'
+            $round.openButton = Describe-Control $open
+            Save-Evidence
             $fileName = Wait-For {
                 $hostControl = Find-ByProperty $dialog $idProperty '1148'
                 if ($hostControl) {
