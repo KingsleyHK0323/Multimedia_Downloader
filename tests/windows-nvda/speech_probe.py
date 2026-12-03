@@ -12,7 +12,7 @@ import config
 import core
 import globalPluginHandler
 import speech
-from synthDriverHandler import getSynth, pre_synthSpeak
+from synthDriverHandler import getSynth, pre_synthSpeak, synthDoneSpeaking, synthIndexReached
 from NVDAObjects.IAccessible import IAccessible
 from NVDAObjects.UIA import UIA
 
@@ -43,8 +43,11 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self.control_driver = None
         self.control_word = 0
         self.queued = {}
+        self.driver_events = {}
         pre_synthSpeak.register(self.observe)
         speech.pre_speechQueued.register(self.observe_queue)
+        synthDoneSpeaking.register(self.on_done)
+        synthIndexReached.register(self.on_index)
         self.record_diagnostics("", False, False, False)
         (self.root / "probe-ready").touch()
         self.control_timer = core.callLater(500, self.check_control)
@@ -67,6 +70,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     "IAccessible" if isinstance(focus, IAccessible) else "other")
                 state["focusRole"] = focus.role.name if focus.role.name in ("BUTTON","EDITABLETEXT","DOCUMENT") else "other"
                 state["sleepMode"] = bool(focus.sleepMode)
+                interceptor = getattr(focus, "treeInterceptor", None)
+                if interceptor is not None:
+                    state["passThrough"] = bool(interceptor.passThrough)
         if state != self.diagnostics:
             tmp = self.root / "probe-state.tmp"
             tmp.write_text(json.dumps(state), encoding="utf-8")
@@ -104,6 +110,22 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             self.control_driver is None or driver == self.control_driver
         ):
             return phase
+
+    def record_driver_event(self, kind, synth):
+        phase = self.scoped_phase(None)
+        if not phase or synth is not getSynth() or synth.name != self.control_driver:
+            return
+        counts = self.driver_events.setdefault(phase, Counter())
+        counts[kind] += 1
+        tmp = self.root / "driver-events.tmp"
+        tmp.write_text(json.dumps(self.driver_events), encoding="ascii")
+        os.replace(tmp, self.root / "driver-events.json")
+
+    def on_done(self, synth):
+        self.record_driver_event("done", synth)
+
+    def on_index(self, synth, index):
+        self.record_driver_event("index", synth)
 
     def observe_queue(self, speechSequence):
         phase = self.scoped_phase(None)
@@ -172,6 +194,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def terminate(self):
         self.control_timer.Stop()
+        synthDoneSpeaking.unregister(self.on_done)
+        synthIndexReached.unregister(self.on_index)
         speech.pre_speechQueued.unregister(self.observe_queue)
         pre_synthSpeak.unregister(self.observe)
         super().terminate()

@@ -258,6 +258,8 @@ autoCheck = False
             while (!$stop.Current.HasKeyboardFocus -and $waitFocus.Elapsed.TotalSeconds -lt 4) { Start-Sleep -Milliseconds 100 }
             $ready.tabReachedStop=$stop.Current.HasKeyboardFocus
             $ready.afterTabStartFocused=$start.Current.HasKeyboardFocus
+            $ready.pageReceivedTab=Test-Path (File-At 'tab-start')
+            $ready.pageFocusedStopBeforeFallback=Test-Path (File-At 'focus-stop')
             if (!$ready.tabReachedStop) {
                 $result.missingSpeech += 'cancel/tab-to-stop'
                 $stop.SetFocus()
@@ -284,6 +286,13 @@ autoCheck = False
     $result.verdict='passed'
     $result.stage='complete'
 }finally{
+    $result.backendAndToasts=@{}
+    foreach($label in 'reply-success','reply-stop','reply-cancel','toast-region','toast-done','toast-request','toast-cancelled'){
+        $result.backendAndToasts[$label]=Test-Path (File-At $label)
+    }
+    if (Test-Path (File-At 'driver-events.json')) {
+        $result.driverEvents=Get-Content -Raw (File-At 'driver-events.json') | ConvertFrom-Json
+    }
     if (Test-Path (File-At 'queue-diag.json')) {
         $result.queuedSpeech=Get-Content -Raw (File-At 'queue-diag.json') | ConvertFrom-Json
     }

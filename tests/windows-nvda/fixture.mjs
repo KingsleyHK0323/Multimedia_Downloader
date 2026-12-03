@@ -15,13 +15,39 @@ function send(event) {
   for (const res of peers) res.write('data: ' + JSON.stringify({...event, operation_id: download.id}) + '\n\n');
 }
 const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml'};
+const observations = new Set(['toast-region','toast-done','toast-request','toast-cancelled','tab-start','focus-stop']);
+// Only transmit fixed labels. Observe the existing toast container before any
+// terminal command is sent, so a transient toast cannot disappear unobserved.
+function observeApp() {
+  const signal = id => { void fetch('/fixture/observation/'+id,{method:'POST'}); };
+  const find = () => {
+    const region = document.querySelector('#app [role="status"][aria-relevant="additions"]');
+    if (!region) { setTimeout(find,200); return; }
+    signal('toast-region');
+    new MutationObserver(() => {
+      const s=region.textContent;
+      if (s.includes('Completed 1 of 1 items.')) signal('toast-done');
+      if (s.includes('Stop requested.')) signal('toast-request');
+      if (s.includes('Stopped: 0 completed, 0 failed, 1 skipped')) signal('toast-cancelled');
+    }).observe(region,{childList:true,subtree:true,characterData:true});
+    const video=document.querySelector('#panel-video');
+    video.addEventListener('keydown', e => {
+      if(e.isTrusted && e.key==='Tab' && e.target.tagName==='BUTTON' &&
+          e.target.getAttribute('aria-disabled')==='true' && e.target.textContent.includes('Start Download')) signal('tab-start');
+    },true);
+    video.addEventListener('focusin', e => {
+      if(e.target.tagName==='BUTTON' && /\bStop\s*$/.test(e.target.textContent)) signal('focus-stop');
+    },true);
+  };
+  find();
+}
 // Independent browser-to-screen-reader control, outside the application mount.
 // It never changes app state, moves focus or sends any app announcement.
 const ariaControl = '<div id="speech-control" role="status" aria-live="polite" aria-atomic="true"></div>' +
   '<script>async function checkSpeechControl(){' +
   'if(await (await fetch("/fixture/aria-control",{cache:"no-store"})).json())' +
   '{document.getElementById("speech-control").textContent="Amber garden beacon";}' +
-  'else{setTimeout(checkSpeechControl,400);}}checkSpeechControl();</script>';
+  'else{setTimeout(checkSpeechControl,400);}}checkSpeechControl();(' + observeApp.toString() + ')();</script>';
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -32,6 +58,12 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(403).end(); return;
     }
     if (url.pathname === '/fixture/aria-control') return json(res, fs.existsSync(path.join(root,'aria-control-request')));
+    if (req.method === 'POST' && url.pathname.startsWith('/fixture/observation/')) {
+      const label=url.pathname.slice('/fixture/observation/'.length);
+      if (!observations.has(label)) { res.writeHead(400).end(); return; }
+      fs.writeFileSync(path.join(root,label),'');
+      res.writeHead(204).end(); return;
+    }
     if (url.pathname === '/events') {
       res.writeHead(200, {'Content-Type':'text/event-stream','Cache-Control':'no-store'});
       const connected = path.join(root,'events-connected');
@@ -64,6 +96,7 @@ const server = http.createServer(async (req, res) => {
         case '/api/stop':
           if (!download || input.operation_id !== download.id) throw Error();
           download.stopped = true;
+          res.once('finish',()=>fs.writeFileSync(path.join(root,'reply-stop'),''));
           return json(res,{stopping:true});
         default: res.writeHead(404).end(); return;
       }
@@ -93,6 +126,7 @@ setInterval(()=>{
   }
   const cancelled = op === 'cancel';
   if (!(op === 'success' || cancelled && download.stopped)) throw Error('Unexpected test transition');
+  download.res.once('finish',()=>fs.writeFileSync(path.join(root,'reply-'+op),''));
   json(download.res,{results:cancelled?[]:[[download.url,true,'']],summary:{total:1,succeeded:Number(!cancelled),failed:0,skipped:Number(cancelled),cancelled}});
   download = undefined;
 },80);
