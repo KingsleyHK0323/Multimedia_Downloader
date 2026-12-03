@@ -128,16 +128,44 @@ function Get-PickerButton($Panel) {
         return $controls[0]
     }
 }
-function Read-PickerQueue($Panel) {
+function Read-PickerQueue($Panel,[string[]] $Files) {
     $condition = [System.Windows.Automation.PropertyCondition]::new(
         $typeProperty, [System.Windows.Automation.ControlType]::ListItem)
     foreach ($row in $Panel.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
-        # A queue row contains a remove button and one text node with the path.
+        # WebView2 may expose an inline span only in the containing document's
+        # text range. Bind that range to this row and require its exact path.
         $remove = Find-ByCaption $row $buttonType 'Remove Selected$'
         if ($remove) {
             $text = Find-ByProperty $row $typeProperty ([System.Windows.Automation.ControlType]::Text)
-            if ($null -eq $text) { throw 'Missing path in a Convert queue row.' }
-            $text.Current.Name
+            $values = @($row.Current.Name)
+            if ($text) { $values += $text.Current.Name }
+            $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+            for ($node=$row; $node; $node=$walker.GetParent($node)) {
+                $pattern=$null
+                if ($node.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)) {
+                    $range=$null
+                    try {
+                        $range=if ([System.Windows.Automation.Automation]::Compare($node,$row)) {
+                            $pattern.DocumentRange
+                        } else { $pattern.RangeFromChild($row) }
+                    } catch [ArgumentException] { } catch [InvalidOperationException] { }
+                    if ($range) { $values += $range.GetText(2048); break }
+                }
+                if ($node.Current.NativeWindowHandle -eq $window.Current.NativeWindowHandle) { break }
+            }
+            $paths = @(foreach ($file in $Files) {
+                $exact = '(?:^|[\s\u2022\uFFFC])(' + [regex]::Escape($file) + ')(?=$|[\s\uFFFC])'
+                foreach ($value in $values) { if ($value -match $exact) { $Matches[1]; break } }
+            })
+            if ($paths.Count -ne 1) {
+                $evidence.rowObservation=@{valueLengths=@($values | ForEach-Object { ([string]$_).Length })
+                    fixtureNames=@($Files | ForEach-Object {
+                        $name=[IO.Path]::GetFileName($_)
+                        if (($values -join ' ') -like "*$name*") { $name }
+                    })}
+                throw 'Could not identify exactly one fixture path within the Convert queue row.'
+            }
+            $paths[0]
         }
     }
 }
@@ -209,7 +237,7 @@ public static class PickerWindow {
     $panel = Wait-For { Find-ByProperty $window $idProperty 'panel-convert' } 'the Convert panel'
     $add = Wait-For { Get-PickerButton $panel } 'the native Add Files button'
     $evidence.controls.nativeAdd = Describe-Control $add
-    $evidence.initialQueue = @(Read-PickerQueue $panel)
+    $evidence.initialQueue = @(Read-PickerQueue $panel $expectedFiles)
     if ($evidence.initialQueue.Count) { throw 'Expected an empty Convert queue.' }
     $evidence.rounds = [ordered]@{}
     foreach ($action in @('select', 'cancel')) {
@@ -270,7 +298,7 @@ public static class PickerWindow {
         $round.dialogClosed = -not [PickerWindow]::IsWindow($handle)
         $round.returnedMs = $clock.ElapsedMilliseconds
         [void](Wait-For {
-            $round.queue = @(Read-PickerQueue $panel)
+            $round.queue = @(Read-PickerQueue $panel $expectedFiles)
             $countLabel = Find-ByProperty $panel $nameProperty '2 file(s) selected'
             $null -ne $countLabel -and (Test-PickerQueue $round.queue $expectedFiles)
         } 'exactly two distinct fixture paths and the two-file count' 12)

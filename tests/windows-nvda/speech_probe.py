@@ -14,6 +14,7 @@ from synthDriverHandler import getSynth, pre_synthSpeak
 
 
 CONTROL_PHRASE = "cobalt lantern checkpoint"
+CONTROL_WORDS = CONTROL_PHRASE.split()
 PATTERNS = {
     "start": r"\bstart download\b",
     "stop": r"\bstop\b(?! requested|ped)",
@@ -35,6 +36,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self.phase = ""
         self.diagnostics = None
         self.control_driver = None
+        self.control_word = 0
         pre_synthSpeak.register(self.observe)
         self.record_diagnostics("", False, False, False)
         (self.root / "probe-ready").touch()
@@ -89,16 +91,26 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
             return
         self.control_driver = self.diagnostics["driver"]
         (self.root / "control-requested").touch()
-        speech.speakMessage(CONTROL_PHRASE)
+        speech.speakMessage(CONTROL_PHRASE, priority=speech.Spri.NOW)
 
     def observe(self, speechSequence):
         phase = self.scoped_phase(True)
         if not phase:
             return
-        utterance = " ".join(s for s in speechSequence if isinstance(s, str)).casefold()
+        utterance = " ".join(" ".join(s for s in speechSequence if isinstance(s, str)).casefold().split())
         if phase == "control":
-            if CONTROL_PHRASE in utterance and self.control_driver:
-                (self.root / "control-observed").write_text(self.control_driver, encoding="ascii")
+            if self.control_driver:
+                for word in re.findall(r"\w+", utterance):
+                    if word == CONTROL_WORDS[self.control_word]:
+                        self.control_word += 1
+                    else:
+                        self.control_word = int(word == CONTROL_WORDS[0])
+                    if self.control_word == len(CONTROL_WORDS):
+                        self.control_word = 0
+                        tmp = self.root / "control-observed.tmp"
+                        tmp.write_text(self.control_driver, encoding="ascii")
+                        os.replace(tmp, self.root / "control-observed")
+                        break
             return
         if not self.control_driver or not (self.root / "control-observed").is_file():
             return

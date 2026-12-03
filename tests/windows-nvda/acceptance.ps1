@@ -120,17 +120,21 @@ autoCheck = False
     $buttonCondition=[System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
     $result.stage='speech-positive-control'
-    Write-Atomic 'scope.json' (@{pid=$app.Id;hwnd=$windowHandle.ToInt64();phase='control'}|ConvertTo-Json -Compress)
-    $timer=[Diagnostics.Stopwatch]::StartNew()
-    while (!(Test-Path (File-At 'control-observed')) -and $timer.Elapsed.TotalSeconds -lt 15) {
-        Start-Sleep -Milliseconds 100
+    $initialEditor=Until 'loaded video URL editor before the speech control' {
+        $candidate=$edgeWindow.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$editorCondition)
+        if ($candidate -and $candidate.Current.IsKeyboardFocusable) { $candidate }
     }
+    $initialEditor.SetFocus()
+    [void](Until 'stable editor focus before the speech control' { $initialEditor.Current.HasKeyboardFocus })
+    Write-Atomic 'scope.json' (@{pid=$app.Id;hwnd=$windowHandle.ToInt64();phase='control'}|ConvertTo-Json -Compress)
+    [void](Until 'positive control at the scoped NVDA speech driver' {
+        Test-Path (File-At 'control-observed')
+    } 50)
     if (Test-Path (File-At 'probe-state.json')) {
         $result.controlState=Get-Content -Raw (File-At 'probe-state.json') | ConvertFrom-Json
     }
-    if (Test-Path (File-At 'control-observed')) {
-        $result.controlSynth=[IO.File]::ReadAllText((File-At 'control-observed'))
-    }
+    $result.controlSynth=[IO.File]::ReadAllText((File-At 'control-observed'))
+    if ($result.controlSynth -cnotin @('espeak','oneCore')) { throw 'Unrecognized control speech driver.' }
     foreach($phase in 'success','cancel'){
         $result.stage="$phase-focus-video-editor"
         $ready=@{urlVerified=$false; startFound=$false; startEnabled=$false; startFocusable=$false; startFocused=$false}
