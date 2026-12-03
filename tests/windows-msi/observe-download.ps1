@@ -206,17 +206,20 @@ public static class PickerWindow {
             $open = Wait-For { Find-DialogButton $dialog '1' } 'the standard Open button'
             $round.openButton = Describe-Control $open
             Save-Evidence
-            $fileName = Wait-For {
-                $hostControl = Find-ByProperty $dialog $idProperty '1148'
-                if ($hostControl) {
-                    if ($hostControl.Current.ControlType -eq $edit) { return $hostControl }
-                    return Find-ByProperty $hostControl $typeProperty $edit
-                }
-                Find-ByCaption $dialog $edit '^File name:?$'
-            } 'the native file name field'
-            $fileName.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue(
-                [IO.Path]::GetDirectoryName($FirstFile))
-            Invoke-Control $open
+            # Navigate with the shell's address bar. The file-name widget's UIA
+            # ID and label vary between Windows dialog providers.
+            if ([PickerWindow]::GetForegroundWindow() -ne $handle) { throw 'Open dialog lost foreground.' }
+            [Windows.Forms.SendKeys]::SendWait('^l')
+            $address = Wait-For {
+                $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+                if ($focused.Current.ProcessId -eq $app.Id -and $focused.Current.ControlType -eq $edit -and
+                    [PickerWindow]::GetForegroundWindow() -eq $handle) { return $focused }
+            } 'the focused address field in the Open dialog' 8
+            $round.addressField = Describe-Control $address
+            $folder = [IO.Path]::GetDirectoryName($FirstFile)
+            Set-Input $address $folder
+            if ([PickerWindow]::GetForegroundWindow() -ne $handle) { throw 'Open dialog lost foreground.' }
+            [Windows.Forms.SendKeys]::SendWait('{ENTER}')
             $selected = @()
             foreach ($path in $expectedFiles) {
                 $pattern = '^' + [regex]::Escape([IO.Path]::GetFileNameWithoutExtension($path)) + '(?:\.mp4)?$'

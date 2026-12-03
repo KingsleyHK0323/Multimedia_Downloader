@@ -26,9 +26,19 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/events') {
       res.writeHead(200, {'Content-Type':'text/event-stream','Cache-Control':'no-store'});
-      res.write(': open\n\n'); peers.add(res); res.on('close', () => peers.delete(res)); return;
+      const connected = path.join(root,'events-connected');
+      res.write('data: {"type":"heartbeat"}\n\n'); peers.add(res);
+      fs.writeFileSync(connected,'');
+      const heartbeat=setInterval(() => res.write('data: {"type":"heartbeat"}\n\n'),10000);
+      res.on('close', () => {
+        clearInterval(heartbeat); peers.delete(res);
+        if (!peers.size) fs.rmSync(connected,{force:true});
+      }); return;
     }
-    if (url.pathname === '/api/formats') return json(res, {video:['mp4'],audio:['mp3'],quality:['best'],browsers:['none'],video_encoders:['software'],hardware_video_formats:[]});
+    if (url.pathname === '/api/formats') {
+      fs.writeFileSync(path.join(root,'formats-requested'),'');
+      return json(res, {video:['mp4'],audio:['mp3'],quality:['best'],browsers:['none'],video_encoders:['software'],hardware_video_formats:[]});
+    }
     if (url.pathname === '/api/uploads/config') return json(res, {enabled:false,reason:'disabled'});
     if (req.method === 'POST') {
       let body = '';

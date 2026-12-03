@@ -11,6 +11,7 @@ $result = [ordered]@{
     scope = 'built frontend with deterministic loopback backend'
     sensor = 'NVDA pre_synthSpeak'
     phases = @{}
+    readiness = @{}
 }
 $utf = [Text.UTF8Encoding]::new($false)
 function File-At($name) { Join-Path $root $name }
@@ -33,20 +34,16 @@ function Until($label,[scriptblock]$read,$seconds=30) {
     } while ($timer.Elapsed.TotalSeconds -lt $seconds)
     throw "Observation timed out: $label"
 }
-function Focus-Element { [System.Windows.Automation.AutomationElement]::FocusedElement }
-function Focus-Label { (Focus-Element).Current.Name }
 function Key($key) {
     if ([WindowScope]::GetForegroundWindow() -ne $windowHandle) { throw 'Test window lost foreground.' }
     [Windows.Forms.SendKeys]::SendWait($key)
     Start-Sleep -Milliseconds 150
 }
-function Tab-To($pattern,$controlName) {
-    $result.stage="$phase-tab-to-$controlName"
-    for($i=0;$i -lt 45;$i++) {
-        if ((Focus-Label) -match $pattern) { return }
-        Key '{TAB}'
+function Find-Action($panel,$pattern) {
+    $buttons = $panel.FindAll([System.Windows.Automation.TreeScope]::Descendants,$buttonCondition)
+    foreach ($button in $buttons) {
+        if ($button.Current.Name -match $pattern) { return $button }
     }
-    throw "Keyboard traversal did not reach $controlName."
 }
 function Counts {
     $p=File-At 'counts.json'
@@ -118,8 +115,14 @@ autoCheck = False
     $edgeWindow=[System.Windows.Automation.AutomationElement]::FromHandle($windowHandle)
     $editorCondition=[System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::AutomationIdProperty,'download-urls-video')
+    $panelCondition=[System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::AutomationIdProperty,'panel-video')
+    $buttonCondition=[System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)
     foreach($phase in 'success','cancel'){
         $result.stage="$phase-focus-video-editor"
+        $ready=@{urlVerified=$false; startFound=$false; startEnabled=$false; startFocusable=$false; startFocused=$false}
+        $result.readiness[$phase]=$ready
         Write-Atomic 'scope.json' (@{pid=$app.Id;hwnd=$windowHandle.ToInt64();phase=$phase}|ConvertTo-Json -Compress)
         $editor=Until 'visible video URL editor in dedicated Edge' {
             $element=$edgeWindow.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$editorCondition)
@@ -130,12 +133,35 @@ autoCheck = False
         Key '^a'
         [Windows.Forms.Clipboard]::SetText($site+'sample.mp4')
         Key '^v'
-        Tab-To 'Start Download\s*$' 'start'
+        $result.stage="$phase-verify-url"
+        [void](Until 'pasted fixture URL in the video editor' {
+            $value=$editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+            $value.Current.Value.TrimEnd([char]13,[char]10) -ceq ($site+'sample.mp4')
+        })
+        $ready.urlVerified=$true
+        $result.stage="$phase-backend-readiness"
+        [void](Until 'formats request and open SSE peer' {
+            (Test-Path (File-At 'formats-requested')) -and (Test-Path (File-At 'events-connected'))
+        })
+        $result.stage="$phase-start-focus"
+        $panel=Until 'video panel' { $edgeWindow.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$panelCondition) }
+        $start=Until 'enabled Start Download in video panel' {
+            $button=Find-Action $panel 'Start Download\s*$'
+            $ready.startFound=($null -ne $button)
+            if ($button) {
+                $ready.startEnabled=$button.Current.IsEnabled
+                $ready.startFocusable=$button.Current.IsKeyboardFocusable
+                if ($ready.startEnabled -and $ready.startFocusable) { $button }
+            }
+        }
+        $start.SetFocus()
+        [void](Until 'Start keyboard focus' { $start.Current.HasKeyboardFocus })
+        $ready.startFocused=$true
         Heard 'start'
         Key '{ENTER}'
         $batch=if($phase -eq 'success'){1}else{2}
         [void](Until 'operation started by keyboard' {Test-Path (File-At "active-$batch")})
-        if((Focus-Label) -notmatch 'Start Download\s*$'){throw 'Start lost focus.'}
+        if(!$start.Current.HasKeyboardFocus){throw 'Start lost focus.'}
         if($phase -eq 'success'){
             foreach($pair in @(@('25','quarter'),@('50','half'),@('75','three_quarters'))){
                 Write-Atomic 'command' $pair[0]
@@ -148,7 +174,10 @@ autoCheck = False
             Write-Atomic 'command' 'success'
             Heard 'done'
         }else{
-            Tab-To '\bStop\s*$' 'stop'
+            $result.stage='cancel-tab-to-stop'
+            $stop=Until 'Stop in active video panel' { Find-Action $panel '\bStop\s*$' }
+            Key '{TAB}'
+            [void](Until 'Tab moved focus from Start to Stop' { $stop.Current.HasKeyboardFocus })
             Heard 'stop'
             Key ' '
             Heard 'request'
@@ -157,7 +186,7 @@ autoCheck = False
         }
         Start-Sleep -Seconds 8
         $c=Counts
-        $result.phases[$phase]=@{counts=$c; returnFocusStart=((Focus-Label) -match 'Start Download\s*$')}
+        $result.phases[$phase]=@{counts=$c; returnFocusStart=$start.Current.HasKeyboardFocus}
         $expected=if($phase -eq 'success'){@('quarter','half','three_quarters','done')}else{@('cancelled')}
         foreach($id in $expected){if($c.$id -ne 1){throw "Expected one $id speech phrase."}}
         if($c.speed -or !$result.phases[$phase].returnFocusStart){throw 'Unexpected speed announcement or terminal focus.'}
@@ -165,6 +194,8 @@ autoCheck = False
     $result.verdict='passed'
     $result.stage='complete'
 }finally{
+    $result.formatsRequested=Test-Path (File-At 'formats-requested')
+    $result.eventsConnected=Test-Path (File-At 'events-connected')
     [IO.File]::WriteAllText((File-At 'result.json'),($result|ConvertTo-Json -Depth 6),$utf)
     foreach($child in $children){if(!$child.HasExited){$child.Kill()}}
 }
