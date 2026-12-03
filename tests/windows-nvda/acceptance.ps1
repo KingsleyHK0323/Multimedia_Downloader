@@ -93,6 +93,8 @@ askToExit = False
 language = en
 [presentation]
 reportDynamicContentChanges = True
+[UIA]
+allowInChromium = 2
 [speech]
 synth = espeak
 [update]
@@ -156,6 +158,9 @@ autoCheck = False
         Start-Sleep -Milliseconds 150
     }
     $result.browserControlObserved=Test-Path (File-At 'aria-control-observed')
+    if (Test-Path (File-At 'probe-state.json')) {
+        $result.browserControlState=Get-Content -Raw (File-At 'probe-state.json') | ConvertFrom-Json
+    }
     $result.milestones=@{}
     foreach($phase in 'success','cancel'){
         $result.stage="$phase-focus-video-editor"
@@ -279,6 +284,9 @@ autoCheck = False
     $result.verdict='passed'
     $result.stage='complete'
 }finally{
+    if (Test-Path (File-At 'queue-diag.json')) {
+        $result.queuedSpeech=Get-Content -Raw (File-At 'queue-diag.json') | ConvertFrom-Json
+    }
     $result.controlRequested=Test-Path (File-At 'control-requested')
     $result.controlObserved=Test-Path (File-At 'control-observed')
     if (Test-Path (File-At 'probe-state.json')) {

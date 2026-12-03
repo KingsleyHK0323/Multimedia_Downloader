@@ -7,10 +7,14 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import api
+import config
 import core
 import globalPluginHandler
 import speech
 from synthDriverHandler import getSynth, pre_synthSpeak
+from NVDAObjects.IAccessible import IAccessible
+from NVDAObjects.UIA import UIA
 
 
 CONTROL_PHRASE = "cobalt lantern checkpoint"
@@ -38,7 +42,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self.diagnostics = None
         self.control_driver = None
         self.control_word = 0
+        self.queued = {}
         pre_synthSpeak.register(self.observe)
+        speech.pre_speechQueued.register(self.observe_queue)
         self.record_diagnostics("", False, False, False)
         (self.root / "probe-ready").touch()
         self.control_timer = core.callLater(500, self.check_control)
@@ -49,6 +55,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         driver = name if name in ("espeak", "silence", "oneCore", "sapi5") else ("other" if name else "none")
         state = dict(phase=phase, callback=callback, windowMatched=window_matches,
                      processMatched=process_matches, driver=driver)
+        state["dynamicChanges"] = bool(config.conf["presentation"]["reportDynamicContentChanges"])
+        state["chromiumUIASetting"] = config.conf["UIA"]["allowInChromium"]
+        if process_matches:
+            focus = api.getFocusObject()
+            hwnd = getattr(focus, "windowHandle", 0)
+            user32 = ctypes.windll.user32
+            user32.GetAncestor.restype = ctypes.c_void_p
+            if hwnd and user32.GetAncestor(ctypes.c_void_p(hwnd), 2) == user32.GetForegroundWindow():
+                state["focusBackend"] = "UIA" if isinstance(focus, UIA) else (
+                    "IAccessible" if isinstance(focus, IAccessible) else "other")
+                state["focusRole"] = focus.role.name if focus.role.name in ("BUTTON","EDITABLETEXT","DOCUMENT") else "other"
+                state["sleepMode"] = bool(focus.sleepMode)
         if state != self.diagnostics:
             tmp = self.root / "probe-state.tmp"
             tmp.write_text(json.dumps(state), encoding="utf-8")
@@ -72,16 +90,33 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         user32.GetForegroundWindow.restype = ctypes.c_void_p
         hwnd = user32.GetForegroundWindow()
         if hwnd != target["hwnd"]:
-            self.record_diagnostics(phase, callback, False, False)
+            if callback is not None:
+                self.record_diagnostics(phase, callback, False, False)
             return
         pid = ctypes.c_ulong()
         user32.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(pid))
         process_matches = pid.value == target["pid"]
-        driver = self.record_diagnostics(phase, callback, True, process_matches)
+        if callback is None:
+            driver = getattr(getSynth(), "name", None)
+        else:
+            driver = self.record_diagnostics(phase, callback, True, process_matches)
         if process_matches and driver in ("espeak", "oneCore") and (
             self.control_driver is None or driver == self.control_driver
         ):
             return phase
+
+    def observe_queue(self, speechSequence):
+        phase = self.scoped_phase(None)
+        if not phase:
+            return
+        counts = self.queued.setdefault(phase, Counter())
+        text = " ".join(" ".join(s for s in speechSequence if isinstance(s, str)).casefold().split())
+        counts["callbacks"] += 1
+        for label, pattern in {**PATTERNS, "browserControl": r"\bamber garden beacon\b"}.items():
+            counts[label] += len(re.findall(pattern, text))
+        tmp = self.root / "queue-diag.tmp"
+        tmp.write_text(json.dumps(self.queued), encoding="ascii")
+        os.replace(tmp, self.root / "queue-diag.json")
 
     def check_control(self):
         phase = self.scoped_phase(False)
@@ -137,5 +172,6 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def terminate(self):
         self.control_timer.Stop()
+        speech.pre_speechQueued.unregister(self.observe_queue)
         pre_synthSpeak.unregister(self.observe)
         super().terminate()
