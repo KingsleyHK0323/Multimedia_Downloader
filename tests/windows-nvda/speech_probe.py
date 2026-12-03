@@ -12,6 +12,7 @@ import config
 import core
 import globalPluginHandler
 import speech
+from speech.commands import IndexCommand
 from synthDriverHandler import getSynth, pre_synthSpeak, synthDoneSpeaking, synthIndexReached
 from NVDAObjects.IAccessible import IAccessible
 from NVDAObjects.UIA import UIA
@@ -44,6 +45,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self.control_word = 0
         self.queued = {}
         self.driver_events = {}
+        self.control_indices = set()
+        self.control_index_reached = False
         pre_synthSpeak.register(self.observe)
         speech.pre_speechQueued.register(self.observe_queue)
         synthDoneSpeaking.register(self.on_done)
@@ -111,10 +114,17 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         ):
             return phase
 
-    def record_driver_event(self, kind, synth):
+    def record_driver_event(self, kind, synth, index=None):
         phase = self.scoped_phase(None)
         if not phase or synth is not getSynth() or synth.name != self.control_driver:
             return
+        if phase == "control":
+            if kind == "index":
+                if index not in self.control_indices:
+                    return
+                self.control_index_reached = True
+            elif not self.control_index_reached:
+                return
         counts = self.driver_events.setdefault(phase, Counter())
         counts[kind] += 1
         tmp = self.root / "driver-events.tmp"
@@ -125,7 +135,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self.record_driver_event("done", synth)
 
     def on_index(self, synth, index):
-        self.record_driver_event("index", synth)
+        self.record_driver_event("index", synth, index)
 
     def observe_queue(self, speechSequence):
         phase = self.scoped_phase(None)
@@ -169,6 +179,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                         self.control_word = int(word == CONTROL_WORDS[0])
                     if self.control_word == len(CONTROL_WORDS):
                         self.control_word = 0
+                        self.control_indices.update(s.index for s in speechSequence if isinstance(s, IndexCommand))
                         tmp = self.root / "control-observed.tmp"
                         tmp.write_text(self.control_driver, encoding="ascii")
                         os.replace(tmp, self.root / "control-observed")

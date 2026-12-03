@@ -68,6 +68,42 @@ function Heard($id) {
 $children=@()
 try {
     if(-not [Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0){throw 'Interactive desktop unavailable.'}
+    # Query the Windows audio endpoint registry through MMDevice; retain counts
+    # and availability only, never device names or audio samples.
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class DeviceEnumerator {}
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IDevices {
+    [PreserveSig] int EnumAudioEndpoints(int flow, uint state, out ICollection devices);
+    [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IntPtr device);
+}
+[ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ICollection { [PreserveSig] int GetCount(out uint count); }
+public static class RenderAudio {
+    public static long[] Inspect() {
+        var e=(IDevices)new DeviceEnumerator();
+        ICollection devices=null;
+        try {
+            uint count=0;
+            int list=e.EnumAudioEndpoints(0,1,out devices);
+            int counted=list==0 ? devices.GetCount(out count) : list;
+            IntPtr endpoint;
+            int selected=e.GetDefaultAudioEndpoint(0,1,out endpoint);
+            if(endpoint!=IntPtr.Zero) Marshal.Release(endpoint);
+            return new long[]{list,counted,count,selected};
+        } finally {
+            if(devices!=null) Marshal.ReleaseComObject(devices);
+            Marshal.ReleaseComObject(e);
+        }
+    }
+}
+'@
+    $audio=[RenderAudio]::Inspect()
+    $result.audio=@{enumHresult=$audio[0]; countHresult=$audio[1]; activeRenderCount=$audio[2];
+        multimediaDefaultHresult=$audio[3]; audioService=(Get-Service Audiosrv).Status.ToString();
+        endpointBuilder=(Get-Service AudioEndpointBuilder).Status.ToString()}
     $nvda=File-At 'release.exe'
     Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/nvaccess/nvda/releases/download/release-2026.3.2/nvda_2026.3.2.exe' -OutFile $nvda
     $result.nvdaSha256=(Get-FileHash $nvda).Hash.ToLowerInvariant()
@@ -143,6 +179,23 @@ autoCheck = False
     }
     $result.controlSynth=[IO.File]::ReadAllText((File-At 'control-observed'))
     if ($result.controlSynth -cnotin @('espeak','oneCore')) { throw 'Unrecognized control speech driver.' }
+    $result.stage='host-audio-preflight'
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $path=File-At 'driver-events.json'
+        if (Test-Path $path) {
+            $events=Get-Content -Raw $path | ConvertFrom-Json
+            if ($events.control.index -gt 0 -and $events.control.done -gt 0) { break }
+        }
+        Start-Sleep -Milliseconds 150
+    } while ($timer.Elapsed.TotalSeconds -lt 25)
+    $result.controlIndex=($events.control.index -gt 0)
+    $result.controlDone=($events.control.done -gt 0)
+    if ($audio[0] -ne 0 -or $audio[1] -ne 0 -or $audio[2] -eq 0 -or $audio[3] -ne 0 -or
+        $result.audio.audioService -ne 'Running' -or $result.audio.endpointBuilder -ne 'Running' -or
+        !$result.controlIndex -or !$result.controlDone) {
+        throw 'Windows render endpoint, audio services or NVDA positive-control playback completion unavailable.'
+    }
     $result.missingSpeech=@()
     $result.stage='browser-live-control'
     Write-Atomic 'scope.json' (@{pid=$app.Id;hwnd=$windowHandle.ToInt64();phase='browser-control'}|ConvertTo-Json -Compress)
