@@ -33,6 +33,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         super().__init__()
         self.root = Path(os.environ["MMDL_SPEECH_ROOT"])
         self.counts = Counter()
+        self.signals = Counter()
         self.phase = ""
         self.diagnostics = None
         self.control_driver = None
@@ -117,10 +118,16 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if phase != self.phase:
             self.phase = phase
             self.counts.clear()
+            self.signals.clear()
+        for label, regex in (("milestoneIntro", r"\bdownload reached\b"),
+                             ("quarterNumber", r"\b(?:25|twenty[ -]five)\b"),
+                             ("percent", r"%|\bpercent\b")):
+            self.signals[label] += len(re.findall(regex, utterance))
         for label, regex in PATTERNS.items():
             self.counts[label] += len(re.findall(regex, utterance))
         tmp = self.root / "counts.tmp"
-        snapshot = {"phase": phase, "synth": self.control_driver, "counts": dict(self.counts)}
+        snapshot = {"phase": phase, "synth": self.control_driver,
+                    "counts": dict(self.counts), "signals": dict(self.signals)}
         tmp.write_text(json.dumps(snapshot), encoding="utf-8")
         os.replace(tmp, self.root / "counts.json")
 

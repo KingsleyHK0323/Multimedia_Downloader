@@ -56,10 +56,14 @@ function Counts {
     }
 }
 function Heard($id) {
-    [void](Until $id {
-        $counts = Counts
-        if ($counts) { return $counts.$id -ge 1 }
-    })
+    $result.stage="$phase-hear-$id"
+    $timer=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $counts=Counts
+        if ($counts -and $counts.$id -ge 1) { return }
+        Start-Sleep -Milliseconds 150
+    } while ($timer.Elapsed.TotalSeconds -lt 15)
+    $result.missingSpeech += "$phase/$id"
 }
 $children=@()
 try {
@@ -135,6 +139,8 @@ autoCheck = False
     }
     $result.controlSynth=[IO.File]::ReadAllText((File-At 'control-observed'))
     if ($result.controlSynth -cnotin @('espeak','oneCore')) { throw 'Unrecognized control speech driver.' }
+    $result.missingSpeech=@()
+    $result.milestones=@{}
     foreach($phase in 'success','cancel'){
         $result.stage="$phase-focus-video-editor"
         $ready=@{urlVerified=$false; startFound=$false; startEnabled=$false; startFocusable=$false; startFocused=$false}
@@ -195,6 +201,20 @@ autoCheck = False
         if($phase -eq 'success'){
             foreach($pair in @(@('25','quarter'),@('50','half'),@('75','three_quarters'))){
                 Write-Atomic 'command' $pair[0]
+                $pct=$pair[0]
+                $result.stage="success-present-$pct"
+                $milestone=@{progressExposed=$false; statusExposed=$false}
+                $result.milestones[$pct]=$milestone
+                $progressCondition=[System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ProgressBar)
+                [void](Until "video progress at $pct percent" {
+                    $bar=$panel.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$progressCondition)
+                    $milestone.progressExposed=($bar -and $bar.Current.Name -match "^Downloading $pct%")
+                    $milestone.progressExposed
+                })
+                $statusCondition=[System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::NameProperty,"Download reached $pct%.")
+                $milestone.statusExposed=($null -ne $panel.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$statusCondition))
                 Heard $pair[1]
                 if ($pair[0] -eq '25') {
                     Write-Atomic 'command' '26'
@@ -216,12 +236,15 @@ autoCheck = False
         }
         Start-Sleep -Seconds 8
         $c=Counts
+        $snapshot=Get-Content -Raw (File-At 'counts.json') | ConvertFrom-Json
         $result.phases[$phase]=@{counts=$c; returnFocusStart=$start.Current.HasKeyboardFocus}
+        if ($snapshot.phase -eq $phase) { $result.phases[$phase].signals=$snapshot.signals }
         $expected=if($phase -eq 'success'){@('quarter','half','three_quarters','done')}else{@('cancelled')}
-        foreach($id in $expected){if($c.$id -ne 1){throw "Expected one $id speech phrase."}}
-        if($c.speed -or !$result.phases[$phase].returnFocusStart){throw 'Unexpected speed announcement or terminal focus.'}
+        foreach($id in $expected){if($c.$id -ne 1){$result.missingSpeech += "$phase/$id-exactly-once"}}
+        if($c.speed -or !$result.phases[$phase].returnFocusStart){$result.missingSpeech += "$phase/speed-or-terminal-focus"}
     }
     if ($result.controlSynth -cnotin @('espeak','oneCore')) { throw 'Missing positive control from an identified speech driver.' }
+    if ($result.missingSpeech.Count) { $result.stage='speech-verdict'; throw ('Unmet speech or focus checks: '+($result.missingSpeech -join ', ')) }
     $result.verdict='passed'
     $result.stage='complete'
 }finally{
