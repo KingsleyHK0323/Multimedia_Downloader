@@ -68,6 +68,7 @@ function Heard($id) {
 $children=@()
 try {
     if(-not [Environment]::UserInteractive -or [Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0){throw 'Interactive desktop unavailable.'}
+    $result.stage='host-audio-preflight'
     # Query the Windows audio endpoint registry through MMDevice; retain counts
     # and availability only, never device names or audio samples.
     Add-Type @'
@@ -90,7 +91,9 @@ public static class RenderAudio {
             int list=e.EnumAudioEndpoints(0,1,out devices);
             int counted=list==0 ? devices.GetCount(out count) : list;
             IntPtr endpoint;
-            int selected=e.GetDefaultAudioEndpoint(0,1,out endpoint);
+            // NVDA 2026.3.2's WASAPI player opens the eRender/eConsole default.
+            const int eRender=0, eConsole=0;
+            int selected=e.GetDefaultAudioEndpoint(eRender,eConsole,out endpoint);
             if(endpoint!=IntPtr.Zero) Marshal.Release(endpoint);
             return new long[]{list,counted,count,selected};
         } finally {
@@ -102,8 +105,14 @@ public static class RenderAudio {
 '@
     $audio=[RenderAudio]::Inspect()
     $result.audio=@{enumHresult=$audio[0]; countHresult=$audio[1]; activeRenderCount=$audio[2];
-        multimediaDefaultHresult=$audio[3]; audioService=(Get-Service Audiosrv).Status.ToString();
+        consoleDefaultHresult=$audio[3]; audioService=(Get-Service Audiosrv).Status.ToString();
         endpointBuilder=(Get-Service AudioEndpointBuilder).Status.ToString()}
+    if ($result.audio.enumHresult -ne 0 -or $result.audio.countHresult -ne 0 -or
+        $result.audio.activeRenderCount -eq 0 -or $result.audio.consoleDefaultHresult -ne 0 -or
+        $result.audio.audioService -ne 'Running' -or $result.audio.endpointBuilder -ne 'Running') {
+        throw 'Windows audio services or the default NVDA render endpoint are unavailable.'
+    }
+    $result.stage='setup-nvda'
     $nvda=File-At 'release.exe'
     Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/nvaccess/nvda/releases/download/release-2026.3.2/nvda_2026.3.2.exe' -OutFile $nvda
     $result.nvdaSha256=(Get-FileHash $nvda).Hash.ToLowerInvariant()
@@ -179,7 +188,7 @@ autoCheck = False
     }
     $result.controlSynth=[IO.File]::ReadAllText((File-At 'control-observed'))
     if ($result.controlSynth -cnotin @('espeak','oneCore')) { throw 'Unrecognized control speech driver.' }
-    $result.stage='host-audio-preflight'
+    $result.stage='speech-control-playback'
     $timer=[Diagnostics.Stopwatch]::StartNew()
     do {
         $path=File-At 'driver-events.json'
@@ -191,10 +200,8 @@ autoCheck = False
     } while ($timer.Elapsed.TotalSeconds -lt 25)
     $result.controlIndex=($events.control.index -gt 0)
     $result.controlDone=($events.control.done -gt 0)
-    if ($audio[0] -ne 0 -or $audio[1] -ne 0 -or $audio[2] -eq 0 -or $audio[3] -ne 0 -or
-        $result.audio.audioService -ne 'Running' -or $result.audio.endpointBuilder -ne 'Running' -or
-        !$result.controlIndex -or !$result.controlDone) {
-        throw 'Windows render endpoint, audio services or NVDA positive-control playback completion unavailable.'
+    if (!$result.controlIndex -or !$result.controlDone) {
+        throw 'NVDA positive-control playback did not report both its index and completion.'
     }
     $result.missingSpeech=@()
     $result.stage='browser-live-control'
