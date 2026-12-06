@@ -12,7 +12,7 @@ import config
 import core
 import globalPluginHandler
 import speech
-from speech.commands import IndexCommand
+from speech.commands import ConfigProfileTriggerCommand, EndUtteranceCommand, IndexCommand
 from synthDriverHandler import getSynth, pre_synthSpeak, synthDoneSpeaking, synthIndexReached
 from NVDAObjects.IAccessible import IAccessible
 from NVDAObjects.UIA import UIA
@@ -28,9 +28,29 @@ PATTERNS = {
     "half": r"download reached 50(?:%| percent)",
     "three_quarters": r"download reached 75(?:%| percent)",
     "done": r"completed 1 of 1 items",
-    "cancelled": r"stopped\W+0 completed\W+0 failed\W+1 skipped",
+    "cancelled": (
+        r"\bstopped(?: colon\s*:?\s+|\s*:\s*)0 completed"
+        r"(?: comma)?\s*,\s*0 failed(?: comma)?\s*,\s*1 skipped"
+        r"(?: left paren)?\s*\(\s*of 1(?: right paren)?\s*\)"
+    ),
     "speed": r"\bspeed\b",
 }
+
+
+def count_phrases(sequence, patterns):
+    """OpenAI-Codex_toast_acceptance: count phrases within each utterance of this callback."""
+    groups = [[]]
+    for item in sequence:
+        if isinstance(item, (EndUtteranceCommand, ConfigProfileTriggerCommand)):
+            groups.append([])
+        elif isinstance(item, str):
+            groups[-1].extend(item.casefold().split())
+    counts = Counter()
+    for words in groups:
+        text = " ".join(words)
+        for name, pattern in patterns.items():
+            counts[name] += len(re.findall(pattern, text))
+    return counts
 
 
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
@@ -142,10 +162,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         if not phase:
             return
         counts = self.queued.setdefault(phase, Counter())
-        text = " ".join(" ".join(s for s in speechSequence if isinstance(s, str)).casefold().split())
         counts["callbacks"] += 1
-        for label, pattern in {**PATTERNS, "browserControl": r"\bamber garden beacon\b"}.items():
-            counts[label] += len(re.findall(pattern, text))
+        counts.update(count_phrases(speechSequence, {**PATTERNS, "browserControl": r"\bamber garden beacon\b"}))
         tmp = self.root / "queue-diag.tmp"
         tmp.write_text(json.dumps(self.queued), encoding="ascii")
         os.replace(tmp, self.root / "queue-diag.json")
@@ -195,8 +213,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                              ("quarterNumber", r"\b(?:25|twenty[ -]five)\b"),
                              ("percent", r"%|\bpercent\b")):
             self.signals[label] += len(re.findall(regex, utterance))
-        for label, regex in PATTERNS.items():
-            self.counts[label] += len(re.findall(regex, utterance))
+        self.counts.update(count_phrases(speechSequence, PATTERNS))
         tmp = self.root / "counts.tmp"
         snapshot = {"phase": phase, "synth": self.control_driver,
                     "counts": dict(self.counts), "signals": dict(self.signals)}

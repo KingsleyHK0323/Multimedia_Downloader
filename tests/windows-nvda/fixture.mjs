@@ -24,11 +24,18 @@ function observeApp() {
     const region = document.querySelector('#app [role="status"][aria-relevant="additions"]');
     if (!region) { setTimeout(find,200); return; }
     signal('toast-region');
+    // OpenAI-Codex_toast_acceptance: each label requires one complete toast.
+    const toastSignals = new Map([
+      ['Completed 1 of 1 items.', 'toast-done'],
+      ['Stop requested. The current item may need time to finish.', 'toast-request'],
+      ['Stopped: 0 completed, 0 failed, 1 skipped (of 1).', 'toast-cancelled'],
+    ]);
     new MutationObserver(() => {
-      const s=region.textContent;
-      if (s.includes('Completed 1 of 1 items.')) signal('toast-done');
-      if (s.includes('Stop requested.')) signal('toast-request');
-      if (s.includes('Stopped: 0 completed, 0 failed, 1 skipped')) signal('toast-cancelled');
+      for (const toast of region.children) {
+        if (toast.tagName !== 'DIV') continue;
+        const label = toastSignals.get(toast.textContent.trim());
+        if (label) signal(label);
+      }
     }).observe(region,{childList:true,subtree:true,characterData:true});
     const video=document.querySelector('#panel-video');
     video.addEventListener('keydown', e => {
