@@ -2,7 +2,8 @@
 const repo = { owner: 'KingsleyHK0323', repo: 'Multimedia_Downloader' };
 const fullName = repo.owner + '/' + repo.repo;
 const source = 'Source_Code';
-const service = 'automation/protected-workflows';
+// OpenAI-Codex_health_branch_audit: limit push recovery to the source and the two automation branches.
+const pushBranches = [source, 'automation/protected-workflows', 'automation/ci-health-report'];
 const matrixPath = '.github/workflows/python-matrix.yml';
 const noHost = 'The job was not acquired by Runner of type hosted even after multiple attempts';
 const capacity = 'Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.';
@@ -17,7 +18,7 @@ function firstFailure(run) {
     run.check_suite_id > 0 && run.workflow_id === 422035428 &&
     run.path === matrixPath && run.name === 'Python matrix tests' && sha.test(run.head_sha) &&
     run.run_attempt === 1 && run.status === 'completed' && run.conclusion === 'failure' &&
-    (run.event === 'pull_request' || (run.event === 'push' && [source, service].includes(run.head_branch)));
+    (run.event === 'pull_request' || (run.event === 'push' && pushBranches.includes(run.head_branch)));
 }
 
 function capacityJobs(run, jobs) {

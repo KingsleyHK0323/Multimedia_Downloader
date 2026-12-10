@@ -16,7 +16,8 @@ const owner = 'KingsleyHK0323';
 const repo = 'Multimedia_Downloader';
 const full = owner + '/' + repo;
 const repositoryId = 1251103365;
-const branch = 'automation/protected-workflows';
+const branch = 'automation/ci-health-report';
+const shared = 'automation/protected-workflows';
 const base = 'a'.repeat(40);
 const head = 'b'.repeat(40);
 const changed = 'c'.repeat(40);
@@ -27,10 +28,10 @@ const hash = (text) => {
   return createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
 };
 const scheduled = {
-  id: 101, run_attempt: 1, path: '.github/workflows/ci.yml', event: 'schedule',
+  id: 47780262078, run_attempt: 1, path: '.github/workflows/ci.yml', event: 'schedule',
   head_branch: 'Source_Code', status: 'completed', conclusion: 'success',
   repository: { id: repositoryId }, head_repository: { id: repositoryId },
-  html_url: 'https://github.com/' + full + '/actions/runs/101',
+  html_url: 'https://github.com/' + full + '/actions/runs/47780262078',
 };
 const report = JSON.stringify({
   generated_by: 'OpenAI-Codex', workflow: 'ci.yml', event: 'schedule', branch: 'Source_Code',
@@ -45,7 +46,7 @@ function harness(options = {}) {
     writes: [], notices: [], checks: new Map(), checkReads: 0, bypass: 'never', integration: 15368, nonForce: true,
     pullRule: false, updateRule: false, report, scheduled: { ...scheduled },
     malformedTree: false, truncatedTree: false, badParent: false, extraParent: false, badCheckApp: false, mutateCheck: false, oldCheck: false, oldRun: false,
-    unverified: false, wrongAuthor: false, missingMatrix: false, duplicateRun: false, missingAttempt: false,
+    unverified: false, wrongAuthor: false, missingMatrix: false, duplicateRun: false, missingAttempt: false, otherPrs: [], pushBranch: branch,
     pendingMatrix: false, mutateRules: false, mutateRuns: false, moveBase: false,
     moveHead: false, casConflict: false, rerunMatrix: false, failRerun: false,
     workflowSha: base, sourceRef: 'refs/heads/Source_Code',
@@ -81,7 +82,7 @@ function harness(options = {}) {
     }
   }
   const makeRun = (id, name, workflowPath, workflowId) => ({
-    id, name, path: workflowPath, workflow_id: workflowId, head_sha: head, head_branch: branch,
+    id, name, path: workflowPath, workflow_id: workflowId, head_sha: head, head_branch: state.pushBranch,
     event: 'push', actor: bot, repository: { id: repositoryId, full_name: full },
     head_repository: { id: repositoryId, full_name: full },
     status: 'completed', conclusion: 'success', run_attempt: 1,
@@ -115,6 +116,7 @@ function harness(options = {}) {
   const reader = { rest: {
     git: {
       getRef: async ({ ref }) => {
+        assert.ok(['heads/Source_Code', 'heads/' + branch].includes(ref));
         state.refReads++;
         if (state.moveBase && state.prReads > 1) state.source = changed;
         if (state.moveHead && state.prReads > 1) state.temp = changed;
@@ -148,7 +150,7 @@ function harness(options = {}) {
         ? { ...check, app: { id: 99 } } : check };
     } },
     pulls: {
-      list: async () => ({ data: [state.pr] }),
+      list: async () => ({ data: [...state.otherPrs, state.pr] }),
       get: async () => { state.prReads++; return { data: structuredClone(state.pr) }; },
       listFiles: async () => ({ data: [{ filename: path, status: 'modified', sha: hash(report) }] }),
     },
@@ -226,20 +228,33 @@ test('advances only Source_Code from the tested base to the exact health head', 
   assert.equal(h.state.temp, head);
 });
 
-// OpenAI-Codex: keep formatter and health PR work sequential on the shared branch.
-test('defers only a marked formatter PR occupying the shared temporary branch', async () => {
+// OpenAI-Codex_health_branch_audit: other PRs may retain the shared ref throughout publication.
+test('publishes a verified health report while owner PR #156 remains on the shared branch', async () => {
+  const h = harness();
+  const ownerPr = { ...h.state.pr, number: 156, user: { id: 157894869, login: owner, type: 'User' },
+    head: { ...h.state.pr.head, ref: shared, sha: 'a0974c494967029ebab6a202871b8835ab8cfedc' } };
+  h.state.otherPrs = [ownerPr];
+  const retained = structuredClone(ownerPr);
+  await h.invoke();
+  assert.deepEqual(h.state.writes.map((write) => write.variables.input.refUpdates),
+    [[{ name: 'refs/heads/Source_Code', beforeOid: base, afterOid: head, force: false }]]);
+  assert.equal(h.state.source, head);
+  assert.deepEqual(h.state.otherPrs, [retained]);
+});
+
+test('uses only dedicated-branch push checks and rejects other PRs on that branch', async () => {
+  const wrongRuns = harness({ pushBranch: shared });
+  await wrongRuns.invoke();
+  assert.deepEqual(wrongRuns.state.writes, []);
+  assert.match(wrongRuns.state.notices.join(' '), /Waiting for the latest CI and Python matrix runs/);
   const formatter = harness();
   formatter.state.pr.title = 'style: format changed Python files';
-  formatter.state.pr.body = '<!-- automation-format-cas-v1 -->\n\nFormats verified Python files with Black 25.1.0.\n\nOpenAI-Codex_format_architecture';
-  await formatter.invoke();
+  await assert.rejects(formatter.invoke(), /Health PR identity/);
   assert.deepEqual(formatter.state.writes, []);
-  assert.ok(formatter.state.notices.some((message) => message.includes('formatter PR #12')));
-
-  const unmarked = harness();
-  unmarked.state.pr.title = 'style: format changed Python files';
-  unmarked.state.pr.body = 'OpenAI-Codex_format_architecture';
-  await assert.rejects(unmarked.invoke(), /Health PR identity/);
-  assert.deepEqual(unmarked.state.writes, []);
+  const ambiguous = harness();
+  ambiguous.state.otherPrs = [{ ...ambiguous.state.pr, number: 99, user: { id: 1, type: 'User' } }];
+  await assert.rejects(ambiguous.invoke(), /More than one/);
+  assert.deepEqual(ambiguous.state.writes, []);
 });
 
 test('rejects unsafe rules or an App bypass before a ref write', async () => {
@@ -274,7 +289,7 @@ test('rejects stale report, pending scheduled run, release label and another aut
     await assert.rejects(h.invoke());
     assert.deepEqual(h.state.writes, []);
   }
-  await foreign.invoke();
+  await assert.rejects(foreign.invoke(), /Health PR identity/);
   assert.deepEqual(foreign.state.writes, []);
 });
 
