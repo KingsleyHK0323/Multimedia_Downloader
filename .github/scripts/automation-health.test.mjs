@@ -17,7 +17,8 @@ const owner = 'KingsleyHK0323';
 const repo = 'Multimedia_Downloader';
 const full = owner + '/' + repo;
 const path = '.github/automation/ci-health.json';
-const branch = 'automation/protected-workflows';
+const branch = 'automation/ci-health-report';
+const previousBranch = 'automation/protected-workflows';
 const base = 'a'.repeat(40);
 const moved = 'd'.repeat(40);
 const baseTree = 'b'.repeat(40);
@@ -29,7 +30,7 @@ const blob = (bytes) => createHash('sha1').update('blob ' + bytes.length + '\0')
 const missing = () => Object.assign(new Error('not found'), { status: 404 });
 
 function harness(options = {}) {
-  const state = { base, ref: null, pr: null, closed: [], basePrs: [], externalPrs: [], websiteFiles: [], writes: [],
+  const state = { base, ref: null, pr: null, closed: [], basePrs: [], externalPrs: [], legacyOpen: [], legacyClosed: [], legacyFiles: [], writes: [],
     notices: [], commits: {}, report: null, reportBlob: null, baseReport: oldReport, badSignature: false, badTree: false,
     failCreatePr: false, moveAfterRef: false, ...options };
   state.run = state.run ?? { id: 123, run_attempt: 1, path: '.github/workflows/ci.yml', event: 'schedule',
@@ -60,6 +61,7 @@ function harness(options = {}) {
     },
     git: {
       getRef: async ({ ref }) => {
+        assert.ok(['heads/Source_Code', 'heads/' + branch].includes(ref), 'never read or change the shared ref');
         const value = ref === 'heads/Source_Code' ? state.base : ref === 'heads/' + branch ? state.ref : null;
         if (!value) throw missing();
         return { data: { ref: 'refs/' + ref, object: { type: 'commit', sha: value } } };
@@ -91,7 +93,12 @@ function harness(options = {}) {
     },
     pulls: {
       list: async ({ state: kind, head, base: target }) => {
-        if (kind === 'closed') return { data: state.closed };
+        if (head === owner + ':' + previousBranch) {
+          if (kind === 'closed') return { data: state.legacyClosed };
+          assert.equal(target, 'Source_Code');
+          return { data: state.legacyOpen };
+        }
+        if (kind === 'closed' && head === owner + ':' + branch) return { data: state.closed };
         if (target === branch) return { data: state.basePrs };
         if (head === owner + ':' + branch) return { data: [
           ...(state.pr?.state === 'open' ? [state.pr] : []), ...state.externalPrs,
@@ -99,11 +106,12 @@ function harness(options = {}) {
         throw new Error('Unexpected PR query.');
       },
       get: async ({ pull_number }) => {
-        if (!state.pr || state.pr.number !== pull_number) throw missing();
-        return { data: state.pr };
+        const pr = [state.pr, ...state.closed].find((item) => item?.number === pull_number);
+        if (!pr) throw missing();
+        return { data: pr };
       },
-      listFiles: async () => ({ data: state.pr?.base?.ref === 'Multimedia_Downloader_Website'
-        ? state.websiteFiles : [{ filename: path, status: 'modified', sha: state.reportBlob }] }),
+      listFiles: async ({ pull_number }) => ({ data: state.legacyOpen.some((item) => item.number === pull_number) &&
+        state.pr?.number !== pull_number ? state.legacyFiles : [{ filename: path, status: 'modified', sha: state.reportBlob }] }),
     },
   } };
   reader.paginate = async (method, args) => (await method(args)).data;
@@ -227,96 +235,83 @@ test('leaves an occupied temporary branch alone when its health report is curren
   }
 });
 
-// OpenAI-Codex: verify that the shared branch is reused sequentially for workflow and Website PRs.
-test('waits for marked formatter and verified Website PRs to release the shared branch before proposing a health report', async () => {
-  const h = harness({ ref: '9'.repeat(40) });
-  h.state.pr = h.makePr();
-  h.state.pr.title = 'style: format changed Python files';
-  h.state.pr.body = '<!-- automation-format-cas-v1 -->\n\nFormats verified Python files with Black 25.1.0.\n\nOpenAI-Codex_format_architecture';
-
+// OpenAI-Codex_health_branch_audit: replay the shared source PR present during the blocked update.
+test('proposes the latest report while owner PR #156 owns the shared branch and leaves that PR untouched', async () => {
+  const h = harness();
+  const shared = { ...h.makePr(), number: 156,
+    title: 'Windows native picker and NVDA acceptance', user: { id: 157894869, login: owner, type: 'User' },
+    head: { ref: previousBranch, sha: 'a0974c494967029ebab6a202871b8835ab8cfedc', repo: { id: 1251103365, full_name: full } } };
+  h.state.legacyOpen = [shared];
+  h.state.run = { ...h.state.run, id: 47780262078, html_url: 'https://github.com/' + full + '/actions/runs/47780262078' };
+  const snapshot = structuredClone(shared);
   await h.invoke();
-  assert.deepEqual(h.state.writes, []);
-  assert.equal(h.state.ref, '9'.repeat(40));
-  assert.match(h.state.notices.join(' '), /formatter PR #41.*shared temporary branch/);
-
-  const unmarked = harness({ ref: '8'.repeat(40) });
-  unmarked.state.pr = unmarked.makePr();
-  unmarked.state.pr.title = 'style: format changed Python files';
-  unmarked.state.pr.body = 'OpenAI-Codex_format_architecture';
-  await assert.rejects(unmarked.invoke());
-  assert.deepEqual(unmarked.state.writes, []);
-  assert.equal(unmarked.state.ref, '8'.repeat(40));
-
+  assert.deepEqual(h.state.writes, ['blob', 'tree', 'commit', 'ref', 'pr']);
+  assert.equal(h.state.pr.head.ref, branch);
+  assert.equal(JSON.parse(h.state.report).run_id, 47780262078);
+  assert.equal(JSON.parse(h.state.report).conclusion, 'success');
+  await h.invoke();
+  assert.deepEqual(h.state.writes, ['blob', 'tree', 'commit', 'ref', 'pr']);
+  assert.deepEqual(h.state.legacyOpen, [snapshot]);
+  h.state.baseReport = h.state.report;
   h.state.ref = null;
   h.state.pr = null;
+  h.state.writes = [];
   await h.invoke();
-  assert.equal(h.state.ref, candidate);
-  assert.equal(h.state.pr.title, 'chore: update scheduled CI health report');
-  assert.ok(h.state.writes.includes('pr'));
-
-  const website = harness({ ref: '8096414651628dd31849560dedfcabec992b7713' });
-  website.state.pr = website.makePr();
-  website.state.pr.number = 140;
-  website.state.pr.user = { id: 157894869, login: owner, type: 'User' };
-  website.state.pr.title = 'Apply official Website branding through protected automation';
-  website.state.pr.changed_files = 6;
-  website.state.pr.html_url = 'https://github.com/' + full + '/pull/140';
-  website.state.pr.base = { ref: 'Multimedia_Downloader_Website', sha: 'f'.repeat(40),
-    repo: { id: 1251103365, full_name: full } };
-  website.state.websiteFiles = [
-    { filename: 'Change Log.md', status: 'modified' },
-    { filename: 'index.html', status: 'modified' },
-    { filename: 'public/app-icon.png', status: 'added' },
-    { filename: 'public/brand-banner.png', status: 'added' },
-    { filename: 'src/App.svelte', status: 'modified' },
-    { filename: 'src/styles.css', status: 'modified' },
-  ];
-  await website.invoke();
-  assert.deepEqual(website.state.writes, []);
-  assert.equal(website.state.ref, '8096414651628dd31849560dedfcabec992b7713');
-  assert.match(website.state.notices.join(' '), /Website PR #140.*shared temporary branch/);
-
-  website.state.ref = null;
-  website.state.pr = null;
-  await website.invoke();
-  assert.equal(website.state.ref, candidate);
-  assert.equal(website.state.pr.title, 'chore: update scheduled CI health report');
-  assert.ok(website.state.writes.includes('pr'));
+  assert.deepEqual(h.state.writes, []);
+  assert.equal(h.state.ref, null);
+  assert.deepEqual(h.state.legacyOpen, [snapshot]);
 });
 
-test('rejects unknown, mixed, or out-of-scope Website PR associations without writing', async () => {
-  const unknown = harness({ ref: '8'.repeat(40) });
-  unknown.state.pr = unknown.makePr();
-  unknown.state.pr.user = { id: 1, login: 'human', type: 'User' };
-  unknown.state.pr.base = { ref: 'Multimedia_Downloader_Website', sha: 'f'.repeat(40),
-    repo: { id: 1251103365, full_name: full } };
-  unknown.state.websiteFiles = [{ filename: 'index.html', status: 'modified' }];
-  await assert.rejects(unknown.invoke());
-  assert.deepEqual(unknown.state.writes, []);
-  assert.equal(unknown.state.ref, '8'.repeat(40));
+test('preserves an open or manually closed legacy App health proposal across migration', async () => {
+  const active = harness();
+  const oldPr = { ...active.makePr(), head: { ...active.makePr().head, ref: previousBranch } };
+  active.state.legacyOpen = [oldPr];
+  await assert.rejects(active.invoke(), /App health PR is still open/);
+  assert.deepEqual(active.state.writes, []);
+  oldPr.title = 'Edited title';
+  oldPr.body = '';
+  active.state.legacyFiles = [{ filename: path, status: 'modified' }];
+  await assert.rejects(active.invoke(), /App health PR is still open/);
+  active.state.legacyFiles = [{ filename: 'engine/queue.py', status: 'modified' }];
+  await active.invoke();
+  assert.equal(active.state.pr.head.ref, branch);
 
-  const mixed = harness({ ref: '9'.repeat(40) });
-  mixed.state.pr = mixed.makePr();
-  mixed.state.pr.user = { id: 157894869, login: owner, type: 'User' };
-  mixed.state.pr.base = { ref: 'Multimedia_Downloader_Website', sha: 'f'.repeat(40),
-    repo: { id: 1251103365, full_name: full } };
-  mixed.state.websiteFiles = [{ filename: 'index.html', status: 'modified' }];
-  mixed.state.externalPrs = [{ number: 42, state: 'open',
-    head: { ref: branch, sha: '9'.repeat(40), repo: { id: 1251103365, full_name: full } },
-    base: { ref: 'Source_Code', sha: base, repo: { id: 1251103365, full_name: full } } }];
-  await assert.rejects(mixed.invoke(), /multiple open PRs/);
-  assert.deepEqual(mixed.state.writes, []);
-  assert.equal(mixed.state.ref, '9'.repeat(40));
+  active.state.legacyOpen = [];
+  const historic = { ...active.state.pr, state: 'closed', head: { ...active.state.pr.head, ref: previousBranch },
+    merged_at: null, updated_at: '2026-11-22T01:00:00Z' };
+  active.state.legacyClosed = [historic];
+  active.state.pr = null;
+  active.state.ref = null;
+  active.state.writes = [];
+  await assert.rejects(active.invoke(), /manually closed/);
+  assert.deepEqual(active.state.writes, []);
+});
 
-  const outOfScope = harness({ ref: '6'.repeat(40) });
-  outOfScope.state.pr = outOfScope.makePr();
-  outOfScope.state.pr.user = { id: 157894869, login: owner, type: 'User' };
-  outOfScope.state.pr.base = { ref: 'Multimedia_Downloader_Website', sha: 'f'.repeat(40),
-    repo: { id: 1251103365, full_name: full } };
-  outOfScope.state.websiteFiles = [{ filename: '.github/workflows/unsafe.yml', status: 'modified' }];
-  await assert.rejects(outOfScope.invoke(), /unapproved or incomplete path set/);
-  assert.deepEqual(outOfScope.state.writes, []);
-  assert.equal(outOfScope.state.ref, '6'.repeat(40));
+test('waits for cleanup of a merged deployment PR and proposes a report once its ref is released', async () => {
+  const h = harness({ ref: '9'.repeat(40) });
+  const merged = { ...h.makePr(), state: 'closed', merged: true, merged_at: '2026-11-22T01:00:00Z',
+    updated_at: '2026-11-22T01:00:00Z', merge_commit_sha: base, user: { id: 157894869, login: owner, type: 'User' } };
+  h.state.closed = [merged];
+  await h.invoke();
+  assert.deepEqual(h.state.writes, []);
+  assert.equal(h.state.ref, merged.head.sha);
+  assert.match(h.state.notices.join(' '), /Waiting for the merged health branch/);
+  h.state.ref = null;
+  await h.invoke();
+  assert.deepEqual(h.state.writes, ['blob', 'tree', 'commit', 'ref', 'pr']);
+});
+
+test('rejects incomplete merged-branch proof and a non-health PR occupying the dedicated branch', async () => {
+  const h = harness({ ref: '9'.repeat(40) });
+  const tampered = { ...h.makePr(), state: 'closed', merged: false, merged_at: '2026-11-22T01:00:00Z' };
+  h.state.closed = [tampered];
+  await assert.rejects(h.invoke(), /does not verify ownership/);
+  assert.deepEqual(h.state.writes, []);
+  h.state.closed = [];
+  h.state.pr = { ...h.makePr(), title: 'style: format changed Python files' };
+  await assert.rejects(h.invoke());
+  assert.deepEqual(h.state.writes, []);
+  assert.equal(h.state.ref, '9'.repeat(40));
 });
 
 test('preserves an unknown occupied temporary ref and a branch used as PR base', async () => {
@@ -442,7 +437,7 @@ test('mode gates default to legacy and reject unknown values', () => {
   assert.match(workflow, /github\.event\.schedule == '25 13 \* \* 2'/);
   assert.match(workflow, /report:\n    if: >-[\s\S]*?vars\.AUTOMATION_PR_MODE == 'enabled'/);
   assert.match(workflow, /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
-  assert.match(workflow, /github\.event\.workflow_run\.head_branch == 'automation\/protected-workflows'/);
+  assert.match(workflow, /github\.event\.workflow_run\.head_branch == 'automation\/ci-health-report'/);
   assert.match(workflow, /github\.event\.workflow_run\.event == 'push' \|\| github\.event\.workflow_run\.event == 'pull_request'/);
   assert.match(workflow, /invalid-mode:\n    if: vars\.AUTOMATION_PR_MODE != '' && vars\.AUTOMATION_PR_MODE != 'legacy' && vars\.AUTOMATION_PR_MODE != 'enabled'/);
   assert.match(workflow, /AUTOMATION_PR_MODE must be empty, legacy, or enabled\./);

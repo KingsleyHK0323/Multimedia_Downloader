@@ -48,8 +48,9 @@ test('App credentials follow validation and are limited to repository contents a
   assert.match(main, /!cancelled\(\)/);
 });
 
-test('approved service branch runs the actual push matrix', () => {
-  assert.match(matrix, /branches: \[Source_Code, automation\/protected-workflows\]/);
+// OpenAI-Codex_health_branch_audit: both approved branches must get push checks.
+test('approved service branches run the actual push matrix', () => {
+  assert.match(matrix, /branches: \[Source_Code, automation\/protected-workflows, automation\/ci-health-report\]/);
   assert.match(main, /head_branch == 'automation\/protected-workflows'/);
   assert.match(main, /group: automation-service-reconcile/);
 });

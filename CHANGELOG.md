@@ -12,9 +12,15 @@
 
 ### Unreleased
 
+<!-- OpenAI-Codex_resolve156 -->
 - Extend the Windows MSI acceptance check to observe native Convert file selection, cancellation, and return to the app. (OpenAI-Codex)
 
 - Add a hosted NVDA speech-pipeline check for download milestones, keyboard focus and terminal announcements. (OpenAI-Codex)
+
+- Keep desktop save-folder examples readable at narrow widths in the download and conversion forms. (OpenAI-Codex_ui160)
+
+- Terminate active FFmpeg conversions on Stop, discard partial output, preserve
+  existing destinations, and report completed work accurately. (OpenAI-Codex)
 
 - Publish v4.3.26 with the title `v4.3.26 Public Beta` and mark it Latest after the stable release checks pass. (OpenAI-Codex)
 
@@ -36,7 +42,7 @@
 
 - Align the website CAS trusted CI blob with the workflow that checks the protected website branch. (OpenAI-Codex)
 
-- Defer scheduled health writes while the shared automation branch carries a marked formatter PR or a verified same-repository Website PR; keep health PR validation strict. (OpenAI-Codex)
+- Publish scheduled CI health reports through the on-demand `automation/ci-health-report` branch while other PRs use the shared automation branch. Each report must pass CI and the Python matrix before updating `Source_Code`. (OpenAI-Codex_health_branch_audit)
 
 - Keep AI keys in session memory, remove legacy stored copies when possible, and apply CSP and security headers to desktop and web responses. (OpenAI-Codex)
 

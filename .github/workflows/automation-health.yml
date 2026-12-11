@@ -102,7 +102,7 @@ jobs:
         github.event.workflow_run.head_repository.full_name == github.repository &&
         ((github.event.workflow_run.head_branch == 'Source_Code' &&
           (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')) ||
-         (github.event.workflow_run.head_branch == 'automation/protected-workflows' &&
+         (github.event.workflow_run.head_branch == 'automation/ci-health-report' &&
           (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'pull_request')))))
     concurrency:
       group: automation-service-reconcile
@@ -153,56 +153,15 @@ jobs:
             const full = 'KingsleyHK0323/Multimedia_Downloader';
             const repoId = 1251103365;
             const base = 'Source_Code';
-            const websiteBase = 'Multimedia_Downloader_Website';
-            const branch = 'automation/protected-workflows';
+            // OpenAI-Codex_health_branch_audit: only health proposals own the on-demand report branch.
+            const branch = 'automation/ci-health-report';
+            const legacyBranch = 'automation/protected-workflows';
             const path = '.github/automation/ci-health.json';
             const botId = 359694872;
             const botLogin = 'kingsley-multimedia-automation[bot]';
-            const websiteOwnerId = 157894869;
             const oid = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
             const positive = (value) => Number.isSafeInteger(value) && value > 0;
             const isBot = (user) => user?.id === botId && user.login === botLogin && user.type === 'Bot';
-            // OpenAI-Codex: defer health writes while the verified formatter PR uses the shared branch.
-            const isFormatterPr = (item, head) => item?.state === 'open' && isBot(item.user) &&
-              item.title === 'style: format changed Python files' && typeof item.body === 'string' &&
-              item.body.includes('<!-- automation-format-cas-v1 -->') &&
-              item.body.includes('OpenAI-Codex_format_architecture') &&
-              item.head?.repo?.id === repoId && item.head.repo.full_name === full &&
-              item.head.ref === branch && item.head.sha === head &&
-              item.base?.repo?.id === repoId && item.base.repo.full_name === full && item.base.ref === base &&
-              item.html_url === 'https://github.com/' + full + '/pull/' + item.number;
-            // OpenAI-Codex: defer only for a verified owner Website PR within the Website CAS scope.
-            const safeWebsitePath = (value) => typeof value === 'string' && value.length > 0 && !value.startsWith('/') &&
-              !value.includes(String.fromCharCode(92)) &&
-              [...value].every((character) => character.codePointAt(0) >= 32 && character.codePointAt(0) !== 127) &&
-              value.split('/').every((part) => part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git');
-            const allowedWebsitePath = (value) => safeWebsitePath(value) &&
-              (['index.html', 'README.md', 'Change Log.md', 'PRODUCT.md'].includes(value) ||
-                value.startsWith('src/') || value.startsWith('public/'));
-            const isWebsitePr = async (item, head) => {
-              if (item?.state !== 'open' || item.user?.id !== websiteOwnerId || item.user.login !== owner ||
-                  item.user.type !== 'User' || !positive(item.number) || typeof item.title !== 'string' || !item.title ||
-                  item.head?.repo?.id !== repoId || item.head.repo.full_name !== full || item.head.ref !== branch ||
-                  item.head.sha !== head || item.base?.repo?.id !== repoId || item.base.repo.full_name !== full ||
-                  item.base.ref !== websiteBase || !oid(item.base.sha) || item.draft !== false ||
-                  !positive(item.changed_files) || item.changed_files > 300 ||
-                  item.html_url !== 'https://github.com/' + full + '/pull/' + item.number) return false;
-              const files = await github.paginate(github.rest.pulls.listFiles, {
-                owner, repo, pull_number: item.number, per_page: 100,
-              });
-              const seen = new Set();
-              if (!Array.isArray(files) || files.length !== item.changed_files || files.length > 300 ||
-                  files.some((file) => {
-                    const renamePath = file?.status === 'renamed' && allowedWebsitePath(file.previous_filename);
-                    const valid = file && allowedWebsitePath(file.filename) &&
-                      ['added', 'modified', 'removed', 'renamed'].includes(file.status) &&
-                      (file.status === 'renamed' ? renamePath : file.previous_filename === undefined) &&
-                      !seen.has(file.filename);
-                    if (valid) seen.add(file.filename);
-                    return !valid;
-                  })) throw new Error('Website PR changes an unapproved or incomplete path set.');
-              return true;
-            };
             if (owner + '/' + repo !== full || context.ref !== 'refs/heads/' + base ||
                 !process.env.APP_TOKEN || process.env.APP_SLUG !== 'kingsley-multimedia-automation' ||
                 !oid(process.env.WORKFLOW_SHA) ||
@@ -416,7 +375,7 @@ jobs:
                   !Array.isArray(association.nodes) || association.nodes.length !== association.totalCount ||
                   association.pageInfo?.hasNextPage !== false || association.totalCount !== heads.length ||
                   association.nodes.some((item) => !positive(item?.number) || item.state !== 'OPEN' ||
-                    item.headRefName !== branch || ![base, websiteBase].includes(item.baseRefName) ||
+                    item.headRefName !== branch || item.baseRefName !== base ||
                     item.headRepository?.nameWithOwner !== full || item.baseRepository?.nameWithOwner !== full ||
                     !heads.some((headPr) => headPr?.number === item.number))) {
                 throw new Error('Temporary branch has unknown or incomplete PR associations.');
@@ -435,12 +394,12 @@ jobs:
               }
               return second;
             };
-            const refusePreviouslyClosed = async () => {
+            const refusePreviouslyClosed = async (historyBranch) => {
               let previous = Infinity;
               let complete = false;
               for (let page = 1; page <= 10; page++) {
                 const items = (await github.rest.pulls.list({
-                  owner, repo, state: 'closed', head: owner + ':' + branch,
+                  owner, repo, state: 'closed', head: owner + ':' + historyBranch,
                   sort: 'updated', direction: 'desc', per_page: 100, page,
                 })).data;
                 if (!Array.isArray(items) || items.length > 100) throw new Error('Closed PR history is unavailable.');
@@ -449,7 +408,7 @@ jobs:
                   if (!Number.isFinite(updated) || updated > previous) throw new Error('Closed PR history ordering is unsafe.');
                   previous = updated;
                   if (updated < Date.parse(run.created_at)) { complete = true; break; }
-                  if (item.state !== 'closed' || !isBot(item.user) || item.head?.ref !== branch) continue;
+                  if (item.state !== 'closed' || !isBot(item.user) || item.head?.ref !== historyBranch) continue;
                   if (!positive(item.number) || !oid(item.head.sha) || item.base?.repo?.id !== repoId ||
                       item.base.repo.full_name !== full || item.base.ref !== base ||
                       (item.head.repo !== null && (item.head.repo?.id !== repoId || item.head.repo.full_name !== full)) ||
@@ -476,6 +435,47 @@ jobs:
               }
               if (!complete) throw new Error('Too many recent closed PRs to verify safely.');
             };
+            const checkProposalHistory = async () => {
+              const open = await github.paginate(github.rest.pulls.list, {
+                owner, repo, state: 'open', head: owner + ':' + legacyBranch, base, per_page: 100,
+              });
+              if (!Array.isArray(open) || open.length > 100) throw new Error('Legacy health PR history is incomplete.');
+              for (const item of open) {
+                if (!isBot(item?.user)) continue;
+                const files = await github.paginate(github.rest.pulls.listFiles, {
+                  owner, repo, pull_number: item.number, per_page: 100,
+                });
+                if (!Array.isArray(files) || files.length >= 3000 ||
+                    files.some((file) => !file || typeof file.filename !== 'string')) {
+                  throw new Error('Legacy App PR files cannot be verified.');
+                }
+                if (item.title === 'chore: update scheduled CI health report' ||
+                    item.body?.includes('OpenAI-Codex_health_release_architecture') ||
+                    files.some((file) => file.filename === path || file.previous_filename === path)) {
+                  throw new Error('An App health PR is still open on the previous branch; preserving both branches.');
+                }
+              }
+              await refusePreviouslyClosed(legacyBranch);
+              await refusePreviouslyClosed(branch);
+            };
+            const isMergedHead = async (head) => {
+              const items = (await github.rest.pulls.list({
+                owner, repo, state: 'closed', head: owner + ':' + branch, base,
+                sort: 'updated', direction: 'desc', per_page: 100,
+              })).data;
+              if (!Array.isArray(items) || items.length > 100) throw new Error('Merged PR inventory is incomplete.');
+              const match = items.find((item) => item?.merged_at && item.head?.sha === head);
+              if (!match) return false;
+              if (!positive(match.number)) throw new Error('Merged PR identity is incomplete.');
+              const pr = (await github.rest.pulls.get({ owner, repo, pull_number: match.number })).data;
+              if (pr?.number !== match.number || pr.state !== 'closed' || pr.merged !== true || !pr.merged_at ||
+                  pr.head?.ref !== branch || pr.head.sha !== head || pr.head.repo?.id !== repoId ||
+                  pr.head.repo.full_name !== full || pr.base?.ref !== base || pr.base.repo?.id !== repoId ||
+                  pr.base.repo.full_name !== full || !oid(pr.merge_commit_sha)) {
+                throw new Error('Merged PR does not verify ownership of the temporary branch.');
+              }
+              return true;
+            };
             let head = await getRef(branch, true);
             let pr = await stableOpen(head);
             if (head) {
@@ -484,22 +484,13 @@ jobs:
                 core.info('CI health report unchanged; preserving the occupied temporary branch.');
                 return;
               }
-              if (pr && isFormatterPr(pr, head)) {
-                core.info('Health report update deferred while formatter PR #' + pr.number +
-                  ' occupies the shared temporary branch.');
+              if (!pr && await isMergedHead(head)) {
+                await ensureBase();
+                if (await getRef(branch) !== head || await stableOpen(head)) throw new Error('Merged branch changed during cleanup.');
+                core.info('Waiting for the merged health branch to be cleaned up; reconciliation will retry.');
                 return;
               }
-              if (pr && await isWebsitePr(pr, head)) {
-                const current = await stableOpen(head);
-                if (!current || current.number !== pr.number || current.head?.sha !== head ||
-                    !await isWebsitePr(current, head)) {
-                  throw new Error('Website PR changed while verifying the shared temporary branch.');
-                }
-                core.info('Health report update deferred while Website PR #' + pr.number +
-                  ' occupies the shared temporary branch.');
-                return;
-              }
-              await refusePreviouslyClosed();
+              await checkProposalHistory();
               await verifyCandidate(head);
               if (pr) {
                 const detail = (await github.rest.pulls.get({ owner, repo, pull_number: pr.number })).data;
@@ -520,7 +511,7 @@ jobs:
             } else {
               if (pr) throw new Error('A PR references the missing temporary branch.');
               if (oldBytes.equals(reportBytes)) { core.info('CI health report unchanged.'); return; }
-              await refusePreviouslyClosed();
+              await checkProposalHistory();
               await ensureBase();
               if (await getRef(branch, true) !== null || await stableOpen(null)) {
                 throw new Error('Temporary branch became occupied.');

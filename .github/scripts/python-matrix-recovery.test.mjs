@@ -85,6 +85,14 @@ for (const h of history) {
   });
 }
 
+// OpenAI-Codex_health_branch_audit: the dedicated branch gets the same narrow capacity retry.
+test('retry a current health push with a proven hosted capacity cancellation', async () => {
+  const f = fixture();
+  f.run.head_branch = 'automation/ci-health-report';
+  await f.execute();
+  assert.deepEqual(f.writes, [{ owner: 'KingsleyHK0323', repo: 'Multimedia_Downloader', run_id: f.run.id }]);
+});
+
 const negative = {
   'real unit test failure alongside capacity cancellation': f => { f.jobs[0].conclusion = 'failure'; },
   'job started and was cancelled': f => { f.target.steps.push({ name: 'Run Python tests' }); },

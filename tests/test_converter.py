@@ -1,11 +1,14 @@
 # OpenAI-Codex: exercise the streaming FFmpeg process interface with synthetic output.
 # OpenAI-Codex_engine_cli
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -238,6 +241,167 @@ class ConvertOneTests(unittest.TestCase):
         # first "converting", then final "no_ffmpeg"
         self.assertEqual(seen[0], "converting")
         self.assertEqual(seen[-1], "no_ffmpeg")
+
+    def test_stop_during_ffmpeg_terminates_child_and_preserves_batch_outputs(self):
+        real_popen = subprocess.Popen
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "clip.mkv"
+            source.write_bytes(b"source")
+            existing = Path(directory) / "clip.mp4"
+            existing.write_bytes(b"keep existing output")
+            pending_output = Path(directory) / "next.mp4"
+            ready = Event()
+            temporary_paths = []
+            child_processes = []
+            jobs = []
+            failures = []
+
+            def observe_log(_level, key, **fmt):
+                if key == "log_ffmpeg_stderr" and fmt.get("line") == "ready":
+                    ready.set()
+
+            converter = Converter(
+                save_path=directory,
+                dst_fmt="mp4",
+                conflict_policy="overwrite",
+                log_cb=observe_log,
+            )
+
+            def launch_child(args, **kwargs):
+                temporary_paths.append(Path(args[-1]))
+                script = (
+                    "from pathlib import Path; import sys,time; "
+                    "Path(sys.argv[1]).write_bytes(b'partial'); "
+                    "print('ready', file=sys.stderr, flush=True); time.sleep(30)"
+                )
+                child = real_popen(
+                    [sys.executable, "-c", script, args[-1]],
+                    stderr=kwargs["stderr"],
+                    text=kwargs["text"],
+                )
+                child_processes.append(child)
+                return child
+
+            def convert():
+                try:
+                    jobs.extend(
+                        converter.convert_batch(
+                            [str(source), str(Path(directory) / "next.mkv")]
+                        )
+                    )
+                except Exception as error:  # captured for the test thread
+                    failures.append(error)
+
+            worker = Thread(target=convert)
+            with patch("engine.converter.subprocess.Popen", side_effect=launch_child):
+                worker.start()
+                active = ready.wait(5)
+                try:
+                    converter.stop()
+                finally:
+                    worker.join(5)
+
+            self.assertTrue(active, "FFmpeg child did not become active")
+            self.assertFalse(worker.is_alive(), "conversion did not finish after stop")
+            self.assertEqual(failures, [])
+            self.assertEqual([job.status for job in jobs], ["skipped", "skipped"])
+            self.assertTrue(converter.last_summary["cancelled"])
+            self.assertEqual(existing.read_bytes(), b"keep existing output")
+            self.assertFalse(pending_output.exists())
+            self.assertEqual(len(temporary_paths), 1)
+            self.assertFalse(temporary_paths[0].exists())
+            self.assertEqual(len(child_processes), 1)
+            self.assertIsNotNone(child_processes[0].poll())
+
+    def test_stop_after_ffmpeg_exit_before_publish_preserves_existing_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "clip.mp4"
+            destination.write_bytes(b"keep existing output")
+            converter = Converter(
+                save_path=directory, dst_fmt="mp4", conflict_policy="overwrite"
+            )
+
+            class CompletedProcess:
+                stderr = ()
+
+                def __init__(self):
+                    self.returncode = None
+                    self.terminated = False
+
+                def poll(self):
+                    return self.returncode
+
+                def terminate(self):
+                    self.terminated = True
+
+                def wait(self, timeout=None):
+                    self.returncode = 0
+                    converter.stop()
+                    return self.returncode
+
+            process = CompletedProcess()
+
+            def complete_to_temporary(args, **_kwargs):
+                Path(args[-1]).write_bytes(b"completed but cancelled before publish")
+                return process
+
+            with patch(
+                "engine.converter.subprocess.Popen", side_effect=complete_to_temporary
+            ), patch.object(converter, "_publish", wraps=converter._publish) as publish:
+                job = converter.convert_batch(["clip.mkv"])[0]
+
+            publish.assert_not_called()
+            self.assertFalse(process.terminated)
+            self.assertEqual(job.status, "skipped")
+            self.assertTrue(converter.last_summary["cancelled"])
+            self.assertEqual(destination.read_bytes(), b"keep existing output")
+
+    def test_stop_at_publication_gate_prevents_output_commit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "clip.mp4"
+            destination.write_bytes(b"keep existing output")
+            converter = Converter(
+                save_path=directory, dst_fmt="mp4", conflict_policy="overwrite"
+            )
+            publish = converter._publish
+
+            def stop_before_commit(*args, **kwargs):
+                converter.stop()
+                return publish(*args, **kwargs)
+
+            with patch(
+                "engine.converter.subprocess.Popen", side_effect=self._completed_success
+            ), patch.object(converter, "_publish", side_effect=stop_before_commit):
+                job = converter.convert_batch(["clip.mkv"])[0]
+
+            self.assertEqual(job.status, "skipped")
+            self.assertTrue(converter.last_summary["cancelled"])
+            self.assertEqual(destination.read_bytes(), b"keep existing output")
+
+    def test_stop_after_completed_batch_does_not_report_cancellation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "clip.mp4"
+            converter = Converter(
+                save_path=directory,
+                dst_fmt="mp4",
+                conflict_policy="overwrite",
+                job_update_cb=lambda job: converter.stop()
+                if job.status == "done"
+                else None,
+            )
+            with patch(
+                "engine.converter.subprocess.Popen", side_effect=self._completed_success
+            ):
+                jobs = converter.convert_batch(["clip.mkv"])
+
+            self.assertEqual(jobs[0].status, "done")
+            self.assertTrue(destination.exists())
+            self.assertFalse(converter.last_summary["cancelled"])
+
+    @staticmethod
+    def _completed_success(args, **_kwargs):
+        Path(args[-1]).write_bytes(b"converted")
+        return SimpleNamespace(returncode=0, stderr=(), wait=lambda: 0)
 
 
 class ConvertBatchSummaryTests(unittest.TestCase):
