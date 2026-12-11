@@ -100,6 +100,52 @@ class RoutingTests(unittest.TestCase):
             )
         )
 
+    # OpenAI-Codex_bili65_review: desktop selections reach Downloader unchanged.
+    def test_desktop_download_forwards_selected_url_and_options(self):
+        urls = ["https://www.bilibili.com/video/BV1synthetic"]
+        cookie_file = os.path.abspath("synthetic-empty-cookies.txt")
+        options = {
+            "save_path": os.path.abspath("synthetic-output"),
+            "mode": "video",
+            "video_fmt": "webm",
+            "audio_fmt": "opus",
+            "quality": "720p",
+            "browser": "edge",
+            "cookie_file": cookie_file,
+            "bitrate": "256",
+            "noplaylist": True,
+        }
+
+        with patch.object(sc, "Downloader") as downloader:
+            downloader.return_value.download_batch.return_value = [
+                (url, True, "") for url in urls
+            ]
+            downloader.return_value.last_summary = {
+                "total": 1,
+                "succeeded": 1,
+                "failed": 0,
+                "skipped": 0,
+                "cancelled": False,
+            }
+            result = self.side.dispatch(
+                {
+                    "id": "selected-download",
+                    "cmd": "download",
+                    "args": {
+                        "urls": urls,
+                        "options": options,
+                        "require_absolute_paths": True,
+                        "require_absolute_cookie_path": True,
+                    },
+                }
+            )
+
+        self.assertTrue(result["ok"])
+        selected = downloader.call_args.args[0]
+        for key, value in options.items():
+            self.assertEqual(getattr(selected, key), value)
+        downloader.return_value.download_batch.assert_called_once_with(urls)
+
     def test_stop_calls_active_stop(self):
         # simulate an active op exposing .stop()
         class Active:

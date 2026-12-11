@@ -120,6 +120,9 @@ class Converter:
         self.video_encoder = video_encoder
         self.conflict_policy = conflict_policy
         self._stop = False
+        # OpenAI-Codex: serialize process cancellation with atomic publication.
+        self._process_lock = RLock()
+        self._active_process = None
         self._protected_paths: set[str] = set()
         for path in protected_paths or ():
             self._protected_paths.update(self._identities(path))
@@ -134,7 +137,32 @@ class Converter:
 
     # ── Public ──────────────────────────────────────────────────────────────
     def stop(self) -> None:
-        self._stop = True
+        with self._process_lock:
+            self._stop = True
+            process = self._active_process
+        if process is not None:
+            self._terminate_process(process)
+
+    @staticmethod
+    def _terminate_process(process) -> None:
+        """Terminate active FFmpeg promptly, escalating if it does not exit."""
+        try:
+            if process.poll() is not None:
+                return
+            process.terminate()
+        except OSError:
+            if process.poll() is None:
+                raise
+            return
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            try:
+                process.kill()
+            except OSError:
+                if process.poll() is None:
+                    raise
+            process.wait()
 
     def make_job(self, src: str) -> ConvertJob:
         """
@@ -276,6 +304,8 @@ class Converter:
         self._set_status(job, "converting")
 
         temporary = None
+        process = None
+        process_waited = False
         try:
             extension = os.path.splitext(job.dst_path)[1].lstrip(".")
             if not _VALID_FMT.fullmatch(extension):
@@ -336,52 +366,89 @@ class Converter:
                 if self.video_encoder != "software":
                     command.extend(["-c:v", self.video_encoder])
                 command.extend(["-loglevel", "error", temporary])
-                process = subprocess.Popen(  # noqa: S603
-                    command,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                stderr_parts: list[str] = []
-                if process.stderr:
-                    for line in process.stderr:
-                        stderr_parts.append(line)
-                        if self.log_cb:
-                            self.log_cb("info", "log_ffmpeg_stderr", line=line.rstrip())
-                process.wait()
-                stderr = "".join(stderr_parts)
-                result = type(
-                    "FFmpegResult",
-                    (),
-                    {"returncode": process.returncode, "stderr": stderr},
-                )()
+                with self._process_lock:
+                    if not self._stop:
+                        process = subprocess.Popen(  # noqa: S603
+                            command,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                        )
+                        self._active_process = process
+                        cancel_after_start = self._stop
+                    else:
+                        cancel_after_start = True
             except FileNotFoundError as e:
                 self._log("err", "log_no_ffmpeg", i=index, t=total)
                 self._set_status(
                     job, "no_ffmpeg", error="ffmpeg not found", kind=classify(e)
                 )
                 return job
+            if process is None:
+                self._set_status(job, "skipped")
+                return job
+            if cancel_after_start:
+                self._terminate_process(process)
+
+            stderr_parts: list[str] = []
+            if process.stderr:
+                for line in process.stderr:
+                    stderr_parts.append(line)
+                    if self.log_cb:
+                        self.log_cb("info", "log_ffmpeg_stderr", line=line.rstrip())
+            process.wait()
+            process_waited = True
+            stderr = "".join(stderr_parts)
+            result = type(
+                "FFmpegResult",
+                (),
+                {"returncode": process.returncode, "stderr": stderr},
+            )()
+
+            with self._process_lock:
+                if self._active_process is process:
+                    self._active_process = None
+                cancelled = self._stop
+            if cancelled:
+                self._set_status(job, "skipped")
+                return job
 
             if result.returncode != 0:
                 raise RuntimeError(stderr[:300] or "ffmpeg error (no output)")
 
             # OpenAI-Codex_Fork_Source_Code: retain ordinary single-job behavior.
-            if batch_guard is not None:
-                # OpenAI-Codex_Fork_Source_Code: preserve three-argument overrides.
-                if getattr(self._publish, "__func__", None) is not Converter._publish:
-                    previous_legacy_guard = self._legacy_batch_guard
-                    self._legacy_batch_guard = batch_guard
-                    try:
+            with self._process_lock:
+                if self._stop:
+                    cancelled = True
+                else:
+                    cancelled = False
+                    if batch_guard is not None:
+                        # OpenAI-Codex_Fork_Source_Code: preserve three-argument overrides.
+                        if (
+                            getattr(self._publish, "__func__", None)
+                            is not Converter._publish
+                        ):
+                            previous_legacy_guard = self._legacy_batch_guard
+                            self._legacy_batch_guard = batch_guard
+                            try:
+                                published, moved = self._publish(
+                                    temporary, job.dst_path, protected
+                                )
+                            finally:
+                                self._legacy_batch_guard = previous_legacy_guard
+                        else:
+                            published, moved = self._publish(
+                                temporary,
+                                job.dst_path,
+                                protected,
+                                batch_guard=batch_guard,
+                            )
+                    else:
                         published, moved = self._publish(
                             temporary, job.dst_path, protected
                         )
-                    finally:
-                        self._legacy_batch_guard = previous_legacy_guard
-                else:
-                    published, moved = self._publish(
-                        temporary, job.dst_path, protected, batch_guard=batch_guard
-                    )
-            else:
-                published, moved = self._publish(temporary, job.dst_path, protected)
+            if cancelled:
+                self._set_status(job, "skipped")
+                return job
             if published is None:
                 self._set_status(job, "skipped")
             else:
@@ -405,6 +472,14 @@ class Converter:
             )
             self._set_status(job, "error", error=str(e), kind=kind)
         finally:
+            if process is not None:
+                try:
+                    if not process_waited:
+                        self._terminate_process(process)
+                finally:
+                    with self._process_lock:
+                        if self._active_process is process:
+                            self._active_process = None
             if temporary is not None:
                 try:
                     os.unlink(temporary)
@@ -468,8 +543,9 @@ class Converter:
 
         ok = sum(1 for j in jobs if j.status == "done")
         fail = sum(1 for j in jobs if j.status in ("error", "no_ffmpeg"))
-        self.last_summary = batch_summary(total, ok, fail, self._stop)
-        if fail == 0 and self.last_summary["skipped"] == 0 and not self._stop:
+        cancelled = self._stop and any(j.status == "skipped" for j in jobs)
+        self.last_summary = batch_summary(total, ok, fail, cancelled)
+        if fail == 0 and self.last_summary["skipped"] == 0 and not cancelled:
             self._log("ok", "log_all_converted", t=total)
         elif fail and ok == 0:
             self._log("err", "log_all_convert_failed", t=fail)
@@ -518,6 +594,8 @@ class Converter:
         No-replace publication requires same-filesystem hard-link support; an
         unsupported filesystem raises instead of falling back to unsafe copying.
         """
+        if self._stop:
+            return None, False
         if batch_guard is None:
             batch_guard = self._legacy_batch_guard
         # OpenAI-Codex_Fork_Source_Code: recheck reserved destinations before publication.
@@ -533,12 +611,16 @@ class Converter:
             and not self._identities(desired).isdisjoint(protected)
         )
         if self.conflict_policy == "overwrite" and not protected_overwrite:
+            if self._stop:
+                return None, False
             os.replace(temporary, desired)
             return desired, True
 
         stem, extension = os.path.splitext(desired)
         index = 0
         while True:
+            if self._stop:
+                return None, False
             candidate = desired if index == 0 else f"{stem} ({index}){extension}"
             if (
                 batch_guard is not None

@@ -1,5 +1,7 @@
 # OpenAI-Codex_engine_cli
 import io
+import os
+import tempfile
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import MagicMock, patch
@@ -630,3 +632,130 @@ class IssueRegressionTests(unittest.TestCase):
                     result = dl.download_batch(["url"])
                 self.assertFalse(result[0][1])
                 self.assertIn(expected, [call.args[1] for call in logs.call_args_list])
+
+    # OpenAI-Codex_bili65_review: preserve selection and retry behavior without credentials or network.
+    def test_selected_cookie_link_and_format_reach_each_retry(self):
+        url = "https://www.bilibili.com/video/BV1synthetic"
+
+        with tempfile.TemporaryDirectory() as directory:
+            cookie_file = os.path.join(directory, "empty-cookies.txt")
+            with open(cookie_file, "w", encoding="utf-8"):
+                pass
+
+            cases = (
+                ("cookie file", {"cookie_file": cookie_file, "browser": "edge"}),
+                ("browser", {"browser": "edge"}),
+            )
+            for label, cookie_selection in cases:
+                with self.subTest(selection=label):
+                    options = DownloadOptions(
+                        save_path=directory,
+                        mode="video",
+                        video_fmt="webm",
+                        quality="720p",
+                        noplaylist=True,
+                        **cookie_selection,
+                    )
+                    downloader = Downloader(options)
+                    attempts = []
+                    instances = []
+
+                    class FakeYoutubeDL:
+                        def __init__(self, ydl_options):
+                            self.options = ydl_options
+                            self.postprocessors = []
+                            instances.append(self)
+
+                        def __enter__(self):
+                            return self
+
+                        def __exit__(self, *_args):
+                            return False
+
+                        def add_post_processor(self, processor, when=None):
+                            self.postprocessors.append((processor, when))
+
+                        def download(self, urls):
+                            attempts.append(list(urls))
+                            if len(attempts) == 1:
+                                raise RuntimeError("HTTP Error 567: Unknown Status")
+
+                    with (
+                        patch(
+                            "engine.downloader.yt_dlp.YoutubeDL",
+                            FakeYoutubeDL,
+                        ),
+                        patch("engine.downloader.time.sleep"),
+                    ):
+                        result = downloader.download_batch([url])
+
+                    self.assertEqual(result, [(url, True, "")])
+                    self.assertEqual(attempts, [[url], [url]])
+                    self.assertEqual(len(instances), 2)
+                    for ydl in instances:
+                        self.assertEqual(ydl.options["merge_output_format"], "webm")
+                        self.assertEqual(
+                            ydl.options["format"],
+                            "bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+                        )
+                        self.assertTrue(ydl.options["noplaylist"])
+
+                    first_options, retry_options = [
+                        ydl.options for ydl in instances
+                    ]
+                    if label == "cookie file":
+                        self.assertEqual(first_options["cookiefile"], cookie_file)
+                        self.assertEqual(retry_options["cookiefile"], cookie_file)
+                        self.assertNotIn("cookiesfrombrowser", first_options)
+                        self.assertNotIn("cookiesfrombrowser", retry_options)
+                    else:
+                        expected_browser = ("edge", None, None, None)
+                        self.assertEqual(
+                            first_options["cookiesfrombrowser"], expected_browser
+                        )
+                        self.assertEqual(
+                            retry_options["cookiesfrombrowser"], expected_browser
+                        )
+                        self.assertNotIn("cookiefile", first_options)
+                        self.assertNotIn("cookiefile", retry_options)
+
+                    self.assertEqual(instances[0].postprocessors, [])
+                    self.assertEqual(len(instances[1].postprocessors), 1)
+                    self.assertEqual(instances[1].postprocessors[0][1], "pre_process")
+
+    # OpenAI-Codex_bili65_review: site-specific hints must not change retry policy.
+    def test_bilibili_412_and_567_get_actionable_hints_after_existing_policy(self):
+        cases = (
+            (
+                "https://www.bilibili.com/video/BV1synthetic",
+                "HTTP Error 412: Precondition Failed",
+                "log_hint_bilibili_412",
+                1,
+                0,
+            ),
+            (
+                "https://www.bilibili.com/video/BV1synthetic",
+                "HTTP Error 567: Unknown Status",
+                "log_hint_bilibili_567",
+                3,
+                2,
+            ),
+        )
+        for url, message, hint, expected_attempts, expected_retries in cases:
+            with self.subTest(message=message):
+                logs = MagicMock()
+                downloader = _make_downloader(log_cb=logs)
+                with (
+                    patch.object(
+                        downloader, "download_one", side_effect=RuntimeError(message)
+                    ) as download,
+                    patch("engine.downloader.time.sleep"),
+                ):
+                    result = downloader.download_batch([url])
+
+                self.assertFalse(result[0][1])
+                self.assertEqual(download.call_count, expected_attempts)
+                keys = [call.args[1] for call in logs.call_args_list]
+                self.assertEqual(keys.count("log_item_retry"), expected_retries)
+                self.assertIn(hint, keys)
+                self.assertNotIn("log_hint_http_567", keys)

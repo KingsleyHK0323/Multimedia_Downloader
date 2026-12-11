@@ -464,7 +464,7 @@
       <label>
         <span class={labelCls}>{tr("cv_output")}</span>
         <input class={inputCls} bind:value={savePath} oninput={invalidatePreview} placeholder={tr(IS_WEB ? "web_output_placeholder" : "local_output_placeholder")} aria-describedby="convert-save-hint" />
-        <span id="convert-save-hint" class="mt-1 block text-xs text-zinc-500">{tr(IS_WEB ? "web_output_hint" : "local_output_hint")}</span>
+        <span id="convert-save-hint" class="mt-1 block break-words text-xs text-zinc-600 dark:text-zinc-400">{tr(IS_WEB ? "web_output_hint" : "local_output_hint")}</span>
       </label>
     </div>
 

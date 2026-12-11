@@ -3,8 +3,8 @@ name: Python matrix tests
 
 on:
   push:
-    # OpenAI-Codex: verify the approved automation branch before a checked source update.
-    branches: [Source_Code, automation/protected-workflows]
+    # OpenAI-Codex_health_branch_audit: run the same push matrix for both protected update paths.
+    branches: [Source_Code, automation/protected-workflows, automation/ci-health-report]
   pull_request:
     branches: [Source_Code]
   workflow_dispatch:

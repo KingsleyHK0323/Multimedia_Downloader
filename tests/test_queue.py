@@ -2,9 +2,11 @@
 # OpenAI-Codex_engine_cli
 import ntpath
 import stat
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -207,6 +209,115 @@ class QueueSafetyTests(unittest.TestCase):
                     "cancelled": False,
                 },
             )
+
+    def test_stop_during_queued_conversion_preserves_output_and_skips_pending_task(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "clip.mkv"
+            source.write_bytes(b"source")
+            destination = Path(directory) / "clip.mp4"
+            destination.write_bytes(b"keep existing output")
+            pending_output = Path(directory) / "next.mp4"
+            ready = Event()
+            release = Event()
+            calls = []
+
+            class BlockedProcess:
+                def __init__(self, output_path):
+                    self.returncode = None
+                    self.stderr = self
+                    self.output_path = Path(output_path)
+                    self.output_path.write_bytes(b"partial")
+
+                def __iter__(self):
+                    ready.set()
+                    release.wait(5)
+                    return iter(())
+
+                def poll(self):
+                    return self.returncode
+
+                def terminate(self):
+                    self.returncode = -15
+                    release.set()
+
+                def wait(self, timeout=None):
+                    if self.returncode is None and not release.wait(timeout):
+                        raise subprocess.TimeoutExpired("ffmpeg", timeout)
+                    return self.returncode
+
+                def kill(self):
+                    self.returncode = -9
+                    release.set()
+
+            def fake_popen(args, **_kwargs):
+                calls.append(args[-1])
+                return BlockedProcess(args[-1])
+
+            queue = TaskQueue()
+            tasks = [
+                convert_task(
+                    str(source), str(destination), conflict_policy="overwrite"
+                ),
+                convert_task(str(Path(directory) / "next.mkv"), str(pending_output)),
+            ]
+            failures = []
+
+            def run_queue():
+                try:
+                    queue.run(tasks)
+                except Exception as error:  # captured for the test thread
+                    failures.append(error)
+
+            worker = Thread(target=run_queue)
+            with patch(
+                "engine.converter.subprocess.Popen", side_effect=fake_popen
+            ):
+                worker.start()
+                active = ready.wait(5)
+                try:
+                    queue.stop()
+                finally:
+                    worker.join(5)
+
+            self.assertTrue(active, "queued FFmpeg process did not start")
+            self.assertFalse(worker.is_alive(), "queue did not finish after stop")
+            self.assertEqual(failures, [])
+            self.assertEqual([task.status for task in tasks], ["skipped", "skipped"])
+            self.assertTrue(queue.last_summary["cancelled"])
+            self.assertEqual(destination.read_bytes(), b"keep existing output")
+            self.assertFalse(pending_output.exists())
+            self.assertEqual(len(calls), 1)
+
+    def test_stop_after_final_queued_conversion_does_not_report_cancellation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "clip.mkv"
+            source.write_bytes(b"source")
+            destination = Path(directory) / "clip.mp4"
+            queue = None
+
+            def stop_after_done(task):
+                if task.status == "done":
+                    queue.stop()
+
+            queue = TaskQueue(task_update_cb=stop_after_done)
+            task = convert_task(
+                str(source), str(destination), conflict_policy="overwrite"
+            )
+
+            def successful_process(args, **_kwargs):
+                Path(args[-1]).write_bytes(b"converted")
+                return SimpleNamespace(returncode=0, stderr=(), wait=lambda: 0)
+
+            with patch(
+                "engine.converter.subprocess.Popen", side_effect=successful_process
+            ):
+                queue.run([task])
+
+            self.assertEqual(task.status, "done")
+            self.assertEqual(destination.read_bytes(), b"converted")
+            self.assertFalse(queue.last_summary["cancelled"])
 
 
 class QueueDependencyTests(unittest.TestCase):

@@ -12,6 +12,17 @@
 
 ### Unreleased
 
+- Upgrade the Tauri shell to 2.13 on Rust 1.92 and use XDG Desktop Portal for Linux file dialogs, removing the GLib 0.18.5 backport from the locked dependency graph. Linux users need `zenity` and a supported portal backend. (OpenAI-Codex)
+
+- Clarify that the recorded GLib update failure predates the verified pinned backport while keeping the version-based alert open. (OpenAI-Codex)
+
+- Keep desktop save-folder examples readable at narrow widths in the download and conversion forms. (OpenAI-Codex_ui160)
+
+- Give BiliBili HTTP 412 and 567 failures actionable sign-in and access guidance, while preserving normal retries and the existing supported transfer fallback. Add offline coverage for selected links, cookie sources, formats, and retry forwarding. (OpenAI-Codex_bili65_review)
+
+- Terminate active FFmpeg conversions on Stop, discard partial output, preserve
+  existing destinations, and report completed work accurately. (OpenAI-Codex)
+
 - Publish v4.3.26 with the title `v4.3.26 Public Beta` and mark it Latest after the stable release checks pass. (OpenAI-Codex)
 
 - Add a hosted Windows GUI acceptance check for the v4.3.25 MSI using a local media fixture. (OpenAI-Codex)
@@ -32,7 +43,7 @@
 
 - Align the website CAS trusted CI blob with the workflow that checks the protected website branch. (OpenAI-Codex)
 
-- Defer scheduled health writes while the shared automation branch carries a marked formatter PR or a verified same-repository Website PR; keep health PR validation strict. (OpenAI-Codex)
+- Publish scheduled CI health reports through the on-demand `automation/ci-health-report` branch while other PRs use the shared automation branch. Each report must pass CI and the Python matrix before updating `Source_Code`. (OpenAI-Codex_health_branch_audit)
 
 - Keep AI keys in session memory, remove legacy stored copies when possible, and apply CSP and security headers to desktop and web responses. (OpenAI-Codex)
 
