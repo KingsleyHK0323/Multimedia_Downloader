@@ -127,10 +127,11 @@ npm run tauri dev           # compile + run in dev mode (needs Python 3.8+, Rust
 npm run tauri build         # build an installer locally, if you want one without waiting for CI
 ```
 
-<!-- OpenAI-Codex: document the pinned Linux GLib backport. -->
-Linux desktop builds use a pinned GLib 0.18 soundness backport while the Tauri GTK
-stack cannot use the first official fixed release. See [third-party notices](THIRD-PARTY-NOTICES.md)
-for provenance and the remaining Dependabot alert.
+<!-- OpenAI-Codex: describe Linux's portal-backed native file chooser. -->
+Linux desktop file selection uses Tauri's XDG Desktop Portal backend. Install
+`zenity` and a supported GTK, GNOME, or KDE portal backend; a wlroots portal
+backend alone is not supported. The Tauri desktop shell still uses GTK and
+WebKitGTK. See the [Tauri dialog setup notes](https://github.com/tauri-apps/plugins-workspace/blob/v2/plugins/dialog/README.md#linux-xdg-desktop-portal-support).
 
 The frontend's TypeScript major version is kept within the range supported by
 `svelte-check`; Dependabot updates to TypeScript 7 are paused until that peer
