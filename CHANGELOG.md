@@ -12,6 +12,11 @@
 
 ### Unreleased
 
+- Keep desktop save-folder examples readable at narrow widths in the download and conversion forms. (OpenAI-Codex_ui160)
+
+- Terminate active FFmpeg conversions on Stop, discard partial output, preserve
+  existing destinations, and report completed work accurately. (OpenAI-Codex)
+
 - Publish v4.3.26 with the title `v4.3.26 Public Beta` and mark it Latest after the stable release checks pass. (OpenAI-Codex)
 
 - Add a hosted Windows GUI acceptance check for the v4.3.25 MSI using a local media fixture. (OpenAI-Codex)

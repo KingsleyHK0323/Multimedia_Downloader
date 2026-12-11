@@ -242,12 +242,14 @@ class TaskQueue:
                     ambiguous_outputs.difference_update(planned_identities)
                 else:
                     ambiguous_outputs.update(planned_identities)
-        if self._stop and not stop_logged:
+        stopped_tasks = any(task.status == "skipped" for task in tasks)
+        cancelled = self._stop and stopped_tasks
+        if cancelled and not stop_logged:
             self._log("warn", "log_queue_stopped")
         ok = sum(1 for task in tasks if task.status == "done")
         fail = sum(1 for task in tasks if task.status == "error")
-        self.last_summary = batch_summary(total, ok, fail, self._stop)
-        level = "warn" if fail or self.last_summary["skipped"] or self._stop else "ok"
+        self.last_summary = batch_summary(total, ok, fail, cancelled)
+        level = "warn" if fail or self.last_summary["skipped"] or cancelled else "ok"
         self._log(level, "log_queue_done", ok=ok, fail=fail, t=total)
         return tasks
 
