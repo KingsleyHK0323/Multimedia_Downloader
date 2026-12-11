@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+- Clarify that the recorded GLib update failure predates the verified pinned backport while keeping the version-based alert open. (OpenAI-Codex)
+
 - Keep desktop save-folder examples readable at narrow widths in the download and conversion forms. (OpenAI-Codex_ui160)
 
 - Terminate active FFmpeg conversions on Stop, discard partial output, preserve

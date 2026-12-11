@@ -116,6 +116,22 @@ jobs:
             const openTargets = new Set();
             const packageKey = (ecosystem, name) => ecosystem + "\0" +
               (ecosystem === "pip" ? name.toLowerCase().replace(/[-_.]+/g, "-") : name.toLowerCase());
+            // OpenAI-Codex: label a GLib failure as historical only when the verified backport postdates its tested source commit.
+            const isVerifiedPreBackportGlibFailure = (key, glibKey, backportVerified, run, comparison) =>
+              key === glibKey &&
+              backportVerified === true &&
+              run?.status === "completed" &&
+              run?.conclusion === "failure" &&
+              typeof run?.head_sha === "string" &&
+              /^[0-9a-f]{40}$/.test(run.head_sha) &&
+              comparison?.status === "ahead" &&
+              Number.isSafeInteger(comparison?.ahead_by) &&
+              comparison.ahead_by > 0 &&
+              comparison?.behind_by === 0;
+            const securityFailureFinding = (run, url, historicalGlibFailure) =>
+              historicalGlibFailure
+                ? "The latest GLib update failure predates the verified pinned backport: [run #" + run.run_number + "](" + url + "). The version-based alert remains open."
+                : "A security update for an open alert did not succeed: [run #" + run.run_number + "](" + url + ").";
             const manifestDirectory = (manifest) => {
               if (typeof manifest !== "string" || !manifest || manifest.length > 1024 ||
                   manifest.startsWith("/") || manifest.includes("\\") || manifest.includes("\0")) return null;
@@ -153,12 +169,12 @@ jobs:
             }
             if (incompleteAlert) findings.push("Could not correlate at least one open Dependabot alert with update attempts.");
             const attempted = new Set();
+            const securityFailures = [];
             for (const [key, { run }] of securityRuns) {
               if (!openTargets.has(key)) continue;
               attempted.add(key);
               if (run.status !== "completed" || run.conclusion !== "success") {
-                const url = "https://github.com/" + owner + "/" + repo + "/actions/runs/" + run.id;
-                findings.push("A security update for an open alert did not succeed: [run #" + run.run_number + "](" + url + ").");
+                securityFailures.push({ key, run });
               }
             }
             if ([...openTargets].some((key) => !attempted.has(key))) {
@@ -178,6 +194,8 @@ jobs:
               alert?.dependency?.manifest_path === "src-tauri/Cargo.lock" &&
               alert?.dependency?.version_requirement === "= 0.18.5",
             );
+            const glibTargetKey = "/src-tauri\0" + packageKey("cargo", "glib");
+            let historicalGlibFailureRunId = null;
             if (trackedGlib) {
               const revision = "1677375f54686a3fe2f1f383e068aa005606013b";
               const origin = "https://github.com/KingsleyHK0323/Multimedia_Downloader";
@@ -221,10 +239,28 @@ jobs:
                 if (!patchMatches || !lockMatches || !reachable || !blobMatches || await sourceRef() !== sourceSha) {
                   throw new Error("GLib backport verification failed.");
                 }
+                const failedGlibAttempt = securityFailures.find(({ key }) => key === glibTargetKey)?.run;
+                if (failedGlibAttempt && /^[0-9a-f]{40}$/.test(failedGlibAttempt.head_sha || "")) {
+                  try {
+                    const { data: attemptHistory } = await github.rest.repos.compareCommitsWithBasehead({
+                      owner, repo, basehead: `${failedGlibAttempt.head_sha}...${revision}`,
+                    });
+                    if (isVerifiedPreBackportGlibFailure(glibTargetKey, glibTargetKey, true, failedGlibAttempt, attemptHistory)) {
+                      historicalGlibFailureRunId = failedGlibAttempt.id;
+                    }
+                  } catch {
+                    // Keep the generic failure finding unless the historical source revision is proven.
+                  }
+                }
                 findings.push("The tracked GLib alert is mitigated by a verified pinned backport; the version-based alert remains open for the upstream upgrade.");
               } catch {
                 findings.push("The tracked GLib backport could not be verified; treat the alert as unmitigated and investigate.");
               }
+            }
+            for (const { key, run } of securityFailures) {
+              const url = "https://github.com/" + owner + "/" + repo + "/actions/runs/" + run.id;
+              const historical = key === glibTargetKey && run.id === historicalGlibFailureRunId;
+              findings.push(securityFailureFinding(run, url, historical));
             }
 
             const pullRequests = await github.paginate(
