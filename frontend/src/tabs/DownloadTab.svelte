@@ -379,7 +379,7 @@
       <label>
         <span class={labelCls}>{tr("sec_save")}</span>
         <input class={inputCls} bind:value={savePath} placeholder={tr(IS_WEB ? "web_output_placeholder" : "local_output_placeholder")} aria-describedby={`download-save-hint-${mode}`} />
-        <span id={`download-save-hint-${mode}`} class="mt-1 block text-xs text-zinc-500">{tr(IS_WEB ? "web_output_hint" : "local_output_hint")}</span>
+        <span id={`download-save-hint-${mode}`} class="mt-1 block break-words text-xs text-zinc-600 dark:text-zinc-400">{tr(IS_WEB ? "web_output_hint" : "local_output_hint")}</span>
       </label>
     </div>
   </Card>

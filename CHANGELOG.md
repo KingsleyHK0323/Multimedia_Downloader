@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+- Keep desktop save-folder examples readable at narrow widths in the download and conversion forms. (OpenAI-Codex_ui160)
+
 - Terminate active FFmpeg conversions on Stop, discard partial output, preserve
   existing destinations, and report completed work accurately. (OpenAI-Codex)
 
