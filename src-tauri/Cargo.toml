@@ -3,25 +3,21 @@ name = "multimedia-downloader"
 version = "4.3.25"
 description = "Multimedia Downloader V4.0 — Tauri desktop shell"
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.92"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "=2.8.0", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "=2.13.0", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-opener = "2.5.4"
-# OpenAI-Codex: native file selection returns usable paths to the converter.
-tauri-plugin-dialog = "=2.8.4"
+# OpenAI-Codex: use XDG portals on Linux to avoid the GTK 0.18 dialog backend.
+tauri-plugin-dialog = { version = "=2.8.4", default-features = false, features = ["xdg-portal"] }
 
 [profile.release]
 strip = true
 lto = true
-
-# OpenAI-Codex: use the verified, pinned GLib 0.18 soundness backport.
-[patch.crates-io]
-glib = { git = "https://github.com/KingsleyHK0323/Multimedia_Downloader", rev = "1677375f54686a3fe2f1f383e068aa005606013b" }
 
 

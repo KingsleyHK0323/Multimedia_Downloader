@@ -467,6 +467,9 @@ class Downloader:
                 elif _bilibili_url(url) and "http error 412" in lowered:
                     # OpenAI-Codex_site_error: keep the original failure and explain the site response.
                     self._log("warn", "log_hint_bilibili_412")
+                elif _bilibili_url(url) and "http error 567" in lowered:
+                    # OpenAI-Codex_bili65_review: explain the site-specific retry outcome.
+                    self._log("warn", "log_hint_bilibili_567")
                 elif "http error 567" in lowered:
                     self._log("warn", "log_hint_http_567")
                 elif "bytes read" in lowered and "more expected" in lowered:
