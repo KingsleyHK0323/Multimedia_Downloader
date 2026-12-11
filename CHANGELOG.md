@@ -16,6 +16,8 @@
 
 - Keep desktop save-folder examples readable at narrow widths in the download and conversion forms. (OpenAI-Codex_ui160)
 
+- Give BiliBili HTTP 412 and 567 failures actionable sign-in and access guidance, while preserving normal retries and the existing supported transfer fallback. Add offline coverage for selected links, cookie sources, formats, and retry forwarding. (OpenAI-Codex_bili65_review)
+
 - Terminate active FFmpeg conversions on Stop, discard partial output, preserve
   existing destinations, and report completed work accurately. (OpenAI-Codex)
 
