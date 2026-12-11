@@ -43,6 +43,9 @@ built with [Tauri](https://tauri.app), and as a deployable web app.
   runs it after you confirm** — nothing executes without your approval.
 - **500+ sites** — YouTube, Facebook, Instagram, TikTok, BiliBili, Twitter,
   SoundCloud, Twitch, Vimeo, and every other site yt-dlp supports.
+- **BiliBili CDN requests** — media transfers use bounded 10 MiB HTTP chunks
+  for endpoints that require ranged requests; platform restrictions still apply.
+  <!-- OpenAI-Codex_Fork_Source_Code -->
 - **Audio extraction** — convert to MP3, FLAC, AAC, WAV, OGG, M4A, Opus, WMA.
 - **Format conversion** — transcode any input to any output via ffmpeg
   (bundled — no separate ffmpeg install needed).

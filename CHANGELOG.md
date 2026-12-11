@@ -86,8 +86,9 @@
 > The reported Windows progress and BiliBili download scenarios have not yet been verified in real use. Some build dependencies are not fully pinned. (OpenAI-Codex)
 
 #### Application improvements
-- Retry BiliBili HTTP 567 responses with a range header limited to matching
-  media hosts; this workaround may not resolve every site failure. (OpenAI-Codex)
+- Send BiliBili media requests in bounded 10 MiB HTTP chunks for CDN endpoints
+  that require ranged requests; platform-side restrictions may still block a
+  download. (OpenAI-Codex_Fork_Source_Code)
 - Update download progress from yt-dlp's numeric fields and retain speed updates
   when the total size or formatted percentage is unavailable. (OpenAI-Codex)
 

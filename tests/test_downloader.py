@@ -15,11 +15,8 @@ from engine import (
     Downloader,
 )
 from engine.log_safety import redact_sensitive_urls
-from engine.downloader import (
-    _add_bilibili_media_range,
-    _bilibili_url,
-    _install_bilibili_range_retry,
-)
+from engine.downloader import _bilibili_url
+
 
 
 def _make_downloader(**cbs) -> Downloader:
@@ -168,113 +165,55 @@ class ProgressHookTests(unittest.TestCase):
         callback.assert_called_once_with(100.0, "--", "--")
 
 
-class BilibiliRangeRetryTests(unittest.TestCase):
-    # OpenAI-Codex: verify the 567 workaround never changes unrelated requests.
-    def test_only_bilibili_media_without_existing_range_is_modified(self):
-        formats = [
-            {
-                "url": "https://cdn.bilivideo.com/video",
-                "http_headers": {"Referer": "https://www.bilibili.com/"},
-            },
-            {
-                "url": "https://cdn.bilivideo.com/audio",
-                "http_headers": {"range": "bytes=10-"},
-            },
-            {"url": "https://cdn.bilivideo.com.example/video", "http_headers": {}},
-            {"url": "https://example.com/video", "http_headers": {}},
-        ]
-
-        _add_bilibili_media_range({"extractor_key": "BiliBili", "formats": formats})
-
-        self.assertEqual(formats[0]["http_headers"]["Range"], "bytes=0-")
-        self.assertEqual(
-            formats[0]["http_headers"]["Referer"], "https://www.bilibili.com/"
+class BilibiliChunkDownloadTests(unittest.TestCase):
+    # OpenAI-Codex_Fork_Source_Code: scope bounded HTTP chunks to BiliBili.
+    def test_chunk_size_is_scoped_to_bilibili_urls(self):
+        bilibili_options = _make_downloader()._build_ydl_opts(
+            "https://www.bilibili.com/video/BV1synthetic"
         )
-        self.assertEqual(formats[1]["http_headers"], {"range": "bytes=10-"})
-        self.assertEqual(formats[2]["http_headers"], {})
-        self.assertEqual(formats[3]["http_headers"], {})
+        short_url_options = _make_downloader()._build_ydl_opts(
+            "https://b23.tv/BV1synthetic"
+        )
+        unrelated_options = _make_downloader()._build_ydl_opts(
+            "https://example.com/video"
+        )
 
-    def test_other_extractor_and_lookalike_domain_are_ignored(self):
-        media = {"url": "https://cdn.bilivideo.com/video", "http_headers": {}}
-        _add_bilibili_media_range({"extractor_key": "Other", "formats": [media]})
-        self.assertEqual(media["http_headers"], {})
-        self.assertTrue(_bilibili_url("https://www.bilibili.com/video/BV1"))
+        self.assertEqual(bilibili_options["http_chunk_size"], 10 * 1024 * 1024)
+        self.assertEqual(short_url_options["http_chunk_size"], 10 * 1024 * 1024)
+        self.assertNotIn("http_chunk_size", unrelated_options)
         self.assertFalse(_bilibili_url("https://bilibili.com.example/video/BV1"))
 
-    def test_retry_registers_media_preprocessor_with_ytdlp(self):
-        dl = _make_downloader()
-        dl._bilibili_range_retry = True
-        with patch("engine.downloader.yt_dlp.YoutubeDL") as factory:
-            dl.download_one("https://www.bilibili.com/video/BV1")
+    def test_retry_uses_bounded_chunk_size_on_first_and_later_attempts(self):
+        downloader = _make_downloader()
+        url = "https://www.bilibili.com/video/BV1synthetic"
+        attempts = []
 
-        ydl = factory.return_value.__enter__.return_value
-        args, kwargs = ydl.add_post_processor.call_args
-        self.assertEqual(kwargs, {"when": "pre_process"})
-        media = {"url": "https://cdn.bilivideo.com/video", "http_headers": {}}
-        args[0].run({"extractor_key": "BiliBili", "formats": [media]})
-        self.assertEqual(media["http_headers"]["Range"], "bytes=0-")
+        class FakeYoutubeDL:
+            def __init__(self, options):
+                self.options = options
 
-    def test_preprocessor_updates_ytdlp_selected_format_without_network(self):
-        import yt_dlp
+            def __enter__(self):
+                return self
 
-        info = {
-            "id": "example",
-            "title": "Synthetic",
-            "extractor": "BiliBili",
-            "extractor_key": "BiliBili",
-            "formats": [
-                {
-                    "format_id": "example",
-                    "url": "https://cdn.bilivideo.com/video.mp4",
-                    "ext": "mp4",
-                    "vcodec": "avc1",
-                    "acodec": "aac",
-                }
-            ],
-        }
-        with yt_dlp.YoutubeDL({"quiet": True, "simulate": True}) as ydl:
-            _install_bilibili_range_retry(ydl)
-            with patch.object(
-                ydl, "urlopen", side_effect=AssertionError("unexpected network call")
-            ):
-                result = ydl.process_ie_result(info, download=False)
+            def __exit__(self, *_args):
+                return False
 
-        self.assertEqual(result["http_headers"]["Range"], "bytes=0-")
+            def download(self, urls):
+                attempts.append((list(urls), self.options.copy()))
+                if len(attempts) == 1:
+                    raise RuntimeError("HTTP Error 567: Unknown Status")
 
-    def test_567_enables_fallback_only_for_following_bilibili_attempt(self):
-        dl = _make_downloader()
-        seen = []
-
-        def download(_url):
-            seen.append(dl._bilibili_range_retry)
-            if len(seen) == 1:
-                raise RuntimeError("HTTP Error 567: Unknown Status")
-
-        with patch.object(dl, "download_one", side_effect=download), patch(
-            "engine.downloader.time.sleep"
+        with (
+            patch("engine.downloader.yt_dlp.YoutubeDL", FakeYoutubeDL),
+            patch("engine.downloader.time.sleep"),
         ):
-            dl._download_one_with_retry("https://www.bilibili.com/video/BV1", 1, 1)
+            downloader._download_one_with_retry(url, 1, 1)
 
-        self.assertEqual(seen, [False, True])
-        self.assertFalse(dl._bilibili_range_retry)
-
-    def test_non_bilibili_567_never_enables_fallback(self):
-        dl = _make_downloader()
-        seen = []
-
-        def download(_url):
-            seen.append(dl._bilibili_range_retry)
-            raise RuntimeError("HTTP Error 567: Unknown Status")
-
-        with patch.object(dl, "download_one", side_effect=download), patch(
-            "engine.downloader.time.sleep"
-        ):
-            with self.assertRaisesRegex(RuntimeError, "HTTP Error 567"):
-                dl._download_one_with_retry("https://example.com/video", 1, 1)
-
-        self.assertEqual(seen, [False, False, False])
-        self.assertFalse(dl._bilibili_range_retry)
-
+        self.assertEqual([urls for urls, _ in attempts], [[url], [url]])
+        self.assertEqual(
+            [options["http_chunk_size"] for _, options in attempts],
+            [10 * 1024 * 1024, 10 * 1024 * 1024],
+        )
 
 class BatchSummaryTests(unittest.TestCase):
     """The batch-summary line must reflect what actually happened. Before this
@@ -663,7 +602,6 @@ class IssueRegressionTests(unittest.TestCase):
                     class FakeYoutubeDL:
                         def __init__(self, ydl_options):
                             self.options = ydl_options
-                            self.postprocessors = []
                             instances.append(self)
 
                         def __enter__(self):
@@ -671,9 +609,6 @@ class IssueRegressionTests(unittest.TestCase):
 
                         def __exit__(self, *_args):
                             return False
-
-                        def add_post_processor(self, processor, when=None):
-                            self.postprocessors.append((processor, when))
 
                         def download(self, urls):
                             attempts.append(list(urls))
@@ -719,9 +654,10 @@ class IssueRegressionTests(unittest.TestCase):
                         self.assertNotIn("cookiefile", first_options)
                         self.assertNotIn("cookiefile", retry_options)
 
-                    self.assertEqual(instances[0].postprocessors, [])
-                    self.assertEqual(len(instances[1].postprocessors), 1)
-                    self.assertEqual(instances[1].postprocessors[0][1], "pre_process")
+                    self.assertEqual(
+                        [ydl.options["http_chunk_size"] for ydl in instances],
+                        [10 * 1024 * 1024, 10 * 1024 * 1024],
+                    )
 
     # OpenAI-Codex_bili65_review: site-specific hints must not change retry policy.
     def test_bilibili_412_and_567_get_actionable_hints_after_existing_policy(self):
