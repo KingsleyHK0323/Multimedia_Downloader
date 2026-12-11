@@ -1236,8 +1236,9 @@ class EndpointTests(unittest.TestCase):
                 self.assertEqual(r.status_code, 400)
 
     # OpenAI-Codex_web_ai: assert the externally observable Web request contract.
-    def test_download_forwards_bitrate_and_confined_cookie_file(self):
+    def test_download_forwards_selected_url_and_options_and_confines_cookie(self):
         operation_id = self._reserve("download")
+        url = "https://www.bilibili.com/video/BV1synthetic"
 
         def capture(_cmd, args, **_kwargs):
             return web_app.jsonify(args)
@@ -1247,14 +1248,28 @@ class EndpointTests(unittest.TestCase):
                 "/api/download",
                 json={
                     "operation_id": operation_id,
-                    "urls": ["u"],
-                    "bitrate": "320",
+                    "urls": [url],
+                    "mode": "video",
+                    "video_fmt": "webm",
+                    "audio_fmt": "opus",
+                    "quality": "720p",
+                    "browser": "edge",
                     "cookie_file": "cookies.txt",
+                    "bitrate": "320",
+                    "noplaylist": True,
                 },
             )
         self.assertEqual(response.status_code, 200)
-        options = response.get_json()["options"]
+        forwarded = response.get_json()
+        options = forwarded["options"]
+        self.assertEqual(forwarded["urls"], [url])
+        self.assertEqual(options["mode"], "video")
+        self.assertEqual(options["video_fmt"], "webm")
+        self.assertEqual(options["audio_fmt"], "opus")
+        self.assertEqual(options["quality"], "720p")
+        self.assertEqual(options["browser"], "edge")
         self.assertEqual(options["bitrate"], "320")
+        self.assertTrue(options["noplaylist"])
         self.assertEqual(
             options["cookie_file"],
             os.path.join(os.path.realpath(web_app.DOWNLOADS_DIR), "cookies.txt"),
