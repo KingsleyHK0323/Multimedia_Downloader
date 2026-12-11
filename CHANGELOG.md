@@ -12,6 +12,10 @@
 
 ### Unreleased
 
+### [4.3.26] — 2026-12-11 (Public Beta)
+
+> Public Beta. The BiliBili first-range probe returned HTTP 206 for one public video; complete-download and installed-application acceptance remain pending user testing. (OpenAI-Codex_Source_Code)
+
 - Upgrade the Tauri shell to 2.13 on Rust 1.92 and use XDG Desktop Portal for Linux file dialogs, removing the GLib 0.18.5 backport from the locked dependency graph. Linux users need `zenity` and a supported portal backend. (OpenAI-Codex)
 
 - Clarify that the recorded GLib update failure predates the verified pinned backport while keeping the version-based alert open. (OpenAI-Codex)
@@ -19,6 +23,8 @@
 - Keep desktop save-folder examples readable at narrow widths in the download and conversion forms. (OpenAI-Codex_ui160)
 
 - Give BiliBili HTTP 412 and 567 failures actionable sign-in and access guidance, while preserving normal retries and the existing supported transfer fallback. Add offline coverage for selected links, cookie sources, formats, and retry forwarding. (OpenAI-Codex_bili65_review)
+
+- Send BiliBili media requests in bounded 10 MiB HTTP chunks for CDN endpoints that require ranged requests; platform restrictions may still block a download. (OpenAI-Codex_Source_Code)
 
 - Terminate active FFmpeg conversions on Stop, discard partial output, preserve
   existing destinations, and report completed work accurately. (OpenAI-Codex)
