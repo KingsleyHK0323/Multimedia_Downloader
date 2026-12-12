@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+- Restrict Linux AppImage release staging to Multimedia Downloader artifacts, excluding linuxdeploy helper images. (OpenAI-Codex_Source_Code)
+
 ### [4.3.26] — 2026-12-11 (Public Beta)
 
 > Public Beta. The BiliBili first-range probe returned HTTP 206 for one public video; complete-download and installed-application acceptance remain pending user testing. (OpenAI-Codex_Source_Code)

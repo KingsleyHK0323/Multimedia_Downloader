@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import test from 'node:test';
 
 // Extract the exact proposed guard from release.yml, not a duplicate copy.
@@ -411,4 +411,24 @@ test('approved Public Beta tags route only through verified beta publication', (
     'gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false',
     'fi',
   ]);
+});
+
+// OpenAI-Codex_Source_Code: keep linuxdeploy helper images out of staged release artifacts.
+test('release artifact staging selects only the product AppImage', () => {
+  const workflow = readFileSync(new URL('../workflows/release-build.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const stage = workflow.split('      - name: Stage release artifact\n')[1]
+    ?.split('\n      - name:')[0];
+  assert.ok(stage);
+  assert.match(stage, /^\s+src-tauri\/target\/release\/bundle\/appimage\/Multimedia Downloader_\*\.AppImage$/m);
+  assert.doesNotMatch(stage, /^\s+src-tauri\/target\/release\/bundle\/\*\*\/\*\.AppImage$/m);
+  assert.doesNotMatch(stage, /appimage\/tools\/.*\.AppImage/);
+
+  const bundle = 'src-tauri/target/release/bundle/';
+  const pattern = bundle + 'appimage/Multimedia Downloader_*.AppImage';
+  const examples = [
+    [bundle + 'appimage/Multimedia Downloader_4.3.26_amd64.AppImage', true],
+    [bundle + 'appimage/tools/linuxdeploy-plugin-appimage.AppImage', false],
+    [bundle + 'appimage/tools/linuxdeploy-07333c6-x86_64.AppImage', false],
+  ];
+  for (const [file, expected] of examples) assert.equal(posix.matchesGlob(file, pattern), expected, file);
 });
