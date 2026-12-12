@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+- Add a native folder chooser to desktop download and conversion output controls while preserving server-relative web paths. (OpenAI-Codex_Source_Code)
+
 ### [4.3.27] — 2026-12-12
 
 - Check that FFmpeg can start on Termux and document the one-time CLI setup and same-revision Web UI build. (OpenAI-Codex_ai_ui_check)

@@ -1,4 +1,5 @@
 // OpenAI-Codex_app_ui: fake UI/transport checks and static cross-language wiring checks.
+// OpenAI-Codex_Source_Code: initialize and exercise the folder-picker start guard.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -25,7 +26,7 @@ if (selected("ui")) {
 
   function convertHarness(input) {
     const factory = new Function("input", [
-      'let uploading=false,entries=[{path:"synthetic-input"}],$busy=false,$eventReady=true,formats={},validSavePath=true;',
+      'let uploading=false,pickingSaveFolder=input.pickingSaveFolder ?? false,entries=[{path:"synthetic-input"}],$busy=false,$eventReady=true,formats={},validSavePath=true;',
       'let conflictPolicy=input.policy,dstFmt="mp4",savePath="synthetic",stopping=false,jobs=[],conversionResultUnreliable=false,conversionError="";',
       'let confirms=0;const calls=[];',
       'const window={confirm(){confirms++;return input.accept;}},tr=(key)=>key,toast=()=>{};',
@@ -55,6 +56,11 @@ if (selected("ui")) {
       if (policy === "overwrite") equal(result.calls[0].overwrite_confirmed, true, "confirmed conversion transmits true");
     }
   }
+
+  const folderPickerActive = convertHarness({policy:"rename",accept:true,pickingSaveFolder:true});
+  await folderPickerActive.start();
+  equal(folderPickerActive.result().calls.length, 0, "folder selection blocks conversion start");
+  equal(folderPickerActive.result().confirms, 0, "folder selection blocks overwrite prompts");
 
   function queueHarness(input) {
     const factory = new Function("input", [

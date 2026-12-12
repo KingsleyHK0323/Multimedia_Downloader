@@ -1,4 +1,5 @@
 // OpenAI-Codex_app_ui: synthetic conversion error presentation checks.
+// OpenAI-Codex_Source_Code: include native folder-picker state in the start-handler harness.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -13,9 +14,9 @@ const startCode = stripTypeScriptTypes(source.slice(startAt, stopAt), { mode: "s
 let checks = 0;
 function equal(actual, expected, message) { assert.deepEqual(actual, expected, message); checks++; }
 function ok(value, message) { assert.ok(value, message); checks++; }
-function harness({ run, scrub = redactLog, initialUnreliable = false, initialError = "" }) {
+function harness({ run, scrub = redactLog, initialUnreliable = false, initialError = "", pickingSaveFolder = false }) {
   const factory = new Function("api", "redactLog", "safeAiErrorText", "operationOutcome", "isValidConversionResult", "settings", [
-    'let uploading=false, entries=[{path:"/synthetic/a.mkv"}], $busy=false, $eventReady=true, formats={}, validSavePath=true;',
+    'let uploading=false, pickingSaveFolder=settings.pickingSaveFolder, entries=[{path:"/synthetic/a.mkv"}], $busy=false, $eventReady=true, formats={}, validSavePath=true;',
     'let conflictPolicy="rename", dstFmt="mp4", savePath="/synthetic/out", stopping=false, jobs=[];',
     'let conversionResultUnreliable=settings.initialUnreliable, conversionError=settings.initialError, currentOperation=null;',
     'const messages=[], busy={set(v){$busy=v;}}, activeOperation={set(v){currentOperation=v;}};',
@@ -24,11 +25,20 @@ function harness({ run, scrub = redactLog, initialUnreliable = false, initialErr
     startCode,
     'return {start,state:()=>({unreliable:conversionResultUnreliable,error:conversionError,jobs,busy:$busy,currentOperation,messages})};',
   ].join("\n"));
-  return factory({startConvert:run}, scrub, safeAiErrorText, operationOutcome, isValidConversionResult, {initialUnreliable,initialError});
+  return factory({startConvert:run}, scrub, safeAiErrorText, operationOutcome, isValidConversionResult, {initialUnreliable,initialError,pickingSaveFolder});
 }
 const summary = {total:1,succeeded:1,failed:0,skipped:0,cancelled:false};
 const done = {src:"/synthetic/a.mkv",dst:"/synthetic/out/a.mp4",status:"done",error:""};
 const normal = {jobs:[done],summary};
+
+// Starting a conversion remains blocked while the native output-folder dialog is active.
+{
+  let called = false;
+  const h = harness({run:async()=>{called=true;return normal;},pickingSaveFolder:true});
+  await h.start();
+  equal(called,false,"folder selection blocks conversion start");
+  equal(h.state().busy,false,"blocked conversion does not claim busy state");
+}
 
 // A failed request must leave a redacted, persistent warning after finally.
 {

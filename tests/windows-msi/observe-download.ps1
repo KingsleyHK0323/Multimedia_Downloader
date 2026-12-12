@@ -101,6 +101,41 @@ function Set-Input($Element, [string] $Text) {
         $value.Current.Value.TrimEnd([char]13, [char]10) -ceq $Text
     } ("the fixture value in " + $Element.Current.Name) 8)
 }
+# OpenAI-Codex_Source_Code: retain editable-field coverage for older MSI builds and exercise the native picker on new builds.
+function Select-NativeOutputFolder($Panel, $Save, [string] $Directory) {
+    $choose = Wait-For {
+        Find-ByCaption $Panel $button '^Choose Folder$'
+    } 'the native output folder button'
+    Show-Control $choose
+    $choose.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+
+    $mainHandle = $window.Current.NativeWindowHandle
+    $dialog = Wait-For {
+        foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+                [System.Windows.Automation.TreeScope]::Children,
+                [System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($candidate.Current.ProcessId -eq $app.Id -and
+                $candidate.Current.NativeWindowHandle -ne $mainHandle) {
+                return $candidate
+            }
+        }
+    } 'the native folder picker window'
+    $dialog.SetFocus()
+    [Windows.Forms.Clipboard]::SetText($Directory)
+    [Windows.Forms.SendKeys]::SendWait('^l')
+    [Windows.Forms.SendKeys]::SendWait('^v')
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    $select = Wait-For {
+        Find-ByCaption $dialog $button '^(Select Folder|Select|Open)$'
+    } 'the native folder picker confirmation button'
+    Show-Control $select
+    $select.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    [void](Wait-For {
+        $value = $Save.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        [string]::Equals([IO.Path]::GetFullPath($value), [IO.Path]::GetFullPath($Directory),
+            [StringComparison]::OrdinalIgnoreCase)
+    } 'the selected output folder in the installed application' 8)
+}
 function Read-BrowserChoice($Element) {
     $value = $null
     if ($Element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref] $value) -and $value.Current.Value) {
@@ -148,6 +183,7 @@ try {
     $idProperty = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
     $nameProperty = [System.Windows.Automation.AutomationElement]::NameProperty
     $edit = [System.Windows.Automation.ControlType]::Edit
+    $button = [System.Windows.Automation.ControlType]::Button
     $startInfo = [Diagnostics.ProcessStartInfo]::new((Get-Item -LiteralPath $ExePath).FullName)
     $startInfo.UseShellExecute = $false
     $startInfo.WorkingDirectory = [IO.Path]::GetDirectoryName($startInfo.FileName)
@@ -191,7 +227,18 @@ try {
 
     Set-Stage 'enter-fixture-and-wait-for-engine'
     Set-Input $url $MediaUrl.AbsoluteUri
-    Set-Input $save ([IO.Path]::GetFullPath($OutputDirectory))
+    $saveValue = $null
+    $saveIsReadOnly = -not $save.TryGetCurrentPattern(
+        [System.Windows.Automation.ValuePattern]::Pattern, [ref] $saveValue)
+    if (-not $saveIsReadOnly) { $saveIsReadOnly = $saveValue.Current.IsReadOnly }
+    if ($saveIsReadOnly) {
+        Select-NativeOutputFolder $panel $save ([IO.Path]::GetFullPath($OutputDirectory))
+        $evidence.controls.savePathSelection = 'native-folder-picker'
+    } else {
+        # Keep the pinned v4.3.25 MSI regression path for its editable Save Location field.
+        Set-Input $save ([IO.Path]::GetFullPath($OutputDirectory))
+        $evidence.controls.savePathSelection = 'legacy-editable-field'
+    }
     [void](Wait-For {
         if ($start.Current.IsEnabled) { return $true }
         $diagnostics = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,

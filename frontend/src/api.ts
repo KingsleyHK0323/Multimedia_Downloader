@@ -655,6 +655,13 @@ export const IS_WEB = !isTauri && USE_WEB;
 export const IS_TAURI = isTauri;
 export { FORMATS as MOCK_FORMATS };
 
+// OpenAI-Codex_Source_Code: open a user-authorized native output-folder chooser.
+export async function selectOutputFolder(): Promise<string | null> {
+  if (!isTauri) throw new Error("Native folder selection is only available in the desktop app.");
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string | null>("select_output_folder");
+}
+
 /**
  * Opens a URL in the system's default browser. Inside Tauri, a plain
  * `<a target="_blank">`/`window.open` doesn't reliably reach the OS browser

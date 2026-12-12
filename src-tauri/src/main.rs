@@ -766,6 +766,18 @@ async fn select_convert_files(app: tauri::AppHandle) -> Result<Vec<String>, Stri
     }).await.map_err(|e| format!("file selection failed: {e}"))?
 }
 
+// OpenAI-Codex_Source_Code: expose the native single-folder chooser to desktop output controls.
+#[tauri::command]
+async fn select_output_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().blocking_pick_folder()
+            .map(|entry| entry.into_path().map_err(|e| e.to_string())
+                .and_then(|path| path.into_os_string().into_string()
+                    .map_err(|_| "A selected path is not valid Unicode".to_string())))
+            .transpose()
+    }).await.map_err(|e| format!("folder selection failed: {e}"))?
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -774,6 +786,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_formats,
             select_convert_files,
+            select_output_folder,
             get_locales,
             preview_convert,
             preview_queue,

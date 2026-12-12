@@ -150,9 +150,9 @@ const fakeApi = {
   startDownload: (args) => { const result = deferred(); requests.push({ args, result }); return result.promise; },
   stop: () => { const result = deferred(); stopRequests.push(result); return result.promise; },
 };
-function mountSynthetic(mode, urls) {
+function mountSynthetic(mode, urls, pickingSaveFolder = false) {
   const vm = createContext({
-    urlList: urls, formats: {}, validSavePath: true, validCookieFile: true, mode,
+    urlList: urls, formats: {}, validSavePath: true, validCookieFile: true, mode, pickingSaveFolder,
     downloadResultUnreliable: false, videoFmt: "mp4", audioFmt: "mp3", quality: "best",
     savePath: "/synthetic", browser: "none", cookieFile: "", bitrate: "192", stopping: false,
     api: fakeApi, isValidDownloadResult, operationOutcome, redactLog: (value) => value,
@@ -184,6 +184,14 @@ function resetSynthetic() {
   stopRequests.length = 0;
   toasts.length = 0;
 }
+
+// OpenAI-Codex_Source_Code: the output-folder dialog blocks a concurrent download submission.
+resetSynthetic();
+const folderPickerActive = mountSynthetic("video", ["synthetic-video"], true);
+await folderPickerActive.vm.startDownload();
+assert.equal(requests.length, 0, "folder selection prevents a download request");
+assert.equal(get(store.busy), false, "blocked download does not claim busy state");
+folderPickerActive.unmount();
 
 // A destroyed instance may still finish its request; the new instance shares the actual store.
 resetSynthetic();
