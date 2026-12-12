@@ -130,17 +130,77 @@ function Focus-NativePickerControl($Dialog, [string] $Expected) {
     }
     throw "Could not focus an internal control in the native dialog: $lastError"
 }
-function Get-NativePickerButton($Dialog, [string] $Pattern) {
-    $control = Find-ByCaption $Dialog $button $Pattern
-    if ($null -eq $control -or $control.Current.ProcessId -ne $app.Id -or
-        -not $control.Current.IsEnabled -or $control.Current.IsOffscreen) {
+function Get-NativePickerButtonSnapshot($Dialog) {
+    @(
+        foreach ($control in $Dialog.FindAll(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($control.Current.ControlType -ne $button -or $control.Current.ProcessId -ne $app.Id) { continue }
+            $invoke = $null
+            $canInvoke = $control.TryGetCurrentPattern(
+                [System.Windows.Automation.InvokePattern]::Pattern, [ref] $invoke)
+            [ordered]@{
+                name = $control.Current.Name
+                automationId = $control.Current.AutomationId
+                processId = $control.Current.ProcessId
+                nativeWindowHandle = $control.Current.NativeWindowHandle
+                visible = -not $control.Current.IsOffscreen
+                enabled = $control.Current.IsEnabled
+                invokable = $canInvoke
+            }
+        }
+    )
+}
+function Invoke-NativePickerCommand($Dialog, [int] $CommandId) {
+    $automationId = [string]$CommandId
+    $matches = @(
+        foreach ($control in $Dialog.FindAll(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($control.Current.ControlType -eq $button -and
+                $control.Current.ProcessId -eq $app.Id -and
+                $control.Current.AutomationId -ceq $automationId -and
+                $control.Current.IsEnabled -and -not $control.Current.IsOffscreen) { $control }
+        }
+    )
+    if ($matches.Count -gt 1) { throw "More than one enabled visible dialog button has AutomationId $automationId." }
+    if ($matches.Count -eq 1) {
+        $control = $matches[0]
+        $invoke = $null
+        if ($control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $invoke)) {
+            $info = [ordered]@{
+                commandId = $CommandId
+                automationId = $control.Current.AutomationId
+                name = $control.Current.Name
+                processId = $control.Current.ProcessId
+                nativeWindowHandle = $control.Current.NativeWindowHandle
+                mechanism = 'UI Automation InvokePattern'
+            }
+            $invoke.Invoke()
+            return $info
+        }
+    }
+
+    $dialogHandle = [IntPtr]([int]$Dialog.Current.NativeWindowHandle)
+    $buttonHandle = [OpenAICodexIssue160NativeWindow]::GetDialogItem($dialogHandle, $CommandId)
+    if ($buttonHandle -eq [IntPtr]::Zero -or
+        [OpenAICodexIssue160NativeWindow]::GetParent($buttonHandle) -ne $dialogHandle -or
+        [OpenAICodexIssue160NativeWindow]::GetWindowClassName($buttonHandle) -cne 'Button' -or
+        -not [OpenAICodexIssue160NativeWindow]::IsWindowVisible($buttonHandle) -or
+        -not [OpenAICodexIssue160NativeWindow]::IsWindowEnabled($buttonHandle) -or
+        [OpenAICodexIssue160NativeWindow]::GetWindowProcessId($buttonHandle) -ne [uint32]$app.Id) {
         return $null
     }
-    $invoke = $null
-    if (-not $control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $invoke)) {
-        return $null
+    $name = [OpenAICodexIssue160NativeWindow]::GetWindowCaption($buttonHandle)
+    [void][OpenAICodexIssue160NativeWindow]::SendButtonClick($buttonHandle)
+    return [ordered]@{
+        commandId = $CommandId
+        automationId = $automationId
+        name = $name
+        processId = $app.Id
+        nativeWindowHandle = $buttonHandle.ToInt64()
+        mechanism = 'GetDlgItem and BM_CLICK'
     }
-    return $control
 }
 function Wait-NativePickerClosed([int] $Handle, [string] $Expected) {
     [void](Wait-For {
@@ -156,6 +216,7 @@ function Record-NativePicker($Dialog, $InternalControl, [string] $Action) {
         windowHandle = $nativeHandle.ToInt64()
         title = $Dialog.Current.Name
         foregroundHandle = [OpenAICodexIssue160NativeWindow]::GetForegroundWindow().ToInt64()
+        buttons = @(Get-NativePickerButtonSnapshot $Dialog)
         internalControl = [ordered]@{
             type = $InternalControl.Current.ControlType.ProgrammaticName
             name = $InternalControl.Current.Name
@@ -186,16 +247,17 @@ function Select-NativeOutputFolder($Panel, $Save, [string] $Directory) {
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
 
     Set-Stage 'confirm-convert-native-folder-selection'
-    $select = Wait-For {
-        $current = Get-NativePickerDialog $dialogHandle
-        if ($current) {
-            $candidate = Get-NativePickerButton $current '^(Select Folder|Select|Open)$'
-            if ($candidate) { return $candidate }
-        }
-    } 'the enabled native Convert folder confirmation button'
     $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Convert folder dialog before selection'
     Confirm-NativePickerForeground $activeDialog
-    $select.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $selection = Wait-For {
+        $current = Get-NativePickerDialog $dialogHandle
+        if ($current) {
+            $candidate = Invoke-NativePickerCommand $current 1
+            if ($candidate) { return $candidate }
+        }
+    } 'the enabled visible native Convert IDOK button (command 1)' 8
+    $evidence.nativePickerObservations[$evidence.nativePickerObservations.Count - 1].actionButton = $selection
+    Save-Evidence
     Wait-NativePickerClosed $dialogHandle 'the native Convert folder dialog to close after selection'
 
     Set-Stage 'verify-convert-folder-selection'
@@ -221,16 +283,17 @@ function Cancel-NativeOutputFolder($Panel, $Save, [string] $ExpectedDirectory) {
     Record-NativePicker $dialog $internal 'cancel-folder'
 
     Set-Stage 'cancel-convert-native-folder-dialog'
-    $cancel = Wait-For {
-        $current = Get-NativePickerDialog $dialogHandle
-        if ($current) {
-            $candidate = Get-NativePickerButton $current '^Cancel$'
-            if ($candidate) { return $candidate }
-        }
-    } 'the enabled native Convert Cancel button' 8
     $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Convert folder dialog before cancel'
     Confirm-NativePickerForeground $activeDialog
-    $cancel.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $cancellation = Wait-For {
+        $current = Get-NativePickerDialog $dialogHandle
+        if ($current) {
+            $candidate = Invoke-NativePickerCommand $current 2
+            if ($candidate) { return $candidate }
+        }
+    } 'the enabled visible native Convert IDCANCEL button (command 2)' 8
+    $evidence.nativePickerObservations[$evidence.nativePickerObservations.Count - 1].actionButton = $cancellation
+    Save-Evidence
     Wait-NativePickerClosed $dialogHandle 'the native Convert folder dialog to close after cancel'
 
     Set-Stage 'verify-convert-folder-cancel-preserved-path'
@@ -280,16 +343,17 @@ function Select-NativeInputFile($Panel, [string] $InputPath) {
         $current = Get-NativePickerDialog $dialogHandle
         if ($null -eq $current) { throw }
         Confirm-NativePickerForeground $current
+        $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Convert file dialog before Open'
+        Confirm-NativePickerForeground $activeDialog
         $open = Wait-For {
             $active = Get-NativePickerDialog $dialogHandle
             if ($active) {
-                $candidate = Get-NativePickerButton $active '^(Open|Select)$'
+                $candidate = Invoke-NativePickerCommand $active 1
                 if ($candidate) { return $candidate }
             }
-        } 'the enabled native Convert Open button' 8
-        $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Convert file dialog before Open'
-        Confirm-NativePickerForeground $activeDialog
-        $open.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        } 'the enabled visible native Convert file IDOK button (command 1)' 8
+        $evidence.nativePickerObservations[$evidence.nativePickerObservations.Count - 1].actionButton = $open
+        Save-Evidence
         Wait-NativePickerClosed $dialogHandle 'the native Convert file dialog to close after Open'
     }
     Set-Stage 'verify-convert-native-file-selection'
@@ -312,6 +376,18 @@ public static class OpenAICodexIssue160NativeWindow {
     [DllImport("user32.dll")]
     public static extern bool IsWindowVisible(IntPtr handle);
     [DllImport("user32.dll")]
+    public static extern bool IsWindowEnabled(IntPtr handle);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetParent(IntPtr handle);
+    [DllImport("user32.dll", EntryPoint = "GetDlgItem")]
+    public static extern IntPtr GetDialogItem(IntPtr dialog, int itemId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetWindowTextW")]
+    private static extern int GetWindowTextNative(IntPtr handle, StringBuilder text, int maxCount);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessageNative(IntPtr handle, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool SetForegroundWindow(IntPtr handle);
@@ -319,6 +395,19 @@ public static class OpenAICodexIssue160NativeWindow {
         var name = new StringBuilder(256);
         GetClassNameNative(handle, name, name.Capacity);
         return name.ToString();
+    }
+    public static string GetWindowCaption(IntPtr handle) {
+        var text = new StringBuilder(512);
+        GetWindowTextNative(handle, text, text.Capacity);
+        return text.ToString();
+    }
+    public static uint GetWindowProcessId(IntPtr handle) {
+        uint processId;
+        GetWindowThreadProcessId(handle, out processId);
+        return processId;
+    }
+    public static void SendButtonClick(IntPtr handle) {
+        SendMessageNative(handle, 0x00F5, IntPtr.Zero, IntPtr.Zero);
     }
 }
 '@
