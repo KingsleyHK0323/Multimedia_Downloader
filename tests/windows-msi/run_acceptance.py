@@ -33,7 +33,17 @@ def install(root, report):
     msi = root / ASSET
     system = Path(os.environ["SystemRoot"]) / "System32"
     subprocess.run(  # noqa: S603 -- fixed public asset and System32 binary.
-        [system / "curl.exe", "-fsSL", "--retry", "2", "--max-time", "120", "-o", msi, URL],
+        [
+            system / "curl.exe",
+            "-fsSL",
+            "--retry",
+            "2",
+            "--max-time",
+            "120",
+            "-o",
+            msi,
+            URL,
+        ],
         check=True,
         timeout=180,
     )
@@ -45,14 +55,23 @@ def install(root, report):
     installed = root / "installed"
     report["stage"] = "install"
     result = subprocess.run(  # noqa: S603 -- installation follows digest verification.
-        [system / "msiexec.exe", "/i", msi, "/qn", "/norestart", f"INSTALLDIR={installed}"],
+        [
+            system / "msiexec.exe",
+            "/i",
+            msi,
+            "/qn",
+            "/norestart",
+            f"INSTALLDIR={installed}",
+        ],
         timeout=240,
     )
     report["msiexec_exit"] = result.returncode
     result.check_returncode()
     apps = list(installed.glob("*.exe"))
     if len(apps) != 1:
-        raise RuntimeError(f"Expected one installed GUI in INSTALLDIR, found {len(apps)}.")
+        raise RuntimeError(
+            f"Expected one installed GUI in INSTALLDIR, found {len(apps)}."
+        )
     return apps[0], installed / "engine_sidecar" / "ffmpeg.exe"
 
 
@@ -111,18 +130,38 @@ def serve_fixture(media, report):
 def check_download(root, evidence, report):
     report["desktop"] = inspect_desktop()
     if not report["desktop"]["interactive"]:
-        raise RuntimeError("Interactive Windows desktop unavailable: " + report["desktop"]["reason"])
+        raise RuntimeError(
+            "Interactive Windows desktop unavailable: " + report["desktop"]["reason"]
+        )
     report["stage"] = "fetch and verify MSI"
     app, ffmpeg = install(root, report)
     report["stage"] = "generate fixture"
     fixture = root / "fixture.mp4"
     subprocess.run(  # noqa: S603 -- FFmpeg is part of the verified MSI.
         [
-            ffmpeg, "-v", "error", "-nostdin",
-            "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100",
-            "-t", "8", "-c:v", "mpeg4", "-q:v", "3", "-c:a", "aac",
-            "-movflags", "+faststart", fixture,
+            ffmpeg,
+            "-v",
+            "error",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=24",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=44100",
+            "-t",
+            "8",
+            "-c:v",
+            "mpeg4",
+            "-q:v",
+            "3",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            fixture,
         ],
         check=True,
         timeout=60,
@@ -133,15 +172,32 @@ def check_download(root, evidence, report):
     output.mkdir()
     report["stage"] = "observe installed GUI"
     with serve_fixture(fixture.read_bytes(), report) as media_url:
-        powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        result = subprocess.run(  # noqa: S603 -- fixed UIA script and job-local arguments.
-            [
-                powershell, "-NoLogo", "-NoProfile", "-STA", "-File",
-                Path(__file__).with_name("observe-download.ps1").resolve(),
-                "-ExePath", app, "-ExpectedVersion", VERSION, "-MediaUrl", media_url,
-                "-OutputDirectory", output, "-EvidenceDirectory", evidence,
-            ],
-            timeout=345,
+        powershell = (
+            Path(os.environ["SystemRoot"])
+            / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        )
+        result = (
+            subprocess.run(  # noqa: S603 -- fixed UIA script and job-local arguments.
+                [
+                    powershell,
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-STA",
+                    "-File",
+                    Path(__file__).with_name("observe-download.ps1").resolve(),
+                    "-ExePath",
+                    app,
+                    "-ExpectedVersion",
+                    VERSION,
+                    "-MediaUrl",
+                    media_url,
+                    "-OutputDirectory",
+                    output,
+                    "-EvidenceDirectory",
+                    evidence,
+                ],
+                timeout=345,
+            )
         )
 
     report["gui_exit"] = result.returncode
@@ -158,7 +214,9 @@ def check_download(root, evidence, report):
     if not report["served_complete_response"] or report["received_credentials"]:
         raise RuntimeError("Expected a complete, credential-free loopback response.")
     if report.get("output_sha256") != report["fixture_sha256"]:
-        raise RuntimeError("The downloaded MP4 did not match the fixture byte for byte.")
+        raise RuntimeError(
+            "The downloaded MP4 did not match the fixture byte for byte."
+        )
 
 
 def inspect_desktop():
@@ -186,9 +244,19 @@ def inspect_desktop():
     def desktop_name(desktop):
         name = ctypes.create_unicode_buffer(256)
         needed = dword()
-        query = api(user, "GetUserObjectInformationW", boolean, handle, ctypes.c_int,
-                    ctypes.c_void_p, dword, pointer(dword))
-        require(query(desktop, 2, name, ctypes.sizeof(name), ctypes.byref(needed)))  # UOI_NAME
+        query = api(
+            user,
+            "GetUserObjectInformationW",
+            boolean,
+            handle,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            dword,
+            pointer(dword),
+        )
+        require(
+            query(desktop, 2, name, ctypes.sizeof(name), ctypes.byref(needed))
+        )  # UOI_NAME
         return name.value
 
     try:
@@ -199,13 +267,25 @@ def inspect_desktop():
             raise ValueError("Session 0 is reserved for services.")
         buffer = ctypes.c_void_p()
         size = dword()
-        state = api(wts, "WTSQuerySessionInformationW", boolean, handle, dword, ctypes.c_int,
-                    pointer(ctypes.c_void_p), pointer(dword))
-        require(state(None, session, 8, ctypes.byref(buffer), ctypes.byref(size)))  # WTSConnectState
+        state = api(
+            wts,
+            "WTSQuerySessionInformationW",
+            boolean,
+            handle,
+            dword,
+            ctypes.c_int,
+            pointer(ctypes.c_void_p),
+            pointer(dword),
+        )
+        require(
+            state(None, session, 8, ctypes.byref(buffer), ctypes.byref(size))
+        )  # WTSConnectState
         try:
             if size.value != ctypes.sizeof(dword):
                 raise ValueError("Unknown WTS connection-state result.")
-            result["connection_state"] = ctypes.cast(buffer, pointer(dword)).contents.value
+            result["connection_state"] = ctypes.cast(
+                buffer, pointer(dword)
+            ).contents.value
         finally:
             api(wts, "WTSFreeMemory", None, ctypes.c_void_p)(buffer)
         if result["connection_state"] != 0:  # WTSActive
@@ -217,13 +297,17 @@ def inspect_desktop():
         thread_id = api(kernel, "GetCurrentThreadId", dword)()
         desktop = require(api(user, "GetThreadDesktop", handle, dword)(thread_id))
         result["thread_desktop"] = desktop_name(desktop)
-        visible = require(api(user, "OpenInputDesktop", handle, dword, boolean, dword)(0, False, 1))
+        visible = require(
+            api(user, "OpenInputDesktop", handle, dword, boolean, dword)(0, False, 1)
+        )
         try:
             result["input_desktop"] = desktop_name(visible)
         finally:
             api(user, "CloseDesktop", boolean, handle)(visible)
         if result["input_desktop"].casefold() != result["thread_desktop"].casefold():
-            raise ValueError("The job is on a different desktop from the visible input desktop.")
+            raise ValueError(
+                "The job is on a different desktop from the visible input desktop."
+            )
         result["interactive"] = True
     except (OSError, ValueError) as error:
         result["reason"] = str(error)

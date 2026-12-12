@@ -33,9 +33,9 @@ from typing import Callable, Optional
 
 @dataclass(frozen=True)
 class Model:
-    slug: str          # OpenRouter model id
-    role: str          # role in the collaboration
-    context: int       # context window (tokens)
+    slug: str  # OpenRouter model id
+    role: str  # role in the collaboration
+    context: int  # context window (tokens)
 
 
 # OpenAI-Codex_ai_ui_check: default free models verified against the catalogue on 2026-12-02.
@@ -74,6 +74,7 @@ _MAX_ALTERNATES = 3
 # ─────────────────────────────────────────────────────────────────────────────
 #  Live catalogue
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 def _default_catalog_fetch() -> list[dict]:
     """Fetch the public model catalogue. Raises on any network/parse failure."""
@@ -129,10 +130,20 @@ def _family(slug: str) -> str:
 #: planner once resolved to `nvidia/...-content-safety:free`, whose replies are
 #: safety labels, not JSON plans.)
 _NON_CHAT_MARKERS = (
-    "content-safety", "guard", "moderation", "safety",
-    "embed", "rerank", "reranker",
-    "whisper", "tts", "stt", "transcribe",
-    "image", "vision-encoder", "diffusion",
+    "content-safety",
+    "guard",
+    "moderation",
+    "safety",
+    "embed",
+    "rerank",
+    "reranker",
+    "whisper",
+    "tts",
+    "stt",
+    "transcribe",
+    "image",
+    "vision-encoder",
+    "diffusion",
 )
 
 
@@ -192,9 +203,11 @@ def _rank_for(preferred: Model, candidates: list[Model]) -> list[Model]:
     fam = _family(preferred.slug)
     return sorted(
         candidates,
-        key=lambda m: (0 if _family(m.slug) == fam else 1,
-                       abs(m.context - preferred.context),
-                       m.slug),
+        key=lambda m: (
+            0 if _family(m.slug) == fam else 1,
+            abs(m.context - preferred.context),
+            m.slug,
+        ),
     )
 
 
@@ -207,6 +220,7 @@ class Roster:
     are then used as-is (fail open: a catalogue blip must not disable a feature
     that might well still work).
     """
+
     models: dict[str, Model]
     alternates: dict[str, list[Model]] = field(default_factory=dict)
     #: Human-readable notes about substitutions / verification failure.
@@ -263,7 +277,9 @@ def resolve_roster(
             raise ValueError("catalogue listed no free models")
     except Exception as e:
         # Fail open — see the docstring.
-        return _defaults_roster([f"could not verify AI model roster: {e}"], verified=False)
+        return _defaults_roster(
+            [f"could not verify AI model roster: {e}"], verified=False
+        )
 
     live = {m.slug for m in candidates}
     models: dict[str, Model] = {}
@@ -271,11 +287,14 @@ def resolve_roster(
     notes: list[str] = []
 
     for preferred in ROSTER:
-        ranked = _rank_for(preferred, [m for m in candidates if m.slug != preferred.slug])
+        ranked = _rank_for(
+            preferred, [m for m in candidates if m.slug != preferred.slug]
+        )
         if preferred.slug in live:
             models[preferred.role] = preferred
             alternates[preferred.role] = [
-                Model(m.slug, preferred.role, m.context) for m in ranked[:_MAX_ALTERNATES]
+                Model(m.slug, preferred.role, m.context)
+                for m in ranked[:_MAX_ALTERNATES]
             ]
             continue
         if ranked:
@@ -283,7 +302,7 @@ def resolve_roster(
             models[preferred.role] = Model(sub.slug, preferred.role, sub.context)
             alternates[preferred.role] = [
                 Model(m.slug, preferred.role, m.context)
-                for m in ranked[1:_MAX_ALTERNATES + 1]
+                for m in ranked[1 : _MAX_ALTERNATES + 1]
             ]
             notes.append(
                 f"{preferred.role}: {preferred.slug} is no longer available — "
@@ -292,8 +311,10 @@ def resolve_roster(
         else:
             models[preferred.role] = preferred
             alternates[preferred.role] = []
-            notes.append(f"{preferred.role}: {preferred.slug} looks unavailable and "
-                         "no free substitute was found")
+            notes.append(
+                f"{preferred.role}: {preferred.slug} looks unavailable and "
+                "no free substitute was found"
+            )
 
     roster = Roster(models=models, alternates=alternates, notes=notes, verified=True)
     if use_cache:

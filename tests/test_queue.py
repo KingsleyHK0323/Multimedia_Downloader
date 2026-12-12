@@ -271,9 +271,7 @@ class QueueSafetyTests(unittest.TestCase):
                     failures.append(error)
 
             worker = Thread(target=run_queue)
-            with patch(
-                "engine.converter.subprocess.Popen", side_effect=fake_popen
-            ):
+            with patch("engine.converter.subprocess.Popen", side_effect=fake_popen):
                 worker.start()
                 active = ready.wait(5)
                 try:

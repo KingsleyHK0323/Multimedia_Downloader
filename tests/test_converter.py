@@ -385,9 +385,9 @@ class ConvertOneTests(unittest.TestCase):
                 save_path=directory,
                 dst_fmt="mp4",
                 conflict_policy="overwrite",
-                job_update_cb=lambda job: converter.stop()
-                if job.status == "done"
-                else None,
+                job_update_cb=lambda job: (
+                    converter.stop() if job.status == "done" else None
+                ),
             )
             with patch(
                 "engine.converter.subprocess.Popen", side_effect=self._completed_success

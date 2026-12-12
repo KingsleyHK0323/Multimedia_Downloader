@@ -18,7 +18,6 @@ from engine.log_safety import redact_sensitive_urls
 from engine.downloader import _bilibili_url
 
 
-
 def _make_downloader(**cbs) -> Downloader:
     opts = DownloadOptions(save_path=".")
     return Downloader(opts, **cbs)
@@ -28,9 +27,10 @@ def _make_downloader(**cbs) -> Downloader:
 class DownloadPreflightTests(unittest.TestCase):
     def test_queue_and_batch_reject_low_space(self):
         dl = _make_downloader()
-        with patch("engine.downloader.shutil.disk_usage") as usage, patch.object(
-            dl, "download_one"
-        ) as transfer:
+        with (
+            patch("engine.downloader.shutil.disk_usage") as usage,
+            patch.object(dl, "download_one") as transfer,
+        ):
             usage.return_value.free = 1
             with self.assertRaises(ValueError):
                 dl.download_one_with_retry("mock")
@@ -41,9 +41,10 @@ class DownloadPreflightTests(unittest.TestCase):
     def test_prestart_stop_applies_only_to_first_batch(self):
         dl = _make_downloader()
         dl.stop()
-        with patch("engine.downloader.shutil.disk_usage") as usage, patch.object(
-            dl, "download_one"
-        ) as transfer:
+        with (
+            patch("engine.downloader.shutil.disk_usage") as usage,
+            patch.object(dl, "download_one") as transfer,
+        ):
             self.assertEqual(dl.download_batch(["first"]), [])
             usage.assert_not_called()
             transfer.assert_not_called()
@@ -215,6 +216,7 @@ class BilibiliChunkDownloadTests(unittest.TestCase):
             [10 * 1024 * 1024, 10 * 1024 * 1024],
         )
 
+
 class BatchSummaryTests(unittest.TestCase):
     """The batch-summary line must reflect what actually happened. Before this
     was fixed, a batch where every item 403'd still logged `log_all_done` at
@@ -266,11 +268,14 @@ class RetryTests(unittest.TestCase):
     def test_persistent_403_hints_at_outdated_downloader(self):
         log_cb = MagicMock()
         dl = _make_downloader(log_cb=log_cb)
-        with patch.object(
-            Downloader,
-            "download_one",
-            side_effect=RuntimeError("HTTP Error 403: Forbidden"),
-        ), patch("engine.downloader.time.sleep"):
+        with (
+            patch.object(
+                Downloader,
+                "download_one",
+                side_effect=RuntimeError("HTTP Error 403: Forbidden"),
+            ),
+            patch("engine.downloader.time.sleep"),
+        ):
             with self.assertRaises(RuntimeError):
                 dl._download_one_with_retry("u1", 1, 1)
         keys = [c.args[1] for c in log_cb.call_args_list]
@@ -280,11 +285,14 @@ class RetryTests(unittest.TestCase):
     def test_non_transient_error_is_not_retried_and_gives_no_hint(self):
         log_cb = MagicMock()
         dl = _make_downloader(log_cb=log_cb)
-        with patch.object(
-            Downloader,
-            "download_one",
-            side_effect=RuntimeError("no space left on device"),
-        ), patch("engine.downloader.time.sleep"):
+        with (
+            patch.object(
+                Downloader,
+                "download_one",
+                side_effect=RuntimeError("no space left on device"),
+            ),
+            patch("engine.downloader.time.sleep"),
+        ):
             with self.assertRaises(RuntimeError):
                 dl._download_one_with_retry("u1", 1, 1)
         keys = [c.args[1] for c in log_cb.call_args_list]
@@ -635,9 +643,7 @@ class IssueRegressionTests(unittest.TestCase):
                         )
                         self.assertTrue(ydl.options["noplaylist"])
 
-                    first_options, retry_options = [
-                        ydl.options for ydl in instances
-                    ]
+                    first_options, retry_options = [ydl.options for ydl in instances]
                     if label == "cookie file":
                         self.assertEqual(first_options["cookiefile"], cookie_file)
                         self.assertEqual(retry_options["cookiefile"], cookie_file)
