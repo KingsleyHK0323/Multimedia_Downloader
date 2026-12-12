@@ -1,6 +1,7 @@
 // OpenAI-Codex: execute the current TypeScript handlers across line endings.
 import { stripTypeScriptTypes } from "node:module";
 // OpenAI-Codex_app_ui: synthetic download-result contract checks.
+// OpenAI-Codex_Source_Code: initialize and exercise the native folder-picker guard.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
@@ -57,16 +58,19 @@ assert.match(source, /finally \{\s*(?:if \(isCurrentDownloadBatch\(batchToken\)\
 // Execute the actual start handler against fake stores and a synthetic transport.
 const startFunction = source.match(/async function start\(\) \{[\s\S]*?\r?\n  \}(?=\s*async function stop)/)?.[0];
 assert.ok(startFunction, "download start handler must exist");
-function harness(reply, reject = false) {
+function harness(reply, reject = false, pickingSaveFolder = false) {
   const state = { items: [], updates: 0, toasts: [], busy: false, active: null };
+  let startCalls = 0;
   const ctx = createContext({
     urlList: expected, $busy: false, $eventReady: true, formats: {}, validSavePath: true, validCookieFile: true,
+    pickingSaveFolder,
     downloadResultUnreliable: true, mode: "video", videoFmt: "mp4", audioFmt: "mp3", quality: "best",
     savePath: "/synthetic", browser: "none", cookieFile: "", bitrate: "192", stopping: false,
     downloadItems: { set: (items) => { state.items = items; }, update: (fn) => { state.updates++; state.items = fn(state.items); } },
     downloadMode: { set: () => {} }, busy: { set: (value) => { state.busy = value; } },
     activeOperation: { set: (value) => { state.active = value; } }, progress: { set: () => {} },
     api: { startDownload: async () => {
+      startCalls++;
       state.items = state.items.map((item) => ({ ...item, status: "done" }));
       if (reject) throw new Error("synthetic transport error");
       return reply;
@@ -80,7 +84,14 @@ function harness(reply, reject = false) {
     isCurrentDownloadBatch: () => true, isIdleDownloadBatch: () => true,
   });
   runInContext(`${stripTypeScriptTypes(startFunction)}\nthis.startDownload = start;`, ctx);
-  return { ctx, state };
+  return { ctx, state, startCalls: () => startCalls };
+}
+{
+  const { ctx, state, startCalls } = harness(null, false, true);
+  await ctx.startDownload();
+  assert.equal(startCalls(), 0, "active folder picker blocks a download request");
+  assert.equal(state.busy, false, "blocked download does not claim busy state");
+  assert.equal(state.active, null, "blocked download does not claim the operation");
 }
 for (const reply of [
   { results: [[expected[0], true, "synthetic error"]], summary: summary(1, 0, 2) },

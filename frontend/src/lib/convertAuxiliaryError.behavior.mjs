@@ -1,12 +1,13 @@
 // OpenAI-Codex_app_ui: synthetic conversion preview and stop error checks.
+// OpenAI-Codex_Source_Code: initialize and exercise the native folder-picker guard.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { PreviewGeneration, redactLog, safeAiErrorText } from "./operation.ts";
 
 const source = readFileSync(new URL("../tabs/ConvertTab.svelte", import.meta.url), "utf8");
-const preview = source.match(/async function previewConversion\(\) \{[\s\S]*?\n  \}(?=\n(?:\n)?  async function start)/)?.[0];
-const stop = source.match(/async function stop\(\) \{[\s\S]*?\n  \}(?=\n\n  const inputCls)/)?.[0];
+const preview = source.match(/async function previewConversion\(\) \{[\s\S]*?\r?\n  \}(?=\r?\n(?:\r?\n)?  async function start)/)?.[0];
+const stop = source.match(/async function stop\(\) \{[\s\S]*?\r?\n  \}(?=\r?\n\r?\n  const inputCls)/)?.[0];
 assert.ok(preview && stop, "the real conversion preview and stop handlers must exist");
 let checks = 0;
 function equal(actual, expected, message) { assert.deepEqual(actual, expected, message); checks++; }
@@ -21,7 +22,7 @@ const result = { jobs: [{
   batch_duplicate: false, source_matches: "no",
 }] };
 function harness({ previewCall = async () => result, stopCall = async () => ({ stopping: true }),
-                   scrub = redactLog, failToast = false } = {}) {
+                   scrub = redactLog, failToast = false, pickingSaveFolder = false } = {}) {
   const generation = new PreviewGeneration();
   const state = { notices: [], busy: true };
   state.busy = false; // OpenAI-Codex_app_ui: preview begins with an idle store.
@@ -31,7 +32,7 @@ function harness({ previewCall = async () => result, stopCall = async () => ({ s
     busy: { set: (value) => { state.busy = value; context.$busy = value; } }, // OpenAI-Codex_app_ui
     redactLog: scrub, safeAiErrorText,
     previewGeneration: generation, previewKey: "synthetic-key", previewing: false, preview: null,
-    uploading: false, entries: [{ path: "synthetic-input" }], $busy: false,
+    uploading: false, pickingSaveFolder, entries: [{ path: "synthetic-input" }], $busy: false,
     formats: {}, validSavePath: true, dstFmt: "mp4", savePath: "/synthetic",
     conflictPolicy: "rename", stopping: false, $activeOperation: "convert",
     tr: (key) => key,
@@ -50,6 +51,14 @@ function harness({ previewCall = async () => result, stopCall = async () => ({ s
   equal(h.context.preview, result, "valid preview is retained");
   equal(h.context.previewing, false, "preview success clears loading");
   equal(h.state.notices, [], "preview success has no error notice");
+}
+{
+  let calls = 0;
+  const h = harness({ pickingSaveFolder: true, previewCall: async () => { calls++; return result; } });
+  await h.context.previewConversion();
+  equal(calls, 0, "active folder picker blocks conversion preview");
+  equal(h.context.preview, null, "blocked preview does not retain a result");
+  equal(h.context.previewing, false, "blocked preview does not claim loading");
 }
 {
   const h = harness();
