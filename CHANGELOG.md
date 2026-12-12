@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+### [4.3.27] — 2026-12-12
+
 - Check that FFmpeg can start on Termux and document the one-time CLI setup and same-revision Web UI build. (OpenAI-Codex_ai_ui_check)
 
 - Verify npm publication with complete, workflow-scoped CI and Python matrix results for the exact `Source_Code` commit. (OpenAI-Codex_Source_Code)
