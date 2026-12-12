@@ -117,8 +117,8 @@
         'WCAG 2.2 Level AA is the project’s design target, not a claim of conformance or certification. The site has not had a complete independent accessibility audit or screen-reader evaluation. The page includes semantic landmarks, visible keyboard focus, a skip link, language updates, and reduced-motion support; browser and assistive-technology combinations still need further evaluation.',
         'Report an accessibility issue through public',
         'GitHub Issues',
-        '. Do not include personal or sensitive information in a public issue. This site does not provide a separate private accessibility contact channel.',
         'WCAG 2.2 Recommendation',
+        '. Do not include personal or sensitive information in a public issue. This site does not provide a separate private accessibility contact channel.',
       ],
     },
     'zh-TW': {
@@ -164,8 +164,8 @@
         '本專案以 WCAG 2.2 AA 作為設計目標，並非宣稱已符合標準或取得認證。本網站尚未接受完整的獨立無障礙稽核或螢幕閱讀器評估。頁面包含語意化區域、可見鍵盤焦點、跳至主要內容連結、語言更新及減少動態效果支援；不同瀏覽器與輔助科技組合仍需進一步驗證。',
         '請透過公開的',
         'GitHub Issues',
-        '回報無障礙問題。請勿在公開議題中提供個人或敏感資料。本網站沒有獨立的私密無障礙聯絡管道。',
         'WCAG 2.2 建議標準',
+        '回報無障礙問題。請勿在公開議題中提供個人或敏感資料。本網站沒有獨立的私密無障礙聯絡管道。',
       ],
     },
     'zh-CN': {
@@ -211,8 +211,8 @@
         '本项目以 WCAG 2.2 AA 作为设计目标，并非宣称已符合标准或取得认证。本网站尚未接受完整的独立无障碍审核或屏幕阅读器评估。页面包含语义区域、可见键盘焦点、跳转至主要内容链接、语言更新及减少动态效果支持；不同浏览器与辅助技术组合仍需进一步验证。',
         '请通过公开的',
         'GitHub Issues',
-        '报告无障碍问题。请勿在公开议题中提供个人或敏感数据。本网站没有独立的私密无障碍联系渠道。',
         'WCAG 2.2 建议标准',
+        '报告无障碍问题。请勿在公开议题中提供个人或敏感数据。本网站没有独立的私密无障碍联系渠道。',
       ],
     },
   } as const;

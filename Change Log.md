@@ -6,6 +6,7 @@
 - Clarified GitHub Pages hosting data, the absence of site-authored cookies and browser storage, and the distinction between the project licenses and third-party materials.
 - Added a keyboard skip link, corrected the demo mode controls to use toggle-button semantics, and preserved the existing visible focus and reduced-motion support. (OpenAI-Codex_Website)
 - Ignored local website acceptance output under Resource/acceptance/ so build artifacts are not included in source uploads. (OpenAI-Codex_Website)
+- Corrected the WCAG recommendation link label and separated the GitHub Issues guidance in all three locales after live-site review. (OpenAI-Codex_Website)
 
 ## 2026-12-02
 
