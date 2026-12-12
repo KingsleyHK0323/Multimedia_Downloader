@@ -2,12 +2,13 @@
   import { Square, Link2, Clock, Loader2, CheckCircle2, XCircle } from "lucide-svelte";
   import Card from "../components/Card.svelte";
   import ProgressBar from "../components/ProgressBar.svelte";
-  import { api, IS_TAURI, IS_WEB, IS_MOCK, type Formats, type PlaylistPreview } from "../api";
+  import { api, selectOutputFolder, IS_TAURI, IS_WEB, IS_MOCK, type Formats, type PlaylistPreview } from "../api";
   import { t, progress, busy, activeOperation, eventReady, downloadItems, downloadMode } from "../store";
   import { toast } from "../lib/toast";
   import { operationOutcome, redactLog, isAbsoluteNativePath } from "../lib/operation";
   import { safeAiErrorText } from "../lib/operation"; // OpenAI-Codex_app_ui
   import { isValidDownloadResult } from "../lib/downloadResult";
+  import { resolveFolderSelection } from "../lib/folderSelection";
   import { beginDownloadBatch, activateDownloadBatch, setDownloadBatchPhase, isCurrentDownloadBatch,
     isIdleDownloadBatch, canDisplayDownloadBatch, downloadBatchUnknown, downloadBatchToken, downloadTerminalSummary } from "../store";
 
@@ -28,6 +29,7 @@
   // OpenAI-Codex_app_ui: pass the chosen bitrate and report terminal results.
   let bitrate = $state("192");
   let savePath = $state("");
+  let pickingSaveFolder = $state(false);
   let browser = $state("none");
   let cookieFile = $state("");
   let stopping = $state(false);
@@ -54,6 +56,27 @@
   let playlistPreviewRequestId = 0;
   let observedPlaylistPreviewInputKey = "";
   let observedDownloadBatch: object | null = null;
+
+  // OpenAI-Codex_Source_Code: use the real native folder chooser on desktop.
+  async function chooseSaveFolder() {
+    if (!IS_TAURI || pickingSaveFolder || $busy) return;
+    pickingSaveFolder = true;
+    try {
+      const selectedPath = await selectOutputFolder();
+      if (selectedPath === null || $busy) return;
+      if (!isAbsoluteNativePath(selectedPath)) {
+        toast(tr("local_output_pick_invalid"), "err");
+        return;
+      }
+      const selection = resolveFolderSelection(savePath, selectedPath);
+      if (selection.changed) savePath = selection.path;
+    } catch {
+      toast(tr("local_output_pick_error"), "err");
+    } finally {
+      pickingSaveFolder = false;
+    }
+  }
+
   $effect(() => {
     const token = downloadBatchToken($downloadItems, mode);
     if (token && token !== observedDownloadBatch) {
@@ -149,6 +172,7 @@
   }
 
   async function start() {
+    if (pickingSaveFolder) return;
     const playlistPreviewForRun = typeof activePlaylistPreview === "undefined" ? null : activePlaylistPreview;
     const selectedEntries = playlistPreviewForRun && typeof selectedPlaylistEntries !== "undefined"
       ? [...selectedPlaylistEntries]
@@ -376,11 +400,21 @@
           </select>
         </label>
       {/if}
-      <label>
-        <span class={labelCls}>{tr("sec_save")}</span>
-        <input class={inputCls} bind:value={savePath} placeholder={tr(IS_WEB ? "web_output_placeholder" : "local_output_placeholder")} aria-describedby={`download-save-hint-${mode}`} />
-        <span id={`download-save-hint-${mode}`} class="mt-1 block break-words text-xs text-zinc-600 dark:text-zinc-400">{tr(IS_WEB ? "web_output_hint" : "local_output_hint")}</span>
-      </label>
+      <div>
+        <label class={labelCls} for={`download-save-location-${mode}`}>{tr("sec_save")}</label>
+        {#if IS_TAURI}
+          <div class="flex flex-col gap-2">
+            <textarea id={`download-save-location-${mode}`} class={inputCls + " min-w-0 flex-1 resize-y whitespace-pre-wrap break-all font-mono text-[13px]"}
+                      rows="2" readonly aria-label={tr("sec_save")} value={savePath}
+                      placeholder={tr("local_output_unselected")} aria-describedby={`download-save-hint-${mode}`} />
+            <button type="button" class="min-h-11 self-start rounded-lg border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700"
+                    onclick={chooseSaveFolder} disabled={pickingSaveFolder || $busy}>{tr("btn_choose_folder")}</button>
+          </div>
+        {:else}
+          <input id={`download-save-location-${mode}`} class={inputCls} bind:value={savePath} placeholder={tr(IS_WEB ? "web_output_placeholder" : "local_output_placeholder")} aria-describedby={`download-save-hint-${mode}`} />
+        {/if}
+        <span id={`download-save-hint-${mode}`} class="mt-1 block break-words text-xs text-zinc-600 dark:text-zinc-400">{tr(IS_WEB ? "web_output_hint" : IS_TAURI ? "local_output_pick_hint" : "local_output_hint")}</span>
+      </div>
     </div>
   </Card>
 
@@ -431,7 +465,7 @@
       onclick={start}
       bind:this={startButton}
       aria-disabled={$busy || undefined}
-      disabled={!$busy && (!$eventReady || !formats || !validSavePath || !validCookieFile || urlsToDownload.length === 0 || playlistPreviewLoading)}
+      disabled={!$busy && (pickingSaveFolder || !$eventReady || !formats || !validSavePath || !validCookieFile || urlsToDownload.length === 0 || playlistPreviewLoading)}
     >
       <!-- OpenAI-Codex: use the dedicated download-action artwork. -->
       <img src="/icons/download-action.png" class="size-5" alt="" aria-hidden="true" />{tr("btn_start_download")}

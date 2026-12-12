@@ -2,12 +2,13 @@
   import { onMount } from "svelte";
   import { Play, Square, X, FileVideo } from "lucide-svelte";
   import Card from "../components/Card.svelte";
-  import { api, IS_TAURI, IS_WEB, type Formats, type ConvertJob, type ConversionPreview, type VideoEncoder } from "../api";
+  import { api, selectOutputFolder, IS_TAURI, IS_WEB, type Formats, type ConvertJob, type ConversionPreview, type VideoEncoder } from "../api";
   import { t, busy, activeOperation, eventReady } from "../store";
   import { toast } from "../lib/toast";
   import { operationOutcome, redactLog, isAbsoluteNativePath, PreviewGeneration } from "../lib/operation";
   import { safeAiErrorText } from "../lib/operation"; // OpenAI-Codex_app_ui
   import { isValidConversionResult } from "../lib/convertResult";
+  import { resolveFolderSelection } from "../lib/folderSelection";
   import { readUploadConfig, uploadFile, isValidUploadFile, UploadError, type UploadConfig, type UploadProgress } from "../lib/webUpload";
 
   let { formats, active }: { formats: Formats | null; active: boolean } = $props();
@@ -20,6 +21,7 @@
   // OpenAI-Codex_Fork_Source_Code: software remains the explicit default.
   let videoEncoder = $state<VideoEncoder>("software");
   let savePath = $state("");
+  let pickingSaveFolder = $state(false);
   let conflictPolicy = $state<"rename" | "skip" | "overwrite">("rename");
   let jobs = $state<ConvertJob[]>([]);
   // OpenAI-Codex_app_ui: keep unconfirmed results and safe diagnostics visible.
@@ -59,6 +61,29 @@
   function invalidatePreview() {
     previewGeneration.invalidate();
     preview = null;
+  }
+
+  // OpenAI-Codex_Source_Code: preserve the prior output folder on cancel or error.
+  async function chooseSaveFolder() {
+    if (!IS_TAURI || pickingSaveFolder || pickingFiles || $busy) return;
+    pickingSaveFolder = true;
+    try {
+      const selectedPath = await selectOutputFolder();
+      if (selectedPath === null || $busy) return;
+      if (!isAbsoluteNativePath(selectedPath)) {
+        toast(tr("local_output_pick_invalid"), "err");
+        return;
+      }
+      const selection = resolveFolderSelection(savePath, selectedPath);
+      if (selection.changed) {
+        savePath = selection.path;
+        invalidatePreview();
+      }
+    } catch {
+      toast(tr("local_output_pick_error"), "err");
+    } finally {
+      pickingSaveFolder = false;
+    }
   }
 
   $effect(() => {
@@ -183,7 +208,7 @@
 
   // OpenAI-Codex_ai_ui_check: native selection returns paths under the user's control.
   async function pickFiles() {
-    if (!IS_TAURI || pickingFiles || $busy) return;
+    if (!IS_TAURI || pickingFiles || pickingSaveFolder || $busy) return;
     pickingFiles = true;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
@@ -222,7 +247,7 @@
 
   async function previewConversion() {
     if (uploading) return;
-    if (previewing || entries.length === 0 || $busy || !formats || !validSavePath) return;
+    if (pickingSaveFolder || previewing || entries.length === 0 || $busy || !formats || !validSavePath) return;
     const key = previewKey;
     const generation = previewGeneration.capture();
     const files = entries.map((entry) => entry.path);
@@ -263,7 +288,7 @@
     // OpenAI-Codex_Fork_Source_Code: extracted mock callers remain software-only.
     const selectedVideoEncoder = typeof videoEncoder === "undefined" ? "software" : videoEncoder;
     const selectedEncoderAllowed = typeof encoderFormatSupported === "undefined" || encoderFormatSupported;
-    if (uploading) return;
+    if (uploading || pickingSaveFolder) return;
     if (entries.length === 0 || $busy || !$eventReady || !formats || !validSavePath || !selectedEncoderAllowed) return;
     const startedFiles = entries.map((entry) => entry.path);
     const overwriteConfirmed = conflictPolicy === "overwrite" && window.confirm(tr("conflict_overwrite_confirm"));
@@ -461,11 +486,21 @@
           <option value="overwrite">{tr("conflict_overwrite")}</option>
         </select>
       </label>
-      <label>
-        <span class={labelCls}>{tr("cv_output")}</span>
-        <input class={inputCls} bind:value={savePath} oninput={invalidatePreview} placeholder={tr(IS_WEB ? "web_output_placeholder" : "local_output_placeholder")} aria-describedby="convert-save-hint" />
-        <span id="convert-save-hint" class="mt-1 block break-words text-xs text-zinc-600 dark:text-zinc-400">{tr(IS_WEB ? "web_output_hint" : "local_output_hint")}</span>
-      </label>
+      <div>
+        <label class={labelCls} for="convert-save-location">{tr("cv_output")}</label>
+        {#if IS_TAURI}
+          <div class="flex flex-col gap-2">
+            <textarea id="convert-save-location" class={inputCls + " min-w-0 flex-1 resize-y whitespace-pre-wrap break-all font-mono text-[13px]"}
+                      rows="2" readonly aria-label={tr("cv_output")} value={savePath}
+                      placeholder={tr("local_output_unselected")} aria-describedby="convert-save-hint" />
+            <button type="button" class="min-h-11 self-start rounded-lg border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700"
+                    onclick={chooseSaveFolder} disabled={pickingSaveFolder || pickingFiles || $busy}>{tr("btn_choose_folder")}</button>
+          </div>
+        {:else}
+          <input id="convert-save-location" class={inputCls} bind:value={savePath} oninput={invalidatePreview} placeholder={tr(IS_WEB ? "web_output_placeholder" : "local_output_placeholder")} aria-describedby="convert-save-hint" />
+        {/if}
+        <span id="convert-save-hint" class="mt-1 block break-words text-xs text-zinc-600 dark:text-zinc-400">{tr(IS_WEB ? "web_output_hint" : IS_TAURI ? "local_output_pick_hint" : "local_output_hint")}</span>
+      </div>
     </div>
 
     <!-- Advanced ffmpeg params — UI shell; engine wiring TODO (documented) -->
@@ -482,14 +517,14 @@
       class="flex min-h-11 items-center justify-center rounded-xl border border-zinc-300 px-4 text-sm
              text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
       onclick={previewConversion}
-      disabled={uploading || previewing || $busy || !formats || !validSavePath || entries.length === 0}
+      disabled={uploading || pickingSaveFolder || previewing || $busy || !formats || !validSavePath || entries.length === 0}
     >{tr("preview_button")}</button>
     <button
       class="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-500
              text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-600
              active:scale-[0.99] disabled:opacity-50 sm:flex-none sm:px-6"
       onclick={start}
-      disabled={uploading || $busy || !$eventReady || !formats || !validSavePath || entries.length === 0 || !encoderFormatSupported}
+      disabled={uploading || pickingSaveFolder || $busy || !$eventReady || !formats || !validSavePath || entries.length === 0 || !encoderFormatSupported}
     >
       <Play class="size-4" aria-hidden="true" />{tr("btn_start_convert")}
     </button>
