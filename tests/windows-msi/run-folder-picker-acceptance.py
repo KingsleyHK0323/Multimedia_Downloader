@@ -50,11 +50,13 @@ def validate_workflow_context():
     run_id = required_env("WORKFLOW_RUN_ID", r"[1-9][0-9]*")
     run_attempt = required_env("WORKFLOW_RUN_ATTEMPT", r"[1-9][0-9]*")
     runner_temp = Path(required_env("RUNNER_TEMP", r".+")).resolve(strict=True)
-    artifact_root = Path(
-        required_env("MSI_ARTIFACT_DIRECTORY", r".+")
-    ).resolve(strict=True)
+    artifact_root = Path(required_env("MSI_ARTIFACT_DIRECTORY", r".+")).resolve(
+        strict=True
+    )
     if not artifact_root.is_relative_to(runner_temp):
-        raise RuntimeError("The build artifact directory must remain under RUNNER_TEMP.")
+        raise RuntimeError(
+            "The build artifact directory must remain under RUNNER_TEMP."
+        )
     return {
         "expected_app_version": version,
         "source_sha": source_sha,
@@ -125,7 +127,9 @@ def install_msi(msi, root, context, report):
         )
     ffmpeg = installed / "engine_sidecar" / "ffmpeg.exe"
     if not ffmpeg.is_file():
-        raise RuntimeError("The installed application does not contain its FFmpeg sidecar.")
+        raise RuntimeError(
+            "The installed application does not contain its FFmpeg sidecar."
+        )
     report["installed_executable"] = str(apps[0].relative_to(installed))
     report["ffmpeg_sidecar"] = str(ffmpeg.relative_to(installed))
     report["installed_app_version"] = context["expected_app_version"]
@@ -321,8 +325,13 @@ def run_download(app, media, output_directory, evidence_directory, context, repo
     }
     if observed.get("verdict") != "passed":
         raise RuntimeError("Download folder-picker GUI evidence did not pass.")
-    if observed.get("controls", {}).get("folderPickerCancellationPreservedPath") is not True:
-        raise RuntimeError("Download folder-picker cancellation did not preserve the path.")
+    if (
+        observed.get("controls", {}).get("folderPickerCancellationPreservedPath")
+        is not True
+    ):
+        raise RuntimeError(
+            "Download folder-picker cancellation did not preserve the path."
+        )
     if report["download_server"]["received_credentials"]:
         raise RuntimeError("The local fixture server received credentials.")
     if not report["download_server"]["served_complete_response"]:
@@ -347,7 +356,9 @@ def collect_convert_output_diagnostics(output_directory, expected_output, report
         return errors
 
     try:
-        files = sorted(output_directory.iterdir(), key=lambda item: item.name.casefold())
+        files = sorted(
+            output_directory.iterdir(), key=lambda item: item.name.casefold()
+        )
     except OSError as error:
         listing["read_error"] = f"{type(error).__name__}: {error}"
         errors.append("Could not list the Convert output directory.")
@@ -370,11 +381,7 @@ def collect_convert_output_diagnostics(output_directory, expected_output, report
                 "kind": (
                     "symlink"
                     if is_symlink
-                    else "file"
-                    if is_file
-                    else "directory"
-                    if is_directory
-                    else "other"
+                    else "file" if is_file else "directory" if is_directory else "other"
                 ),
                 "bytes": size,
             }
@@ -431,11 +438,15 @@ def collect_convert_output_diagnostics(output_directory, expected_output, report
     return errors
 
 
-def run_convert(app, conversion_input, output_directory, evidence_path, context, report):
+def run_convert(
+    app, conversion_input, output_directory, evidence_path, context, report
+):
     output_directory.mkdir()
     expected_output = output_directory / f"{conversion_input.stem}.mp4"
-    script = Path(__file__).with_name("observe-convert-folder-picker.ps1").resolve(
-        strict=True
+    script = (
+        Path(__file__)
+        .with_name("observe-convert-folder-picker.ps1")
+        .resolve(strict=True)
     )
     powershell = (
         Path(os.environ["SystemRoot"])
@@ -443,27 +454,29 @@ def run_convert(app, conversion_input, output_directory, evidence_path, context,
     )
     report["stage"] = "observe Convert folder selection and conversion"
     try:
-        result = subprocess.run(  # noqa: S603 -- fixed UIA script and local fixture paths.
-            [
-                powershell,
-                "-NoLogo",
-                "-NoProfile",
-                "-STA",
-                "-File",
-                script,
-                "-ExePath",
-                app,
-                "-ExpectedVersion",
-                context["expected_app_version"],
-                "-InputPath",
-                conversion_input,
-                "-OutputDirectory",
-                output_directory,
-                "-EvidencePath",
-                evidence_path,
-            ],
-            timeout=300,
-            check=False,
+        result = (
+            subprocess.run(  # noqa: S603 -- fixed UIA script and local fixture paths.
+                [
+                    powershell,
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-STA",
+                    "-File",
+                    script,
+                    "-ExePath",
+                    app,
+                    "-ExpectedVersion",
+                    context["expected_app_version"],
+                    "-InputPath",
+                    conversion_input,
+                    "-OutputDirectory",
+                    output_directory,
+                    "-EvidencePath",
+                    evidence_path,
+                ],
+                timeout=300,
+                check=False,
+            )
         )
     except subprocess.TimeoutExpired as error:
         result = None
@@ -477,7 +490,9 @@ def run_convert(app, conversion_input, output_directory, evidence_path, context,
         if isinstance(observed, dict):
             report["convert_gui"] = observed
         else:
-            report["convert_gui_evidence_error"] = "Convert GUI evidence was not a JSON object."
+            report["convert_gui_evidence_error"] = (
+                "Convert GUI evidence was not a JSON object."
+            )
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         report["convert_gui_evidence_error"] = f"{type(error).__name__}: {error}"
 
@@ -486,7 +501,9 @@ def run_convert(app, conversion_input, output_directory, evidence_path, context,
     )
     gui_errors = []
     if result is None:
-        gui_errors.append("Convert UI Automation exceeded its 300-second process timeout.")
+        gui_errors.append(
+            "Convert UI Automation exceeded its 300-second process timeout."
+        )
     elif result.returncode != 0:
         gui_errors.append(f"Convert UI Automation returned {result.returncode}.")
         if isinstance(observed, dict) and observed.get("error"):
@@ -520,15 +537,22 @@ def run_convert(app, conversion_input, output_directory, evidence_path, context,
             "Convert GUI evidence did not confirm the typed fixture path and second Add Files button."
         )
     if observed.get("convertStartEnabled") is not True:
-        raise RuntimeError("The Start Convert button was not enabled after adding the typed path.")
+        raise RuntimeError(
+            "The Start Convert button was not enabled after adding the typed path."
+        )
     if observed.get("completedStatus") != "Completed":
         raise RuntimeError("Convert GUI evidence did not record a Completed result.")
     if observed.get("folderPickerCancellationPreservedPath") is not True:
-        raise RuntimeError("Convert folder-picker cancellation did not preserve the path.")
-    if observed.get("selectedOutputDirectory", "").casefold() != str(
-        output_directory.resolve()
-    ).casefold():
-        raise RuntimeError("Convert GUI evidence did not record the selected output folder.")
+        raise RuntimeError(
+            "Convert folder-picker cancellation did not preserve the path."
+        )
+    if (
+        observed.get("selectedOutputDirectory", "").casefold()
+        != str(output_directory.resolve()).casefold()
+    ):
+        raise RuntimeError(
+            "Convert GUI evidence did not record the selected output folder."
+        )
 
 
 def main():
@@ -541,7 +565,9 @@ def main():
     if expected_artifact_root.is_symlink():
         raise RuntimeError("The downloaded artifact directory cannot be a symlink.")
     if context["artifact_root"] != expected_artifact_root.resolve(strict=True):
-        raise RuntimeError("The downloaded artifact path does not match this workflow run.")
+        raise RuntimeError(
+            "The downloaded artifact path does not match this workflow run."
+        )
     if root.is_symlink():
         raise RuntimeError("The workflow-run temporary directory cannot be a symlink.")
     unexpected = [
@@ -550,7 +576,9 @@ def main():
         if child.resolve() != context["artifact_root"]
     ]
     if unexpected:
-        raise RuntimeError(f"Unexpected files already exist in the run directory: {unexpected}.")
+        raise RuntimeError(
+            f"Unexpected files already exist in the run directory: {unexpected}."
+        )
     evidence = root / "evidence"
     evidence.mkdir()
     report = {
