@@ -1,4 +1,5 @@
 // OpenAI-Codex_Source_Code: protect the dedicated hosted MSI folder-picker acceptance path.
+// OpenAI-Codex_Source_Code: protect the trusted hosted MSI folder-picker acceptance invariants.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -69,6 +70,16 @@ assert.match(downloadObserver, /Invoke-NativePickerCommand \$current 2/);
 assert.match(downloadObserver, /actionButton = \$selection/);
 assert.match(downloadObserver, /actionButton = \$cancellation/);
 assert.match(downloadObserver, /automationId = \$control\.Current\.AutomationId/);
+assert.match(downloadObserver, /Confirm-NativePickerNavigation \$dialogHandle/);
+assert.match(downloadObserver, /Find-ByProperty \$window \$idProperty \$PanelId/);
+assert.match(downloadObserver, /Wait-ForSelectedPath 'panel-video' '\^Save Location\\b'/);
+assert.match(downloadObserver, /TrimEnd\(\[char\]13, \[char\]10\)/);
+assert.match(downloadObserver, /nativePathVerificationObservations/);
+assert.match(downloadObserver, /ConvertTo-Json -Depth 10/);
+assert.ok(
+  downloadObserver.indexOf("Set-Stage 'verify-download-native-folder-navigation'") <
+    downloadObserver.indexOf("Set-Stage 'confirm-download-native-folder-selection'"),
+);
 assert.doesNotMatch(downloadObserver, /\$dialog\.SetFocus\(\)|SendWait\('\{ESC\}'\)/);
 assert.match(convertObserver, /ControlTypeProperty/);
 assert.match(convertObserver, /Choose Folder/);
@@ -88,6 +99,18 @@ assert.match(convertObserver, /actionButton = \$selection/);
 assert.match(convertObserver, /actionButton = \$cancellation/);
 assert.match(convertObserver, /Select-NativeInputFile/);
 assert.match(convertObserver, /commit-convert-native-file-selection/);
+assert.match(convertObserver, /Confirm-NativePickerNavigation \$dialogHandle/);
+assert.match(convertObserver, /Find-ByProperty \$window \$idProperty \$PanelId/);
+assert.match(convertObserver, /Wait-ForSelectedPath 'panel-convert' '\^Output Location\$'/);
+assert.match(convertObserver, /TrimEnd\(\[char\]13, \[char\]10\)/);
+assert.match(convertObserver, /nativePathVerificationObservations/);
+assert.match(convertObserver, /ConvertTo-Json -Depth 10/);
+assert.ok(
+  convertObserver.indexOf("Set-Stage 'verify-convert-native-folder-navigation'") <
+    convertObserver.indexOf("Set-Stage 'confirm-convert-native-folder-selection'"),
+);
+assert.match(acceptance, /"Download"/);
+assert.match(acceptance, /"Convert"/);
 assert.doesNotMatch(convertObserver, /\$dialog\.SetFocus\(\)|SendWait\('\{ESC\}'\)|\$addButtons\[-1\]/);
 assert.match(convertObserver, /Start Convert/);
 assert.match(convertObserver, /completedStatus/);
@@ -107,5 +130,8 @@ assert.match(acceptance, /folderPickerCancellationPreservedPath/);
 assert.match(acceptance, /conversion-input\.avi/);
 assert.match(acceptance, /ffmpeg_decode/);
 assert.doesNotMatch(acceptance, /releases\/download|https?:\/\/(?!127\.0\.0\.1)/i);
+assert.match(acceptance, /for label, operation in attempts:/);
+assert.match(acceptance, /acceptance_failures/);
+assert.match(acceptance, /Folder-picker acceptance failed:/);
 
 console.log("Hosted Windows MSI folder-picker workflow invariants passed.");

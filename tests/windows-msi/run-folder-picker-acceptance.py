@@ -450,22 +450,43 @@ def main():
         app, ffmpeg = install_msi(msi, root, context, report)
         report["installed_root"] = str(app.parent)
         media, conversion_input = make_fixture(ffmpeg, root, report)
-        run_download(
-            app,
-            media,
-            root / "download-output",
-            evidence / "download",
-            context,
-            report,
+        acceptance_errors = []
+        # OpenAI-Codex_Source_Code: run both UI scenarios and fail the job if either one fails.
+        attempts = (
+            (
+                "Download",
+                lambda: run_download(
+                    app,
+                    media,
+                    root / "download-output",
+                    evidence / "download",
+                    context,
+                    report,
+                ),
+            ),
+            (
+                "Convert",
+                lambda: run_convert(
+                    app,
+                    conversion_input,
+                    root / "convert-output",
+                    evidence / "convert" / "gui.json",
+                    context,
+                    report,
+                ),
+            ),
         )
-        run_convert(
-            app,
-            conversion_input,
-            root / "convert-output",
-            evidence / "convert" / "gui.json",
-            context,
-            report,
-        )
+        for label, operation in attempts:
+            try:
+                operation()
+            except Exception as error:
+                detail = f"{label}: {type(error).__name__}: {error}"
+                acceptance_errors.append(detail)
+                report.setdefault("acceptance_failures", []).append(detail)
+                print(f"{label} folder-picker acceptance failed: {detail}", flush=True)
+        if acceptance_errors:
+            detail = "; ".join(acceptance_errors)
+            raise RuntimeError("Folder-picker acceptance failed: " + detail)
         report.update(verdict="passed", stage="complete")
     except Exception as error:
         report["error"] = f"{type(error).__name__}: {error}"

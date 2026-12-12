@@ -26,13 +26,14 @@ $evidence = [ordered]@{
     selectedOutputDirectory = $null
     folderPickerCancellationPreservedPath = $false
     nativePickerObservations = [Collections.Generic.List[object]]::new()
+    nativePathVerificationObservations = [Collections.Generic.List[object]]::new()
     completedStatus = $null
 }
 $app = $null
 $window = $null
 
 function Save-Evidence {
-    [IO.File]::WriteAllText($EvidencePath, ($evidence | ConvertTo-Json -Depth 6))
+    [IO.File]::WriteAllText($EvidencePath, ($evidence | ConvertTo-Json -Depth 10))
 }
 function Set-Stage([string] $Name) {
     $evidence.stage = $Name
@@ -151,6 +152,39 @@ function Get-NativePickerButtonSnapshot($Dialog) {
         }
     )
 }
+# OpenAI-Codex_Source_Code: capture native dialog location controls for post-Enter navigation proof.
+function Get-NativePickerControlSnapshot($Dialog) {
+    @(
+        foreach ($control in $Dialog.FindAll(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($control.Current.ProcessId -ne $app.Id) { continue }
+            $value = $null
+            $valuePattern = $null
+            if ($control.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref] $valuePattern)) {
+                try { $value = $valuePattern.Current.Value } catch { $value = '<unavailable>' }
+            }
+            $selected = $false
+            $selectionPattern = $null
+            if ($control.TryGetCurrentPattern(
+                    [System.Windows.Automation.SelectionItemPattern]::Pattern, [ref] $selectionPattern)) {
+                try { $selected = $selectionPattern.Current.IsSelected } catch { $selected = $false }
+            }
+            [ordered]@{
+                type = $control.Current.ControlType.ProgrammaticName
+                name = $control.Current.Name
+                automationId = $control.Current.AutomationId
+                value = $value
+                processId = $control.Current.ProcessId
+                nativeWindowHandle = $control.Current.NativeWindowHandle
+                visible = -not $control.Current.IsOffscreen
+                enabled = $control.Current.IsEnabled
+                keyboardFocusable = $control.Current.IsKeyboardFocusable
+                selected = $selected
+            }
+        }
+    )
+}
 function Invoke-NativePickerCommand($Dialog, [int] $CommandId) {
     $automationId = [string]$CommandId
     $matches = @(
@@ -225,8 +259,106 @@ function Record-NativePicker($Dialog, $InternalControl, [string] $Action) {
     })
     Save-Evidence
 }
+# OpenAI-Codex_Source_Code: tolerate transient empty WebView values and normalize only absolute paths.
+function Normalize-AccessiblePath([string] $Value) {
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $null }
+    $trimmed = $Value.TrimEnd([char]13, [char]10)
+    if ([string]::IsNullOrWhiteSpace($trimmed) -or -not [IO.Path]::IsPathRooted($trimmed)) { return $null }
+    try { return [IO.Path]::GetFullPath($trimmed) } catch { return $null }
+}
+function Confirm-NativePickerNavigation([int] $Handle, [string] $ExpectedPath) {
+    $expectedFullPath = [IO.Path]::GetFullPath($ExpectedPath)
+    $expectedLeaf = [IO.Path]::GetFileName($expectedFullPath)
+    $observation = $evidence.nativePickerObservations[$evidence.nativePickerObservations.Count - 1]
+    $navigation = [ordered]@{
+        expectedPath = $expectedFullPath
+        state = 'waiting-for-location'
+        matchedControl = $null
+        controls = @()
+    }
+    $observation.navigation = $navigation
+    Save-Evidence
+    [void](Wait-For {
+        $current = Get-NativePickerDialog $Handle
+        if ($null -eq $current) { return }
+        $snapshot = @(Get-NativePickerControlSnapshot $current)
+        $navigation.controls = $snapshot
+        foreach ($control in $snapshot) {
+            foreach ($candidatePath in @($control.value, $control.name)) {
+                $normalized = Normalize-AccessiblePath ([string]$candidatePath)
+                if ($normalized -and [string]::Equals(
+                        $normalized, $expectedFullPath, [StringComparison]::OrdinalIgnoreCase)) {
+                    $navigation.state = 'confirmed-by-full-path'
+                    $navigation.matchedControl = [ordered]@{
+                        type = $control.type
+                        name = $control.name
+                        automationId = $control.automationId
+                    }
+                    Save-Evidence
+                    return $true
+                }
+            }
+        }
+        $selectedLeaf = @($snapshot | Where-Object {
+            $_.selected -and $_.name -ceq $expectedLeaf -and
+            $_.type -in @('ControlType.ListItem', 'ControlType.TreeItem') -and $_.visible
+        })
+        if ($selectedLeaf.Count -eq 1) {
+            $navigation.state = 'confirmed-by-unique-selected-item'
+            $navigation.matchedControl = [ordered]@{
+                type = $selectedLeaf[0].type
+                name = $selectedLeaf[0].name
+                automationId = $selectedLeaf[0].automationId
+            }
+            Save-Evidence
+            return $true
+        }
+        $navigation.state = 'target-path-not-yet-observed'
+    } 'the native picker dialog to navigate to the requested path' 15)
+}
+function Wait-ForSelectedPath([string] $PanelId, [string] $Pattern, [string] $ExpectedPath, [string] $Expected) {
+    $expectedFullPath = [IO.Path]::GetFullPath($ExpectedPath)
+    $diagnostic = [ordered]@{
+        expectedPath = $expectedFullPath
+        observedRawValue = $null
+        observedNormalizedPath = $null
+        state = 'waiting-for-nonempty-absolute-path'
+        matched = $false
+    }
+    $evidence.nativePathVerificationObservations.Add($diagnostic)
+    [void](Wait-For {
+        $panel = Find-ByProperty $window $idProperty $PanelId
+        if ($null -eq $panel) { $diagnostic.state = 'path-panel-not-found'; return }
+        $current = Find-ByCaption $panel $edit $Pattern
+        if ($null -eq $current) { $diagnostic.state = 'path-control-not-found'; return }
+        $valuePattern = $null
+        if (-not $current.TryGetCurrentPattern(
+                [System.Windows.Automation.ValuePattern]::Pattern, [ref] $valuePattern)) {
+            $diagnostic.state = 'path-control-has-no-value-pattern'
+            return
+        }
+        $rawValue = $valuePattern.Current.Value
+        $diagnostic.observedRawValue = $rawValue
+        $normalizedPath = Normalize-AccessiblePath ([string]$rawValue)
+        if ($null -eq $normalizedPath) {
+            if ([string]::IsNullOrWhiteSpace([string]$rawValue)) { $diagnostic.state = 'empty' }
+            elseif (-not [IO.Path]::IsPathRooted(([string]$rawValue).TrimEnd([char]13, [char]10))) {
+                $diagnostic.state = 'non-absolute'
+            } else { $diagnostic.state = 'invalid-path' }
+            return
+        }
+        $diagnostic.observedNormalizedPath = $normalizedPath
+        if ([string]::Equals($normalizedPath, $expectedFullPath, [StringComparison]::OrdinalIgnoreCase)) {
+            $diagnostic.state = 'matched'
+            $diagnostic.matched = $true
+            Save-Evidence
+            return $true
+        }
+        $diagnostic.state = 'different-path'
+    } $Expected 15)
+}
 # OpenAI-Codex_Source_Code: commit the real native Convert folder selection after foreground checks.
-function Select-NativeOutputFolder($Panel, $Save, [string] $Directory) {
+function Select-NativeOutputFolder($Panel, [string] $Directory) {
     Set-Stage 'open-convert-folder-picker'
     $choose = Wait-For { Find-ByCaption $Panel $button '^Choose Folder$' } 'the Convert folder button'
     Show-Control $choose
@@ -246,6 +378,9 @@ function Select-NativeOutputFolder($Panel, $Save, [string] $Directory) {
     [Windows.Forms.SendKeys]::SendWait('^v')
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
 
+    Set-Stage 'verify-convert-native-folder-navigation'
+    Confirm-NativePickerNavigation $dialogHandle ([IO.Path]::GetFullPath($Directory))
+
     Set-Stage 'confirm-convert-native-folder-selection'
     $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Convert folder dialog before selection'
     Confirm-NativePickerForeground $activeDialog
@@ -261,14 +396,10 @@ function Select-NativeOutputFolder($Panel, $Save, [string] $Directory) {
     Wait-NativePickerClosed $dialogHandle 'the native Convert folder dialog to close after selection'
 
     Set-Stage 'verify-convert-folder-selection'
-    [void](Wait-For {
-        $value = $Save.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-        [string]::Equals([IO.Path]::GetFullPath($value), [IO.Path]::GetFullPath($Directory),
-            [StringComparison]::OrdinalIgnoreCase)
-    } 'the selected Convert output folder' 8)
+    Wait-ForSelectedPath 'panel-convert' '^Output Location$' $Directory 'the selected Convert output folder'
 }
 # OpenAI-Codex_Source_Code: confirm cancellation through the native Cancel button and preserve the path.
-function Cancel-NativeOutputFolder($Panel, $Save, [string] $ExpectedDirectory) {
+function Cancel-NativeOutputFolder($Panel, [string] $ExpectedDirectory) {
     Set-Stage 'open-convert-folder-picker-for-cancel'
     $choose = Wait-For { Find-ByCaption $Panel $button '^Choose Folder$' } 'the Convert folder button for cancel'
     Show-Control $choose
@@ -297,11 +428,7 @@ function Cancel-NativeOutputFolder($Panel, $Save, [string] $ExpectedDirectory) {
     Wait-NativePickerClosed $dialogHandle 'the native Convert folder dialog to close after cancel'
 
     Set-Stage 'verify-convert-folder-cancel-preserved-path'
-    [void](Wait-For {
-        $value = $Save.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
-        if ([string]::Equals([IO.Path]::GetFullPath($value), [IO.Path]::GetFullPath($ExpectedDirectory),
-                [StringComparison]::OrdinalIgnoreCase)) { return $true }
-    } 'the Convert output folder after cancellation' 8)
+    Wait-ForSelectedPath 'panel-convert' '^Output Location$' $ExpectedDirectory 'the Convert output folder after cancellation'
 }
 # OpenAI-Codex_Source_Code: select the synthetic AVI through the installed app's real native file dialog.
 function Select-NativeInputFile($Panel, [string] $InputPath) {
@@ -343,6 +470,8 @@ function Select-NativeInputFile($Panel, [string] $InputPath) {
         $current = Get-NativePickerDialog $dialogHandle
         if ($null -eq $current) { throw }
         Confirm-NativePickerForeground $current
+        Set-Stage 'verify-convert-native-file-navigation-before-open'
+        Confirm-NativePickerNavigation $dialogHandle ([IO.Path]::GetFullPath($InputPath))
         $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Convert file dialog before Open'
         Confirm-NativePickerForeground $activeDialog
         $open = Wait-For {
@@ -465,10 +594,10 @@ public static class OpenAICodexIssue160NativeWindow {
         -not $valuePattern.Current.IsReadOnly) {
         throw 'The Convert output location is not the expected read-only folder-picker control.'
     }
-    Select-NativeOutputFolder $panel $save ([IO.Path]::GetFullPath($OutputDirectory))
+    Select-NativeOutputFolder $panel ([IO.Path]::GetFullPath($OutputDirectory))
     $evidence.selectedOutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
     Save-Evidence
-    Cancel-NativeOutputFolder $panel $save ([IO.Path]::GetFullPath($OutputDirectory))
+    Cancel-NativeOutputFolder $panel ([IO.Path]::GetFullPath($OutputDirectory))
     $evidence.folderPickerCancellationPreservedPath = $true
 
     Set-Stage 'start-conversion'
