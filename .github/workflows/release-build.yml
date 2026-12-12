@@ -252,6 +252,7 @@ jobs:
         uses: tauri-apps/tauri-action@v1
 
       # OpenAI-Codex_format_architecture: stage build output as data; no release token here.
+      # OpenAI-Codex_Source_Code: include the product AppImage without bundling linuxdeploy helper images.
       - name: Stage release artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: stage
@@ -260,7 +261,7 @@ jobs:
           path: |
             src-tauri/target/release/bundle/**/*.deb
             src-tauri/target/release/bundle/**/*.rpm
-            src-tauri/target/release/bundle/**/*.AppImage
+            src-tauri/target/release/bundle/appimage/Multimedia Downloader_*.AppImage
             src-tauri/target/release/bundle/**/*.dmg
             src-tauri/target/release/bundle/**/*.msi
             src-tauri/target/release/bundle/**/*-setup.exe
