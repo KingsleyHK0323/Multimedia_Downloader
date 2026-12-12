@@ -138,8 +138,8 @@ jobs:
             exit 1
           fi
           # END PATCH_RELEASE_BOT_GUARD
-      - if: github.event_name == 'workflow_dispatch' || steps.resolve.outputs.pr_number != ''
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        if: github.event_name == 'workflow_dispatch' || steps.resolve.outputs.pr_number != ''
         with:
           ref: Source_Code
           fetch-depth: 0
