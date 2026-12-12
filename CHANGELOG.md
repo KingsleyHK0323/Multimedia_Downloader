@@ -32,6 +32,11 @@
 - Terminate active FFmpeg conversions on Stop, discard partial output, preserve
   existing destinations, and report completed work accurately. (OpenAI-Codex)
 
+<!-- OpenAI-Codex_resolve156 -->
+- Extend the Windows MSI acceptance check to observe native Convert file selection, cancellation, and return to the app. (OpenAI-Codex)
+
+- Add a hosted NVDA speech-pipeline check for download milestones, keyboard focus and terminal announcements. (OpenAI-Codex)
+
 - Publish v4.3.26 with the title `v4.3.26 Public Beta` and mark it Latest after the stable release checks pass. (OpenAI-Codex)
 
 - Add a hosted Windows GUI acceptance check for the v4.3.25 MSI using a local media fixture. (OpenAI-Codex)

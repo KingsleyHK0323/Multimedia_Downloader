@@ -4,8 +4,10 @@
 param(
     [Parameter(Mandatory)] [string] $ExePath,
     [Parameter(Mandatory)] [version] $ExpectedVersion,
-    [Parameter(Mandatory)] [uri] $MediaUrl,
-    [Parameter(Mandatory)] [string] $OutputDirectory,
+    [Parameter(Mandatory, ParameterSetName='Download')] [uri] $MediaUrl,
+    [Parameter(Mandatory, ParameterSetName='Download')] [string] $OutputDirectory,
+    [Parameter(Mandatory, ParameterSetName='Picker')] [string] $FirstFile,
+    [Parameter(Mandatory, ParameterSetName='Picker')] [string] $SecondFile,
     [Parameter(Mandatory)] [string] $EvidenceDirectory
 )
 
@@ -14,13 +16,15 @@ Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw 'The MSI GUI acceptance check requires a GitHub-hosted Windows job.'
 }
-if ($MediaUrl.Scheme -cne 'http' -or $MediaUrl.Host -cne '127.0.0.1' -or
-    $MediaUrl.PathAndQuery -cne '/fixture.mp4' -or $MediaUrl.UserInfo -or $MediaUrl.Fragment) {
+$picker = $PSCmdlet.ParameterSetName -eq 'Picker'
+if (-not $picker -and ($MediaUrl.Scheme -cne 'http' -or $MediaUrl.Host -cne '127.0.0.1' -or
+    $MediaUrl.PathAndQuery -cne '/fixture.mp4' -or $MediaUrl.UserInfo -or $MediaUrl.Fragment)) {
     throw 'Expected the controlled MP4 fixture on IPv4 loopback.'
 }
 
 [void][IO.Directory]::CreateDirectory($EvidenceDirectory)
 $evidencePath = Join-Path $EvidenceDirectory 'gui.json'
+if ($picker) { $evidencePath = Join-Path $EvidenceDirectory 'picker-gui.json' }
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $samples = [Collections.Generic.List[object]]::new()
 $evidence = [ordered]@{
@@ -101,6 +105,209 @@ function Set-Input($Element, [string] $Text) {
         $value.Current.Value.TrimEnd([char]13, [char]10) -ceq $Text
     } ("the fixture value in " + $Element.Current.Name) 8)
 }
+# OpenAI-Codex: address only the tested app and its foreground Win32 file dialog.
+function Invoke-DialogButton($Dialog,$Element,[int] $Id) {
+    $hwnd=[IntPtr]$Dialog.Current.NativeWindowHandle
+    $button=[IntPtr]$Element.Current.NativeWindowHandle
+    if ([PickerWindow]::GetForegroundWindow() -ne $hwnd -or $button -eq [IntPtr]::Zero -or
+        [PickerWindow]::GetDlgItem($hwnd,$Id) -ne $button -or $Element.Current.ClassName -cne 'Button' -or
+        !$Element.Current.IsEnabled -or ![PickerWindow]::PostMessage($button,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)) {
+        throw 'Could not activate the verified native dialog button.'
+    }
+}
+function Get-PickerButton($Panel) {
+    # Two buttons have the same accessible name. The native picker precedes the
+    # labelled path editor; the button that adds typed paths follows the editor.
+    $byType = [System.Windows.Automation.OrCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new($typeProperty, $buttonType),
+        [System.Windows.Automation.PropertyCondition]::new($typeProperty, $edit))
+    $controls = @($Panel.FindAll([System.Windows.Automation.TreeScope]::Descendants, $byType) |
+        Where-Object { $_.Current.Name -match '^(?:\+\s*Add Files|Input file paths)$' })
+    if ($controls.Count -eq 3 -and $controls[0].Current.ControlType -eq $buttonType -and
+        $controls[1].Current.ControlType -eq $edit -and $controls[2].Current.ControlType -eq $buttonType) {
+        return $controls[0]
+    }
+}
+function Read-PickerQueue($Panel,[string[]] $Files) {
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        $typeProperty, [System.Windows.Automation.ControlType]::ListItem)
+    foreach ($row in $Panel.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+        # WebView2 may expose an inline span only in the containing document's
+        # text range. Bind that range to this row and require its exact path.
+        $remove = Find-ByCaption $row $buttonType 'Remove Selected$'
+        if ($remove) {
+            $text = Find-ByProperty $row $typeProperty ([System.Windows.Automation.ControlType]::Text)
+            $values = @($row.Current.Name)
+            if ($text) { $values += $text.Current.Name }
+            $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+            for ($node=$row; $node; $node=$walker.GetParent($node)) {
+                $pattern=$null
+                if ($node.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern,[ref]$pattern)) {
+                    $range=$null
+                    try {
+                        $range=if ([System.Windows.Automation.Automation]::Compare($node,$row)) {
+                            $pattern.DocumentRange
+                        } else { $pattern.RangeFromChild($row) }
+                    } catch [ArgumentException] { } catch [InvalidOperationException] { }
+                    if ($range) { $values += $range.GetText(2048); break }
+                }
+                if ($node.Current.NativeWindowHandle -eq $window.Current.NativeWindowHandle) { break }
+            }
+            $paths = @(foreach ($file in $Files) {
+                $exact = '(?:^|[\s\u2022\uFFFC])(' + [regex]::Escape($file) + ')(?=$|[\s\uFFFC])'
+                foreach ($value in $values) { if ($value -match $exact) { $Matches[1]; break } }
+            })
+            if ($paths.Count -ne 1) {
+                $evidence.rowObservation=@{valueLengths=@($values | ForEach-Object { ([string]$_).Length })
+                    fixtureNames=@($Files | ForEach-Object {
+                        $name=[IO.Path]::GetFileName($_)
+                        if (($values -join ' ') -like "*$name*") { $name }
+                    })}
+                throw 'Could not identify exactly one fixture path within the Convert queue row.'
+            }
+            $paths[0]
+        }
+    }
+}
+function Test-PickerQueue([string[]] $Queue, [string[]] $Files) {
+    return ($Queue.Count -eq 2 -and $Files.Count -eq 2 -and $Files[0] -ne $Files[1] -and
+        $Queue -contains $Files[0] -and $Queue -contains $Files[1])
+}
+function Find-DialogButton($Dialog, [int] $Id) {
+    # Open can be a Win32 split button. Resolve the standard dialog ID
+    # independently of how UIA classifies the button's primary action.
+    $parent = [IntPtr]$Dialog.Current.NativeWindowHandle
+    $child = [PickerWindow]::GetDlgItem($parent, $Id)
+    $caption = if ($Id -eq 1) { '^&?Open$' } else { '^&?Cancel$' }
+    if ($child -ne [IntPtr]::Zero) {
+        $control = [System.Windows.Automation.AutomationElement]::FromHandle($child)
+        if ($control.Current.Name -match $caption) { return $control }
+    }
+    foreach ($type in @($buttonType, [System.Windows.Automation.ControlType]::SplitButton)) {
+        $control = Find-ByCaption $Dialog $type $caption
+        if ($control) { return $control }
+    }
+}
+function Test-InDialog($Control, $Dialog) {
+    $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+    for ($node = $Control; $null -ne $node; $node = $walker.GetParent($node)) {
+        if ([System.Windows.Automation.Automation]::Compare($node, $Dialog)) { return $true }
+        $hwnd = [IntPtr]$node.Current.NativeWindowHandle
+        $dialogHwnd = [IntPtr]$Dialog.Current.NativeWindowHandle
+        if ($hwnd -ne [IntPtr]::Zero -and ($hwnd -eq $dialogHwnd -or [PickerWindow]::IsChild($dialogHwnd,$hwnd))) { return $true }
+        if ($hwnd -ne [IntPtr]::Zero) { return $false }
+    }
+    return $false
+}
+function Describe-DialogControl($Control) {
+    $info=$Control.Current
+    [ordered]@{type=$info.ControlType.ProgrammaticName; id=$info.AutomationId; class=$info.ClassName
+        focused=$info.HasKeyboardFocus; enabled=$info.IsEnabled
+        name=$(if($info.Name -in @('Open','Cancel','File name:','Address','File name')){$info.Name})}
+}
+function Test-NativePicker {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class PickerWindow {
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr handle);
+    [DllImport("user32.dll")] public static extern bool IsChild(IntPtr parent, IntPtr child);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr size, StringBuilder text);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+}
+'@
+    $mainHandle = $app.MainWindowHandle
+    $evidence.mainWindowHandle = $mainHandle.ToInt64()
+    $buttonType = [System.Windows.Automation.ControlType]::Button
+    $expectedFiles = @($FirstFile, $SecondFile)
+    Set-Stage 'open-convert'
+    $tab = Wait-For {
+        $condition = [System.Windows.Automation.PropertyCondition]::new(
+            $typeProperty, [System.Windows.Automation.ControlType]::TabItem)
+        foreach ($item in $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+            if ($item.Current.Name -match 'Convert\s*$' -and -not $item.Current.IsOffscreen) { return $item }
+        }
+    } 'the visible Convert tab'
+    $tab.SetFocus()
+    [void](Wait-For { $tab.Current.HasKeyboardFocus } 'Convert tab focus' 8)
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    $panel = Wait-For { Find-ByProperty $window $idProperty 'panel-convert' } 'the Convert panel'
+    $add = Wait-For { Get-PickerButton $panel } 'the native Add Files button'
+    $evidence.controls.nativeAdd = Describe-Control $add
+    $evidence.initialQueue = @(Read-PickerQueue $panel $expectedFiles)
+    if ($evidence.initialQueue.Count) { throw 'Expected an empty Convert queue.' }
+    $evidence.rounds = [ordered]@{}
+    foreach ($action in @('select', 'cancel')) {
+        Set-Stage "open-dialog-$action"
+        Show-Control $add
+        $add.SetFocus()
+        [void](Wait-For { $add.Current.HasKeyboardFocus } 'focus on native Add Files' 8)
+        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        $dialog = Wait-For {
+            $handle = [PickerWindow]::GetForegroundWindow()
+            if ($handle -eq [IntPtr]::Zero -or $handle -eq $mainHandle) { return }
+            $native = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+            if ($native.Current.ProcessId -eq $app.Id -and $native.Current.ClassName -ceq '#32770') { return $native }
+        } 'the foreground file dialog in the installed app process' 15
+        $handle = [IntPtr]$dialog.Current.NativeWindowHandle
+        $round = [ordered]@{ dialog = Describe-Control $dialog; hwnd = $handle.ToInt64()
+            processId = $dialog.Current.ProcessId; class = $dialog.Current.ClassName; openedMs = $clock.ElapsedMilliseconds }
+        $evidence.rounds[$action] = $round
+        Set-Stage "native-$action"
+        if ($action -eq 'select') {
+            $open = Wait-For { Find-DialogButton $dialog '1' } 'the standard Open button'
+            $round.openButton = Describe-Control $open
+            # The hosted dialog exposes the focused filename Edit as a Pane.
+            # Accept only its verified native HWND, ID and parent dialog.
+            $fileEdit = Wait-For {
+                $focus = [System.Windows.Automation.AutomationElement]::FocusedElement
+                if ($focus -and $focus.Current.AutomationId -ceq '1148' -and $focus.Current.ClassName -ceq 'Edit' -and
+                    $focus.Current.HasKeyboardFocus -and (Test-InDialog $focus $dialog)) { return $focus }
+            } 'the focused native file name edit' 8
+            $round.fileNameField = Describe-DialogControl $fileEdit
+            $editHwnd=[IntPtr]$fileEdit.Current.NativeWindowHandle
+            if ($editHwnd -eq [IntPtr]::Zero -or ![PickerWindow]::IsChild($handle,$editHwnd) -or
+                [PickerWindow]::GetForegroundWindow() -ne $handle) { throw 'File name field lost dialog ownership.' }
+            $quotedPaths = ($expectedFiles | ForEach-Object { '"' + $_ + '"' }) -join ' '
+            [Windows.Forms.Clipboard]::SetText($quotedPaths)
+            [Windows.Forms.SendKeys]::SendWait('^a')
+            [Windows.Forms.SendKeys]::SendWait('^v')
+            [void](Wait-For {
+                $value=[Text.StringBuilder]::new($quotedPaths.Length + 2)
+                [void][PickerWindow]::SendMessage($editHwnd,0x000D,[IntPtr]$value.Capacity,$value)
+                $value.ToString() -ceq $quotedPaths
+            } 'the exact two fixture paths in the native file name edit' 8)
+            $round.verifiedFileNames = @($expectedFiles | ForEach-Object { [IO.Path]::GetFileName($_) })
+            Save-Evidence
+            Invoke-DialogButton $dialog $open 1
+        } else {
+            $cancel = Wait-For { Find-DialogButton $dialog '2' } 'the standard Cancel button'
+            $round.cancelButton = Describe-Control $cancel
+            Save-Evidence
+            Invoke-DialogButton $dialog $cancel 2
+        }
+        Set-Stage "return-to-convert-$action"
+        [void](Wait-For {
+            -not [PickerWindow]::IsWindow($handle) -and
+                [PickerWindow]::GetForegroundWindow() -eq $mainHandle -and $window.Current.IsEnabled -and $add.Current.IsEnabled
+        } 'the closed native dialog and active, enabled app window' 15)
+        $round.foregroundAfter = [PickerWindow]::GetForegroundWindow().ToInt64()
+        $round.dialogClosed = -not [PickerWindow]::IsWindow($handle)
+        $round.returnedMs = $clock.ElapsedMilliseconds
+        [void](Wait-For {
+            $round.queue = @(Read-PickerQueue $panel $expectedFiles)
+            $countLabel = Find-ByProperty $panel $nameProperty '2 file(s) selected'
+            $null -ne $countLabel -and (Test-PickerQueue $round.queue $expectedFiles)
+        } 'exactly two distinct fixture paths and the two-file count' 12)
+        if ($action -eq 'cancel' -and ($round.queue -join '|') -cne ($evidence.rounds.select.queue -join '|')) {
+            throw 'Cancellation changed the two queued paths or their order.'
+        }
+        Save-Evidence
+    }
+}
 function Read-BrowserChoice($Element) {
     $value = $null
     if ($Element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref] $value) -and $value.Current.Value) {
@@ -168,6 +375,14 @@ try {
         }
     } 'the installed application main window' 60
     $evidence.window = Describe-Control $window
+
+    if ($picker) {
+        Test-NativePicker
+        $evidence.verdict = 'passed'
+        Set-Stage 'complete'
+        Write-Host 'Native Convert selection and cancellation passed.'
+        return
+    }
 
     Set-Stage 'find-video-download-controls'
     $url = Wait-For {

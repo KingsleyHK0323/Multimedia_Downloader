@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import subprocess  # noqa: S404 -- this acceptance test drives the installed app.
+import sys
 import threading
 import time
 from contextlib import contextmanager
@@ -238,6 +239,11 @@ def main():
     ):
         raise SystemExit("Use the GitHub-hosted Windows MSI acceptance job.")
     root = Path(os.environ["RUNNER_TEMP"]) / "issue64-msi"
+    if sys.argv[1:] == ["--picker"]:
+        check_picker(root)
+        return
+    if sys.argv[1:]:
+        raise SystemExit("Expected no arguments or --picker.")
     root.mkdir()
     evidence = root / "evidence"
     evidence.mkdir()
@@ -262,6 +268,46 @@ def main():
         result = json.dumps(report, indent=2)
         (evidence / "transfer.json").write_text(result + "\n", encoding="utf-8")
         print(result, flush=True)
+
+
+def check_picker(root):
+    """Reuse the install and generated input independently of the download verdict."""
+    evidence = root / "evidence"
+    evidence.mkdir(parents=True, exist_ok=True)
+    report = {"verdict": "failed", "stage": "verify prerequisites", "expected_version": VERSION}
+    try:
+        setup = json.loads((evidence / "transfer.json").read_text(encoding="utf-8"))
+        source = root / "fixture.mp4"
+        if (setup.get("msi_sha256") != MSI_SHA256 or setup.get("msiexec_exit") != 0
+                or not inspect_desktop()["interactive"] or not source.stat().st_size
+                or digest(source) != setup.get("fixture_sha256")):
+            raise RuntimeError("Missing the verified MSI, generated fixture, or interactive desktop.")
+        (app,) = (root / "installed").glob("*.exe")
+        folder = root / "picker inputs"
+        folder.mkdir()
+        files = [folder / name for name in ("first clip.mp4", "second clip.mp4")]
+        media = source.read_bytes()
+        for path in files:
+            path.write_bytes(media)
+        report.update(stage="observe native chooser", fixture_sha256=setup["fixture_sha256"])
+        powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        subprocess.run(  # noqa: S603 -- fixed script and two job-local generated files.
+            [powershell, "-NoLogo", "-NoProfile", "-STA", "-File",
+             Path(__file__).with_name("observe-download.ps1").resolve(),
+             "-ExePath", app, "-ExpectedVersion", VERSION, "-EvidenceDirectory", evidence,
+             "-FirstFile", files[0], "-SecondFile", files[1]],
+            timeout=210, check=True,
+        )
+        observed = json.loads((evidence / "picker-gui.json").read_text(encoding="utf-8-sig"))
+        if observed["verdict"] != "passed" or sorted(folder.iterdir()) != files or any(
+                digest(path) != report["fixture_sha256"] for path in files):
+            raise RuntimeError("Unexpected picker observation or fixture directory contents.")
+        report.update(verdict="passed", stage="complete")
+    except Exception as error:
+        report["error"] = str(error)
+        raise
+    finally:
+        (evidence / "picker.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
