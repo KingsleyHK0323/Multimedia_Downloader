@@ -483,7 +483,7 @@ test('accepts unrelated workflow tree changes but rejects release provenance cha
   currentTree.push({ path: '.github/workflows/auto-patch-release.yml', type: 'blob',
     mode: '100644', sha: unrelatedSha, size: Buffer.byteLength(unrelated) });
   const currentTreeSha = fixedSha('8');
-  const currentSha = fixedSha('c');
+  const currentSha = fixedSha('d');
   state.trees.set(currentTreeSha, currentTree);
   state.commits.set(currentSha, { sha: currentSha, tree: { sha: currentTreeSha },
     parents: [{ sha: prepared.head }], message: 'Update unrelated workflow' });
@@ -502,7 +502,7 @@ test('rejects a release-critical file that no longer matches the approved blob',
   currentTree.find(entry => entry.path === '.github').sha = fixedSha('e');
   currentTree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = fixedSha('d');
   const currentTreeSha = fixedSha('8');
-  const currentSha = fixedSha('c');
+  const currentSha = fixedSha('d');
   state.trees.set(currentTreeSha, currentTree);
   state.commits.set(currentSha, { sha: currentSha, tree: { sha: currentTreeSha },
     parents: [{ sha: prepared.head }], message: 'Change release build workflow' });
