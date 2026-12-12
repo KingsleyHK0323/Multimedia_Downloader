@@ -25,6 +25,7 @@ $evidence = [ordered]@{
     installedFileVersion = $null
     selectedOutputDirectory = $null
     folderPickerCancellationPreservedPath = $false
+    nativePickerObservations = [Collections.Generic.List[object]]::new()
     completedStatus = $null
 }
 $app = $null
@@ -74,89 +75,224 @@ function Show-Control($Element) {
         }
     }
 }
-function Set-Input($Element, [string] $Text) {
-    Show-Control $Element
-    $Element.SetFocus()
-    [void](Wait-For { $Element.Current.HasKeyboardFocus } 'focus on a Convert input')
-    [Windows.Forms.Clipboard]::SetText($Text)
-    [Windows.Forms.SendKeys]::SendWait('^a')
-    [Windows.Forms.SendKeys]::SendWait('^v')
-    [void](Wait-For {
-        $value = $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        $value.Current.Value.TrimEnd([char]13, [char]10) -ceq $Text
-    } ("the fixture value in " + $Element.Current.Name) 8)
+# OpenAI-Codex_Source_Code: accept only the app's visible native #32770 dialog and its internal controls.
+function Get-NativePickerDialog([int] $ExpectedHandle = 0) {
+    $mainHandle = $window.Current.NativeWindowHandle
+    $matches = [Collections.Generic.List[object]]::new()
+    foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+            [System.Windows.Automation.TreeScope]::Children,
+            [System.Windows.Automation.Condition]::TrueCondition)) {
+        $handle = $candidate.Current.NativeWindowHandle
+        if ($handle -eq 0 -or $handle -eq $mainHandle -or $candidate.Current.ProcessId -ne $app.Id) { continue }
+        if ($ExpectedHandle -ne 0 -and $handle -ne $ExpectedHandle) { continue }
+        $nativeHandle = [IntPtr]([int]$handle)
+        if ([OpenAICodexIssue160NativeWindow]::GetWindowClassName($nativeHandle) -cne '#32770') { continue }
+        if (-not [OpenAICodexIssue160NativeWindow]::IsWindowVisible($nativeHandle) -or
+            $candidate.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window -or
+            $candidate.Current.IsOffscreen -or -not $candidate.Current.IsEnabled) { continue }
+        $matches.Add($candidate)
+    }
+    if ($matches.Count -gt 1) { throw "Found $($matches.Count) matching native #32770 dialogs in the app process." }
+    if ($matches.Count -eq 1) { return $matches[0] }
 }
-# OpenAI-Codex_Source_Code: use the real native Windows folder picker and verify the committed selection.
+function Confirm-NativePickerForeground($Dialog) {
+    $handle = [IntPtr]([int]$Dialog.Current.NativeWindowHandle)
+    if ([OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -ne $handle) {
+        [void][OpenAICodexIssue160NativeWindow]::SetForegroundWindow($handle)
+    }
+    [void](Wait-For {
+        if ([OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -eq $handle) { return $true }
+    } 'the native dialog to be the foreground window' 8)
+}
+function Focus-NativePickerControl($Dialog, [string] $Expected) {
+    $all = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.Condition]::TrueCondition)
+    $priority = @(
+        [System.Windows.Automation.ControlType]::Edit,
+        [System.Windows.Automation.ControlType]::ComboBox,
+        [System.Windows.Automation.ControlType]::List,
+        [System.Windows.Automation.ControlType]::Tree
+    )
+    $lastError = 'No visible enabled keyboard-focusable child control was found.'
+    foreach ($type in $priority) {
+        foreach ($control in $all) {
+            if ($control.Current.ControlType -ne $type -or -not $control.Current.IsEnabled -or
+                $control.Current.ProcessId -ne $app.Id -or $control.Current.IsOffscreen -or
+                -not $control.Current.IsKeyboardFocusable) { continue }
+            try {
+                $control.SetFocus()
+                [void](Wait-For { if ($control.Current.HasKeyboardFocus) { return $true } } $Expected 5)
+                if ($control.Current.HasKeyboardFocus) { return $control }
+            } catch {
+                $lastError = $_.Exception.Message
+            }
+        }
+    }
+    throw "Could not focus an internal control in the native dialog: $lastError"
+}
+function Get-NativePickerButton($Dialog, [string] $Pattern) {
+    $control = Find-ByCaption $Dialog $button $Pattern
+    if ($null -eq $control -or $control.Current.ProcessId -ne $app.Id -or
+        -not $control.Current.IsEnabled -or $control.Current.IsOffscreen) {
+        return $null
+    }
+    $invoke = $null
+    if (-not $control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $invoke)) {
+        return $null
+    }
+    return $control
+}
+function Wait-NativePickerClosed([int] $Handle, [string] $Expected) {
+    [void](Wait-For {
+        if ($null -eq (Get-NativePickerDialog $Handle)) { return $true }
+    } $Expected 8)
+}
+function Record-NativePicker($Dialog, $InternalControl, [string] $Action) {
+    $nativeHandle = [IntPtr]([int]$Dialog.Current.NativeWindowHandle)
+    $evidence.nativePickerObservations.Add([ordered]@{
+        action = $Action
+        className = [OpenAICodexIssue160NativeWindow]::GetWindowClassName($nativeHandle)
+        processId = $Dialog.Current.ProcessId
+        windowHandle = $nativeHandle.ToInt64()
+        title = $Dialog.Current.Name
+        foregroundHandle = [OpenAICodexIssue160NativeWindow]::GetForegroundWindow().ToInt64()
+        internalControl = [ordered]@{
+            type = $InternalControl.Current.ControlType.ProgrammaticName
+            name = $InternalControl.Current.Name
+            automationId = $InternalControl.Current.AutomationId
+        }
+    })
+    Save-Evidence
+}
+# OpenAI-Codex_Source_Code: commit the real native Convert folder selection after foreground checks.
 function Select-NativeOutputFolder($Panel, $Save, [string] $Directory) {
-    $choose = Wait-For {
-        Find-ByCaption $Panel $button '^Choose Folder$'
-    } 'the Convert native output-folder button'
+    Set-Stage 'open-convert-folder-picker'
+    $choose = Wait-For { Find-ByCaption $Panel $button '^Choose Folder$' } 'the Convert folder button'
     Show-Control $choose
     $choose.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 
-    $mainHandle = $window.Current.NativeWindowHandle
-    $dialog = Wait-For {
-        foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-                [System.Windows.Automation.TreeScope]::Children,
-                [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($candidate.Current.ProcessId -eq $app.Id -and
-                $candidate.Current.NativeWindowHandle -ne $mainHandle) {
-                return $candidate
-            }
-        }
-    } 'the Convert native folder picker'
-    $dialog.SetFocus()
-    [Windows.Forms.Clipboard]::SetText($Directory)
+    Set-Stage 'identify-convert-native-folder-dialog'
+    $dialog = Wait-For { Get-NativePickerDialog } 'the app-owned visible #32770 Convert folder dialog'
+    $dialogHandle = $dialog.Current.NativeWindowHandle
+    Set-Stage 'focus-convert-native-folder-control'
+    Confirm-NativePickerForeground $dialog
+    $internal = Focus-NativePickerControl $dialog 'an internal Convert folder-dialog control'
+    Record-NativePicker $dialog $internal 'select-folder'
+
+    Set-Stage 'navigate-convert-native-folder-dialog'
+    [Windows.Forms.Clipboard]::SetText([IO.Path]::GetFullPath($Directory))
     [Windows.Forms.SendKeys]::SendWait('^l')
     [Windows.Forms.SendKeys]::SendWait('^v')
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+
+    Set-Stage 'confirm-convert-native-folder-selection'
     $select = Wait-For {
-        Find-ByCaption $dialog $button '^(Select Folder|Select|Open)$'
-    } 'the native folder picker confirmation button'
-    Show-Control $select
+        $current = Get-NativePickerDialog $dialogHandle
+        if ($current) {
+            $candidate = Get-NativePickerButton $current '^(Select Folder|Select|Open)$'
+            if ($candidate) { return $candidate }
+        }
+    } 'the enabled native Convert folder confirmation button'
+    $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Convert folder dialog before selection'
+    Confirm-NativePickerForeground $activeDialog
     $select.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-NativePickerClosed $dialogHandle 'the native Convert folder dialog to close after selection'
+
+    Set-Stage 'verify-convert-folder-selection'
     [void](Wait-For {
         $value = $Save.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
         [string]::Equals([IO.Path]::GetFullPath($value), [IO.Path]::GetFullPath($Directory),
             [StringComparison]::OrdinalIgnoreCase)
     } 'the selected Convert output folder' 8)
 }
-# OpenAI-Codex_Source_Code: confirm Cancel closes the native dialog and keeps the selected path.
+# OpenAI-Codex_Source_Code: confirm cancellation through the native Cancel button and preserve the path.
 function Cancel-NativeOutputFolder($Panel, $Save, [string] $ExpectedDirectory) {
-    $choose = Wait-For {
-        Find-ByCaption $Panel $button '^Choose Folder$'
-    } 'the Convert native output-folder button for cancellation'
+    Set-Stage 'open-convert-folder-picker-for-cancel'
+    $choose = Wait-For { Find-ByCaption $Panel $button '^Choose Folder$' } 'the Convert folder button for cancel'
     Show-Control $choose
     $choose.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $mainHandle = $window.Current.NativeWindowHandle
-    $dialog = Wait-For {
-        foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-                [System.Windows.Automation.TreeScope]::Children,
-                [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($candidate.Current.ProcessId -eq $app.Id -and
-                $candidate.Current.NativeWindowHandle -ne $mainHandle) {
-                return $candidate
-            }
-        }
-    } 'the Convert native folder picker to cancel'
+
+    Set-Stage 'identify-convert-native-folder-dialog-for-cancel'
+    $dialog = Wait-For { Get-NativePickerDialog } 'the app-owned visible #32770 Convert dialog to cancel'
     $dialogHandle = $dialog.Current.NativeWindowHandle
-    if ($dialogHandle -eq 0) { throw 'The Convert native folder picker has no window handle.' }
-    $dialog.SetFocus()
-    [Windows.Forms.SendKeys]::SendWait('{ESC}')
-    [void](Wait-For {
-        $stillOpen = $false
-        foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-                [System.Windows.Automation.TreeScope]::Children,
-                [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($candidate.Current.NativeWindowHandle -eq $dialogHandle) { $stillOpen = $true; break }
+    Set-Stage 'focus-convert-native-folder-control-for-cancel'
+    Confirm-NativePickerForeground $dialog
+    $internal = Focus-NativePickerControl $dialog 'an internal Convert folder-dialog control before cancel'
+    Record-NativePicker $dialog $internal 'cancel-folder'
+
+    Set-Stage 'cancel-convert-native-folder-dialog'
+    $cancel = Wait-For {
+        $current = Get-NativePickerDialog $dialogHandle
+        if ($current) {
+            $candidate = Get-NativePickerButton $current '^Cancel$'
+            if ($candidate) { return $candidate }
         }
-        if (-not $stillOpen) { return $true }
-    } 'the cancelled Convert folder picker to close' 8)
+    } 'the enabled native Convert Cancel button' 8
+    $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Convert folder dialog before cancel'
+    Confirm-NativePickerForeground $activeDialog
+    $cancel.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-NativePickerClosed $dialogHandle 'the native Convert folder dialog to close after cancel'
+
+    Set-Stage 'verify-convert-folder-cancel-preserved-path'
     [void](Wait-For {
         $value = $Save.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
         if ([string]::Equals([IO.Path]::GetFullPath($value), [IO.Path]::GetFullPath($ExpectedDirectory),
                 [StringComparison]::OrdinalIgnoreCase)) { return $true }
-    } 'the selected Convert path after cancellation' 8)
+    } 'the Convert output folder after cancellation' 8)
+}
+# OpenAI-Codex_Source_Code: select the synthetic AVI through the installed app's real native file dialog.
+function Select-NativeInputFile($Panel, [string] $InputPath) {
+    Set-Stage 'open-convert-file-picker'
+    $addButtons = @(
+        foreach ($candidate in $Panel.FindAll(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.PropertyCondition]::new($typeProperty, $button))) {
+            if ($candidate.Current.Name -match '\+\s*Add Files$') { $candidate }
+        }
+    )
+    if ($addButtons.Count -ne 2) {
+        throw "Expected the native and typed-path Add Files buttons, found $($addButtons.Count)."
+    }
+    $fileButton = $addButtons[0]
+    if (-not $fileButton.Current.IsEnabled -or $fileButton.Current.IsOffscreen) {
+        throw 'The native Convert Add Files button is not enabled and visible.'
+    }
+    $fileButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+
+    Set-Stage 'identify-convert-native-file-dialog'
+    $dialog = Wait-For { Get-NativePickerDialog } 'the app-owned visible #32770 Convert file dialog'
+    $dialogHandle = $dialog.Current.NativeWindowHandle
+    Set-Stage 'focus-convert-native-file-dialog-control'
+    Confirm-NativePickerForeground $dialog
+    $internal = Focus-NativePickerControl $dialog 'an internal Convert file-dialog control'
+    Record-NativePicker $dialog $internal 'select-file'
+
+    Set-Stage 'navigate-convert-native-file-dialog'
+    [Windows.Forms.Clipboard]::SetText([IO.Path]::GetFullPath($InputPath))
+    [Windows.Forms.SendKeys]::SendWait('^l')
+    [Windows.Forms.SendKeys]::SendWait('^v')
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+
+    Set-Stage 'commit-convert-native-file-selection'
+    try {
+        Wait-NativePickerClosed $dialogHandle 'the native Convert file dialog to close after file selection'
+    } catch {
+        $current = Get-NativePickerDialog $dialogHandle
+        if ($null -eq $current) { throw }
+        Confirm-NativePickerForeground $current
+        $open = Wait-For {
+            $active = Get-NativePickerDialog $dialogHandle
+            if ($active) {
+                $candidate = Get-NativePickerButton $active '^(Open|Select)$'
+                if ($candidate) { return $candidate }
+            }
+        } 'the enabled native Convert Open button' 8
+        $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Convert file dialog before Open'
+        Confirm-NativePickerForeground $activeDialog
+        $open.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Wait-NativePickerClosed $dialogHandle 'the native Convert file dialog to close after Open'
+    }
+    Set-Stage 'verify-convert-native-file-selection'
 }
 
 try {
@@ -166,6 +302,26 @@ try {
     $evidence.installedFileVersion = $version.ToString()
     if ($version -ne $ExpectedVersion) { throw "Unexpected installed executable version: $version" }
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+    Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class OpenAICodexIssue160NativeWindow {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "GetClassNameW")]
+    private static extern int GetClassNameNative(IntPtr handle, StringBuilder className, int maxCount);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetForegroundWindow(IntPtr handle);
+    public static string GetWindowClassName(IntPtr handle) {
+        var name = new StringBuilder(256);
+        GetClassNameNative(handle, name, name.Capacity);
+        return name.ToString();
+    }
+}
+'@
     $typeProperty = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
     $idProperty = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
     $button = [System.Windows.Automation.ControlType]::Button
@@ -200,25 +356,8 @@ try {
     $tab.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     $panel = Wait-For { Find-ByProperty $window $idProperty 'panel-convert' } 'the Convert panel'
 
-    Set-Stage 'enter-local-fixture'
-    $input = Wait-For {
-        Find-ByCaption $panel $edit '^Input file paths$'
-    } 'the Convert input path field'
-    Set-Input $input ([IO.Path]::GetFullPath($InputPath))
-    $addButtons = @(
-        foreach ($candidate in $panel.FindAll(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.PropertyCondition]::new($typeProperty, $button))) {
-            if ($candidate.Current.Name -match '\+\s*Add Files$') { $candidate }
-        }
-    )
-    if ($addButtons.Count -ne 2) {
-        throw "Expected the native and typed-path Add Files buttons, found $($addButtons.Count)."
-    }
-    # The typed-path button follows the native file-picker button in the Convert panel tree.
-    $add = $addButtons[-1]
-    Show-Control $add
-    $add.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Set-Stage 'select-local-convert-fixture'
+    Select-NativeInputFile $panel ([IO.Path]::GetFullPath($InputPath))
     [void](Wait-For {
         foreach ($item in $panel.FindAll([System.Windows.Automation.TreeScope]::Descendants,
                 [System.Windows.Automation.Condition]::TrueCondition)) {
@@ -226,9 +365,9 @@ try {
                 return $true
             }
         }
-    } 'the AVI fixture in the Convert file list' 8)
+    } 'the AVI fixture selected through the native file dialog' 15)
 
-    Set-Stage 'select-and-cancel-output-folder'
+    Set-Stage 'select-and-cancel-convert-output-folder'
     $save = Wait-For {
         Find-ByCaption $panel $edit '^Output Location$'
     } 'the read-only Convert output location'

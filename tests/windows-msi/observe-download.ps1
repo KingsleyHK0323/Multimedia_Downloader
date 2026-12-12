@@ -32,6 +32,7 @@ $evidence = [ordered]@{
     sessionId = $null
     window = $null
     controls = [ordered]@{}
+    nativePickerObservations = [Collections.Generic.List[object]]::new()
     lastProgress = $null
     samples = $samples
     terminal = $null
@@ -102,77 +103,163 @@ function Set-Input($Element, [string] $Text) {
         $value.Current.Value.TrimEnd([char]13, [char]10) -ceq $Text
     } ("the fixture value in " + $Element.Current.Name) 8)
 }
-# OpenAI-Codex_Source_Code: retain editable-field coverage for older MSI builds and exercise the native picker on new builds.
+# OpenAI-Codex_Source_Code: accept only the app's visible native #32770 dialog and its internal controls.
+function Get-NativePickerDialog([int] $ExpectedHandle = 0) {
+    $mainHandle = $window.Current.NativeWindowHandle
+    $matches = [Collections.Generic.List[object]]::new()
+    foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+            [System.Windows.Automation.TreeScope]::Children,
+            [System.Windows.Automation.Condition]::TrueCondition)) {
+        $handle = $candidate.Current.NativeWindowHandle
+        if ($handle -eq 0 -or $handle -eq $mainHandle -or $candidate.Current.ProcessId -ne $app.Id) { continue }
+        if ($ExpectedHandle -ne 0 -and $handle -ne $ExpectedHandle) { continue }
+        $nativeHandle = [IntPtr]([int]$handle)
+        if ([OpenAICodexIssue160NativeWindow]::GetWindowClassName($nativeHandle) -cne '#32770') { continue }
+        if (-not [OpenAICodexIssue160NativeWindow]::IsWindowVisible($nativeHandle) -or
+            $candidate.Current.ControlType -ne [System.Windows.Automation.ControlType]::Window -or
+            $candidate.Current.IsOffscreen -or -not $candidate.Current.IsEnabled) { continue }
+        $matches.Add($candidate)
+    }
+    if ($matches.Count -gt 1) { throw "Found $($matches.Count) matching native #32770 dialogs in the app process." }
+    if ($matches.Count -eq 1) { return $matches[0] }
+}
+function Confirm-NativePickerForeground($Dialog) {
+    $handle = [IntPtr]([int]$Dialog.Current.NativeWindowHandle)
+    if ([OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -ne $handle) {
+        [void][OpenAICodexIssue160NativeWindow]::SetForegroundWindow($handle)
+    }
+    [void](Wait-For {
+        if ([OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -eq $handle) { return $true }
+    } 'the native folder dialog to be the foreground window' 8)
+}
+function Focus-NativePickerControl($Dialog, [string] $Expected) {
+    $all = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.Condition]::TrueCondition)
+    $priority = @(
+        [System.Windows.Automation.ControlType]::Edit,
+        [System.Windows.Automation.ControlType]::ComboBox,
+        [System.Windows.Automation.ControlType]::List,
+        [System.Windows.Automation.ControlType]::Tree
+    )
+    $lastError = 'No visible enabled keyboard-focusable child control was found.'
+    foreach ($type in $priority) {
+        foreach ($control in $all) {
+            if ($control.Current.ControlType -ne $type -or -not $control.Current.IsEnabled -or
+                $control.Current.ProcessId -ne $app.Id -or $control.Current.IsOffscreen -or
+                -not $control.Current.IsKeyboardFocusable) { continue }
+            try {
+                $control.SetFocus()
+                [void](Wait-For { if ($control.Current.HasKeyboardFocus) { return $true } } $Expected 5)
+                if ($control.Current.HasKeyboardFocus) { return $control }
+            } catch {
+                $lastError = $_.Exception.Message
+            }
+        }
+    }
+    throw "Could not focus an internal control in the native folder dialog: $lastError"
+}
+function Get-NativePickerButton($Dialog, [string] $Pattern) {
+    $control = Find-ByCaption $Dialog $button $Pattern
+    if ($null -eq $control -or $control.Current.ProcessId -ne $app.Id -or
+        -not $control.Current.IsEnabled -or $control.Current.IsOffscreen) {
+        return $null
+    }
+    $invoke = $null
+    if (-not $control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $invoke)) {
+        return $null
+    }
+    return $control
+}
+function Wait-NativePickerClosed([int] $Handle, [string] $Expected) {
+    [void](Wait-For {
+        if ($null -eq (Get-NativePickerDialog $Handle)) { return $true }
+    } $Expected 8)
+}
+function Record-NativePicker($Dialog, $InternalControl, [string] $Action) {
+    $nativeHandle = [IntPtr]([int]$Dialog.Current.NativeWindowHandle)
+    $evidence.nativePickerObservations.Add([ordered]@{
+        action = $Action
+        className = [OpenAICodexIssue160NativeWindow]::GetWindowClassName($nativeHandle)
+        processId = $Dialog.Current.ProcessId
+        windowHandle = $nativeHandle.ToInt64()
+        title = $Dialog.Current.Name
+        foregroundHandle = [OpenAICodexIssue160NativeWindow]::GetForegroundWindow().ToInt64()
+        internalControl = Describe-Control $InternalControl
+    })
+    Save-Evidence
+}
+# OpenAI-Codex_Source_Code: commit a real native folder selection after foreground and child-control checks.
 function Select-NativeOutputFolder($Panel, $Save, [string] $Directory) {
-    $choose = Wait-For {
-        Find-ByCaption $Panel $button '^Choose Folder$'
-    } 'the native output folder button'
+    Set-Stage 'open-download-folder-picker'
+    $choose = Wait-For { Find-ByCaption $Panel $button '^Choose Folder$' } 'the Download folder button'
     Show-Control $choose
     $choose.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 
-    $mainHandle = $window.Current.NativeWindowHandle
-    $dialog = Wait-For {
-        foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-                [System.Windows.Automation.TreeScope]::Children,
-                [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($candidate.Current.ProcessId -eq $app.Id -and
-                $candidate.Current.NativeWindowHandle -ne $mainHandle) {
-                return $candidate
-            }
-        }
-    } 'the native folder picker window'
-    $dialog.SetFocus()
-    [Windows.Forms.Clipboard]::SetText($Directory)
+    Set-Stage 'identify-download-native-folder-dialog'
+    $dialog = Wait-For { Get-NativePickerDialog } 'the app-owned visible #32770 folder dialog'
+    $dialogHandle = $dialog.Current.NativeWindowHandle
+    Set-Stage 'focus-download-native-folder-control'
+    Confirm-NativePickerForeground $dialog
+    $internal = Focus-NativePickerControl $dialog 'an internal Download folder-dialog control'
+    Record-NativePicker $dialog $internal 'select-folder'
+
+    Set-Stage 'navigate-download-native-folder-dialog'
+    [Windows.Forms.Clipboard]::SetText([IO.Path]::GetFullPath($Directory))
     [Windows.Forms.SendKeys]::SendWait('^l')
     [Windows.Forms.SendKeys]::SendWait('^v')
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+
+    Set-Stage 'confirm-download-native-folder-selection'
     $select = Wait-For {
-        Find-ByCaption $dialog $button '^(Select Folder|Select|Open)$'
-    } 'the native folder picker confirmation button'
-    Show-Control $select
+        $current = Get-NativePickerDialog $dialogHandle
+        if ($current) {
+            $candidate = Get-NativePickerButton $current '^(Select Folder|Select|Open)$'
+            if ($candidate) { return $candidate }
+        }
+    } 'the enabled native Download folder confirmation button'
+    $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Download folder dialog before selection'
+    Confirm-NativePickerForeground $activeDialog
     $select.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-NativePickerClosed $dialogHandle 'the native Download folder dialog to close after selection'
+
+    Set-Stage 'verify-download-folder-selection'
     [void](Wait-For {
         $value = $Save.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
         [string]::Equals([IO.Path]::GetFullPath($value), [IO.Path]::GetFullPath($Directory),
             [StringComparison]::OrdinalIgnoreCase)
-    } 'the selected output folder in the installed application' 8)
+    } 'the selected Download output folder' 8)
 }
-# OpenAI-Codex_Source_Code: verify Cancel closes the native dialog without changing the chosen path.
+# OpenAI-Codex_Source_Code: invoke the native Cancel button and verify the chosen path remains unchanged.
 function Cancel-NativeOutputFolder($Panel, $Save, [string] $ExpectedDirectory) {
-    $choose = Wait-For {
-        Find-ByCaption $Panel $button '^Choose Folder$'
-    } 'the native output folder button for cancellation'
+    Set-Stage 'open-download-folder-picker-for-cancel'
+    $choose = Wait-For { Find-ByCaption $Panel $button '^Choose Folder$' } 'the Download folder button for cancel'
     Show-Control $choose
     $choose.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    $mainHandle = $window.Current.NativeWindowHandle
-    $dialog = Wait-For {
-        foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-                [System.Windows.Automation.TreeScope]::Children,
-                [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($candidate.Current.ProcessId -eq $app.Id -and
-                $candidate.Current.NativeWindowHandle -ne $mainHandle) {
-                return $candidate
-            }
-        }
-    } 'the native folder picker window to cancel'
+
+    Set-Stage 'identify-download-native-folder-dialog-for-cancel'
+    $dialog = Wait-For { Get-NativePickerDialog } 'the app-owned visible #32770 folder dialog to cancel'
     $dialogHandle = $dialog.Current.NativeWindowHandle
-    if ($dialogHandle -eq 0) { throw 'The native folder picker has no window handle.' }
-    $dialog.SetFocus()
-    [Windows.Forms.SendKeys]::SendWait('{ESC}')
-    [void](Wait-For {
-        $stillOpen = $false
-        foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-                [System.Windows.Automation.TreeScope]::Children,
-                [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($candidate.Current.NativeWindowHandle -eq $dialogHandle) { $stillOpen = $true; break }
-        }
-        if (-not $stillOpen) { return $true }
-    } 'the cancelled native folder picker to close' 8)
+    Set-Stage 'focus-download-native-folder-control-for-cancel'
+    Confirm-NativePickerForeground $dialog
+    $internal = Focus-NativePickerControl $dialog 'an internal Download folder-dialog control before cancel'
+    Record-NativePicker $dialog $internal 'cancel-folder'
+
+    Set-Stage 'cancel-download-native-folder-dialog'
+    $cancel = Wait-For {
+        $candidate = Get-NativePickerButton $dialog '^Cancel$'
+        if ($candidate) { return $candidate }
+    } 'the enabled native Download Cancel button' 8
+    $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Download folder dialog before cancel'
+    Confirm-NativePickerForeground $activeDialog
+    $cancel.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Wait-NativePickerClosed $dialogHandle 'the native Download folder dialog to close after cancel'
+
+    Set-Stage 'verify-download-folder-cancel-preserved-path'
     [void](Wait-For {
         $value = $Save.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
         if ([string]::Equals([IO.Path]::GetFullPath($value), [IO.Path]::GetFullPath($ExpectedDirectory),
                 [StringComparison]::OrdinalIgnoreCase)) { return $true }
-    } 'the original output folder after cancellation' 8)
+    } 'the Download output folder after cancellation' 8)
 }
 function Read-BrowserChoice($Element) {
     $value = $null
@@ -217,6 +304,26 @@ try {
     $evidence.installedFileVersion = $version.ToString()
     if ($version -ne $ExpectedVersion) { throw "Unexpected installed executable version: $version" }
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+    Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class OpenAICodexIssue160NativeWindow {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "GetClassNameW")]
+    private static extern int GetClassNameNative(IntPtr handle, StringBuilder className, int maxCount);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetForegroundWindow(IntPtr handle);
+    public static string GetWindowClassName(IntPtr handle) {
+        var name = new StringBuilder(256);
+        GetClassNameNative(handle, name, name.Capacity);
+        return name.ToString();
+    }
+}
+'@
     $typeProperty = [System.Windows.Automation.AutomationElement]::ControlTypeProperty
     $idProperty = [System.Windows.Automation.AutomationElement]::AutomationIdProperty
     $nameProperty = [System.Windows.Automation.AutomationElement]::NameProperty
