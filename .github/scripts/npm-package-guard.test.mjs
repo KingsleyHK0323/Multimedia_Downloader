@@ -5,6 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { verifyExactCommitWorkflowRuns } from './verify-exact-commit-workflow-runs.mjs';
 
 const workflow = readFileSync(new URL('../workflows/npm-package.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 const publish = workflow.split('  publish:\n')[1];
@@ -109,4 +111,122 @@ test('PR verification shell binds event number, approved refs and synthetic comm
   assert.notEqual(run({ GITHUB_HEAD_REF: 'automation/Protected-workflows' }).status, 0);
   assert.notEqual(run({ PR_NUMBER: '074' }).status, 0);
   assert.notEqual(run({ MOCK_BAD_PARENT: '1' }).status, 0);
+});
+
+// OpenAI-Codex_Source_Code: cover workflow-scoped run identity and completeness checks.
+const exactCommitSha = '6974d845a1032f9bd506559bbbc83cb0d041b6b8';
+const workflowNames = ['ci', 'python-matrix'];
+const checkEvents = ['push', 'workflow_dispatch'];
+const workflowPaths = {
+  ci: '.github/workflows/ci.yml',
+  'python-matrix': '.github/workflows/python-matrix.yml',
+};
+
+function makeRun(workflow, event, id, overrides = {}) {
+  return {
+    id,
+    path: workflowPaths[workflow],
+    head_sha: exactCommitSha,
+    head_branch: 'Source_Code',
+    event,
+    status: 'completed',
+    conclusion: 'success',
+    ...overrides,
+  };
+}
+
+function successfulPushResponses() {
+  return {
+    ci: { push: [makeRun('ci', 'push', 12001)], workflow_dispatch: [] },
+    'python-matrix': { push: [makeRun('python-matrix', 'push', 12002)], workflow_dispatch: [] },
+  };
+}
+
+function writeRunResponses(responses, totals = {}) {
+  const directory = mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), 'npm-exact-workflow-runs-'));
+  for (const workflow of workflowNames) {
+    for (const event of checkEvents) {
+      const workflowRuns = responses[workflow][event];
+      const totalCount = totals[workflow]?.[event] ?? workflowRuns.length;
+      writeFileSync(join(directory, `${workflow}-${event}.json`), JSON.stringify({
+        total_count: totalCount,
+        workflow_runs: workflowRuns,
+      }));
+    }
+  }
+  return directory;
+}
+
+test('both npm gates query each workflow and event separately before publication checks', () => {
+  const buildGate = workflow.split('      - name: Verify source version and release checks\n')[1]
+    ?.split('\n      - name: Build web application')[0];
+  const publishGate = workflow.split('      - name: Recheck release and publish the tested archive\n')[1];
+  assert.ok(buildGate && publishGate);
+
+  for (const gate of [buildGate, publishGate]) {
+    assert.match(gate, /for workflow in ci python-matrix; do/);
+    assert.match(gate, /for event in push workflow_dispatch; do/);
+    assert.match(gate, /actions\/workflows\/\$workflow\.yml\/runs\?head_sha=\$sha&branch=Source_Code&event=\$event&per_page=100/);
+    assert.match(gate, /verify-exact-commit-workflow-runs\.mjs/);
+    assert.doesNotMatch(gate, /actions\/runs\?head_sha=/);
+  }
+  assert.match(buildGate, /checks_dir=source\/\.github\/scripts/);
+  assert.match(buildGate, /\[\[ "\$MODE" != release \]\] \|\| checks_dir=automation\/\.github\/scripts/);
+  assert.match(publishGate, /node automation\/\.github\/scripts\/verify-exact-commit-workflow-runs\.mjs/);
+  assert.match(workflow.split('  pull_request:\n')[1]?.split('\n  push:')[0],
+    /\.github\/scripts\/verify-exact-commit-workflow-runs\.mjs/);
+});
+
+test('workflow-scoped checks accept one successful push and an empty dispatch result', () => {
+  const directory = writeRunResponses(successfulPushResponses());
+  assert.deepEqual(verifyExactCommitWorkflowRuns(exactCommitSha, directory), {
+    ci: { id: 12001, event: 'push' },
+    'python-matrix': { id: 12002, event: 'push' },
+  });
+  const cli = spawnSync(process.execPath, [
+    fileURLToPath(new URL('./verify-exact-commit-workflow-runs.mjs', import.meta.url)),
+    exactCommitSha,
+    directory,
+  ], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(cli.status, 0, cli.stderr);
+});
+
+test('workflow-scoped checks reject truncated or incomplete API results', () => {
+  const mismatch = writeRunResponses(successfulPushResponses(), { ci: { push: 2 } });
+  assert.throws(() => verifyExactCommitWorkflowRuns(exactCommitSha, mismatch), /Incomplete ci\/push/);
+
+  const overLimitResponses = successfulPushResponses();
+  overLimitResponses['python-matrix'].workflow_dispatch = Array.from({ length: 101 }, (_, index) =>
+    makeRun('python-matrix', 'workflow_dispatch', 13000 + index));
+  const overLimit = writeRunResponses(overLimitResponses);
+  assert.throws(() => verifyExactCommitWorkflowRuns(exactCommitSha, overLimit), /Incomplete python-matrix\/workflow_dispatch/);
+});
+
+test('workflow-scoped checks compare the newest push and dispatch run IDs', () => {
+  const responses = successfulPushResponses();
+  responses.ci.workflow_dispatch = [makeRun('ci', 'workflow_dispatch', 12003, { conclusion: 'failure' })];
+  const directory = writeRunResponses(responses);
+  assert.throws(() => verifyExactCommitWorkflowRuns(exactCommitSha, directory), /latest ci run.*did not succeed/);
+});
+
+test('workflow-scoped checks reject results with a mismatched commit, branch, event, or path', () => {
+  const invalidResults = [
+    { head_sha: 'f'.repeat(40) },
+    { head_branch: 'Other_Branch' },
+    { event: 'workflow_dispatch' },
+    { path: '.github/workflows/other.yml' },
+  ];
+  for (const invalid of invalidResults) {
+    const responses = successfulPushResponses();
+    responses.ci.push[0] = makeRun('ci', 'push', 12001, invalid);
+    const directory = writeRunResponses(responses);
+    assert.throws(() => verifyExactCommitWorkflowRuns(exactCommitSha, directory), /Unexpected ci\/push/);
+  }
+});
+
+test('workflow-scoped checks reject when either required workflow has no matching run', () => {
+  const responses = successfulPushResponses();
+  responses['python-matrix'].push = [];
+  const directory = writeRunResponses(responses);
+  assert.throws(() => verifyExactCommitWorkflowRuns(exactCommitSha, directory), /No python-matrix run/);
 });
