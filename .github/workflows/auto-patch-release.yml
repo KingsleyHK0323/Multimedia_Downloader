@@ -1,11 +1,11 @@
 name: Automatic patch release
 
 on:
-  # This write-enabled event runs only after a merge and checks out the base
-  # branch below; it never checks out or executes the PR head.
-  pull_request_target:
+  # OpenAI-Codex_GitHub_REPO: use the trusted default-branch workflow after Source_Code CI.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [Source_Code]
-    types: [closed]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -40,18 +40,79 @@ jobs:
   bump:
     if: >-
       (vars.AUTOMATION_PATCH_PR_MODE == '' || vars.AUTOMATION_PATCH_PR_MODE == 'legacy') &&
+      github.ref == 'refs/heads/Source_Code' &&
       (github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.merged == true &&
-      contains(github.event.pull_request.labels.*.name, 'release:patch')))
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.workflow_id == 318584423 &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'Source_Code' &&
+      github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.release.outputs.tag }}
     steps:
-      # OpenAI-Codex_ruleset_architecture: exclude the automation App from every patch-release entry point.
-      - name: Verify the source PR author
+      # OpenAI-Codex_GitHub_REPO: associate trusted CI with one merged, labeled Source_Code PR.
+      - name: Resolve the merged release PR
+        id: resolve
+        if: github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ inputs.pr_number || github.event.pull_request.number }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          SOURCE_WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+          SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_EVENT: ${{ github.event.workflow_run.event }}
+          SOURCE_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          SOURCE_REPOSITORY: ${{ github.event.workflow_run.repository.full_name }}
+          SOURCE_REPOSITORY_ID: ${{ github.event.workflow_run.repository.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == KingsleyHK0323/Multimedia_Downloader ]]
+          [[ "$GITHUB_REPOSITORY_ID" == 1251103365 ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$SOURCE_WORKFLOW_ID" == 318584423 ]]
+          [[ "$SOURCE_WORKFLOW_PATH" == .github/workflows/ci.yml ]]
+          [[ "$SOURCE_BRANCH" == Source_Code && "$SOURCE_EVENT" == push && "$SOURCE_CONCLUSION" == success ]]
+          [[ "$SOURCE_REPOSITORY" == "$GITHUB_REPOSITORY" && "$SOURCE_REPOSITORY_ID" == "$GITHUB_REPOSITORY_ID" ]]
+
+          upstream="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")"
+          jq -e --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" \
+            --argjson run_id "$SOURCE_RUN_ID" '
+            .id == $run_id and .workflow_id == 318584423 and
+            .path == ".github/workflows/ci.yml" and .name == "CI" and
+            .event == "push" and .status == "completed" and .conclusion == "success" and
+            .head_branch == "Source_Code" and .head_sha == $sha and
+            .repository.id == 1251103365 and .repository.full_name == $repo
+          ' <<< "$upstream" >/dev/null
+
+          associated="$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/pulls?per_page=100" --jq '.[]' | jq -s '.')"
+          pr_number="$(jq -r --arg sha "$SOURCE_SHA" --arg repo "$GITHUB_REPOSITORY" \
+            --argjson repo_id "$GITHUB_REPOSITORY_ID" '
+            if type != "array" then error("Associated pull request inventory is invalid.") else
+              [ .[] | select(
+                .state == "closed" and .merged_at != null and .merge_commit_sha == $sha and
+                .base.ref == "Source_Code" and .base.repo.id == $repo_id and
+                .base.repo.full_name == $repo and
+                any(.labels[]?; .name == "release:patch")
+              )] as $matches |
+              if ($matches | length) == 0 then ""
+              elif ($matches | length) == 1 then ($matches[0].number | tostring)
+              else error("Multiple merged patch PRs match the source commit.") end
+            end
+          ' <<< "$associated")"
+          printf 'pr_number=%s\n' "$pr_number" >> "$GITHUB_OUTPUT"
+
+      # OpenAI-Codex_ruleset_architecture: exclude the automation App from every patch-release entry point.
+      - name: Verify the source PR author
+        if: github.event_name == 'workflow_dispatch' || steps.resolve.outputs.pr_number != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pr_number || steps.resolve.outputs.pr_number }}
         shell: bash
         run: |
           set -euo pipefail
@@ -77,24 +138,28 @@ jobs:
             exit 1
           fi
           # END PATCH_RELEASE_BOT_GUARD
-      - uses: actions/checkout@v7
+      - if: github.event_name == 'workflow_dispatch' || steps.resolve.outputs.pr_number != ''
+        uses: actions/checkout@v7
         with:
           ref: Source_Code
           fetch-depth: 0
 
       - name: Set up Python
+        if: github.event_name == 'workflow_dispatch' || steps.resolve.outputs.pr_number != ''
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
       - name: Check current version consistency
+        if: github.event_name == 'workflow_dispatch' || steps.resolve.outputs.pr_number != ''
         run: python scripts/check_version_consistency.py
 
       - name: Bump patch version and push tag
+        if: github.event_name == 'workflow_dispatch' || steps.resolve.outputs.pr_number != ''
         id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ inputs.pr_number || github.event.pull_request.number }}
+          PR_NUMBER: ${{ inputs.pr_number || steps.resolve.outputs.pr_number }}
         run: |
           set -euo pipefail
           # OpenAI-Codex_health_release_architecture: reject malformed or ambiguous PR numbers.
@@ -171,6 +236,7 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   release:
+    if: needs.bump.outputs.tag != ''
     needs: bump
     permissions:
       contents: write
