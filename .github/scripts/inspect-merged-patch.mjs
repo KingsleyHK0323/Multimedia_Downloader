@@ -1,5 +1,6 @@
 // OpenAI-Codex_artifact_fix: pin reviewed artifact action upgrades.
 // OpenAI-Codex_health_release_architecture: reconstruct a merged patch candidate before tag or release decisions.
+// OpenAI-Codex_GitHub_REPO: compare pinned release files instead of rejecting unrelated workflow changes.
 import { createHash } from 'node:crypto';
 import { ANCHOR_PATH, ANCHOR_CONTENT, currentPatchLabel, labelAtMerge, utcSecond } from './patch-source-authorization.mjs';
 import { validateSourcePr, VERSION_PATHS } from './patch-release-policy.mjs';
@@ -138,16 +139,12 @@ export async function inspectMergedPatch({ github, context, workflowSha, anchorP
   const files = await getFiles(baseTree);
   const candidate = validatePatchCandidate({ source, versionPr, base: B, headCommit,
     signedCommit: signed.data, baseTree, headTree, files, changedFiles, phase: 'merged' });
-  const githubTree = entries => entries.filter(entry => entry?.path === '.github');
-  const [from, current] = [githubTree(headTree), githubTree(currentTree)];
-  if (from.length !== 1 || current.length !== 1 || from[0].type !== 'tree' ||
-      from[0].mode !== '040000' || current[0].type !== 'tree' || current[0].mode !== '040000' ||
-      from[0].sha !== current[0].sha) throw new Error('Release workflow tree changed since the version commit.');
   // OpenAI-Codex: pin the currently verified release workflow and asset uploader.
+  // Compare only release-critical files; unrelated .github updates do not change the tagged build.
   // These exact trusted release files verify staged artifacts and published asset digests.
   const trustedFiles = new Map([
     ['.github/workflows/release.yml', 'b31a78f3da97f115f204cdc1c41ac05de24de6d0'],
-    ['.github/workflows/release-build.yml', '84f09b573edd8cbb94bee12b6c9d8f7701b3a0a8'],
+    ['.github/workflows/release-build.yml', 'f37898edfe637f4b01a284d345b4198bf6763598'],
     ['.github/scripts/upload-release-assets.mjs', 'dfc8465957eedc56448bc1fe71fc086acaad509c'],
     ['.github/scripts/verify-tag-protection.mjs', '12d61171e87bec08779e52648a77a7d7d5ac62ea'],
     ['.github/scripts/select-release-artifacts.mjs', 'c7fd3a52e296ef311e230a13d9a8d96039bad621'],
@@ -158,9 +155,14 @@ export async function inspectMergedPatch({ github, context, workflowSha, anchorP
     ['.github/scripts/release-commit-notes.mjs', '37a37e58593055947daab2c58f8e747455389960'],
   ]);
   for (const [path, expected] of trustedFiles) {
-    const entries = headTree.filter(entry => entry?.path === path);
-    if (entries.length !== 1 || entries[0].type !== 'blob' || entries[0].mode !== '100644' ||
-        entries[0].sha !== expected) throw new Error('A release provenance helper changed: ' + path);
+    const sourceEntries = headTree.filter(entry => entry?.path === path);
+    const currentEntries = currentTree.filter(entry => entry?.path === path);
+    if (sourceEntries.length !== 1 || currentEntries.length !== 1 ||
+        sourceEntries[0].type !== 'blob' || sourceEntries[0].mode !== '100644' ||
+        currentEntries[0].type !== 'blob' || currentEntries[0].mode !== '100644' ||
+        sourceEntries[0].sha !== expected || currentEntries[0].sha !== expected) {
+      throw new Error('A release provenance helper changed or differs from Source_Code: ' + path);
+    }
   }
   await ref();
   return { ...candidate, sourceCurrentlyAuthorized };

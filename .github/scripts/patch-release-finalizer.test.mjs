@@ -426,7 +426,7 @@ async function prepareRelease() {
   const headTree = state.trees.get(state.commits.get(prepared.head).tree.sha);
   const pins = [
     ['.github/workflows/release.yml', 'b31a78f3da97f115f204cdc1c41ac05de24de6d0'],
-    ['.github/workflows/release-build.yml', '84f09b573edd8cbb94bee12b6c9d8f7701b3a0a8'],
+    ['.github/workflows/release-build.yml', 'f37898edfe637f4b01a284d345b4198bf6763598'],
     ['.github/scripts/upload-release-assets.mjs', 'dfc8465957eedc56448bc1fe71fc086acaad509c'],
     ['.github/scripts/verify-tag-protection.mjs', '12d61171e87bec08779e52648a77a7d7d5ac62ea'],
     ['.github/scripts/select-release-artifacts.mjs', 'c7fd3a52e296ef311e230a13d9a8d96039bad621'],
@@ -471,6 +471,46 @@ test('creates only the exact version tag after merged PR and Source_Code push ch
   assert.deepEqual(state.writes, ['tag']);
 });
 
+
+test('accepts unrelated workflow tree changes but rejects release provenance changes', async () => {
+  const { state, args, prepared } = await prepareRelease();
+  const headTree = state.trees.get(state.commits.get(prepared.head).tree.sha);
+  const currentTree = headTree.map(entry => ({ ...entry }));
+  currentTree.find(entry => entry.path === '.github').sha = fixedSha('e');
+  const unrelated = 'name: Updated patch workflow\\n';
+  const unrelatedSha = blobHash(unrelated);
+  state.blobs.set(unrelatedSha, unrelated);
+  currentTree.push({ path: '.github/workflows/auto-patch-release.yml', type: 'blob',
+    mode: '100644', sha: unrelatedSha, size: Buffer.byteLength(unrelated) });
+  const currentTreeSha = fixedSha('8');
+  const currentSha = fixedSha('d');
+  state.trees.set(currentTreeSha, currentTree);
+  state.commits.set(currentSha, { sha: currentSha, tree: { sha: currentTreeSha },
+    parents: [{ sha: prepared.head }], message: 'Update unrelated workflow' });
+  state.refs.set('Source_Code', currentSha);
+  args.workflowSha = currentSha;
+  const result = await reconcilePatchReleases(args);
+  assert.equal(result.status, 'tag-created');
+  assert.equal(state.tags.get('v4.3.23'), prepared.head);
+  assert.deepEqual(state.writes, ['tag']);
+});
+
+test('rejects a release-critical file that no longer matches the approved blob', async () => {
+  const { state, args, prepared } = await prepareRelease();
+  const headTree = state.trees.get(state.commits.get(prepared.head).tree.sha);
+  const currentTree = headTree.map(entry => ({ ...entry }));
+  currentTree.find(entry => entry.path === '.github').sha = fixedSha('e');
+  currentTree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = fixedSha('d');
+  const currentTreeSha = fixedSha('8');
+  const currentSha = fixedSha('d');
+  state.trees.set(currentTreeSha, currentTree);
+  state.commits.set(currentSha, { sha: currentSha, tree: { sha: currentTreeSha },
+    parents: [{ sha: prepared.head }], message: 'Change release build workflow' });
+  state.refs.set('Source_Code', currentSha);
+  args.workflowSha = currentSha;
+  await assert.rejects(reconcilePatchReleases(args), /release provenance helper changed or differs from Source_Code/);
+  assert.deepEqual(state.writes, []);
+});
 
 test('a withdrawn source with no tag is skipped, and a later source may proceed', async () => {
   const { state, args, prepared } = await prepareRelease();

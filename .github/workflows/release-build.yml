@@ -89,6 +89,8 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: "./src-tauri -> target"
+          # OpenAI-Codex_GitHub_REPO: manual source builds may restore but never save shared Rust caches.
+          save-if: ${{ github.event_name != 'workflow_dispatch' }}
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
