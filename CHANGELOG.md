@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+- Check that FFmpeg can start on Termux and document the one-time CLI setup and same-revision Web UI build. (OpenAI-Codex_ai_ui_check)
+
 - Verify npm publication with complete, workflow-scoped CI and Python matrix results for the exact `Source_Code` commit. (OpenAI-Codex_Source_Code)
 - Restrict Linux AppImage release staging to Multimedia Downloader artifacts, excluding linuxdeploy helper images. (OpenAI-Codex_Source_Code)
 

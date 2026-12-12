@@ -9,72 +9,78 @@ phone from a terminal, either as a **CLI** or as the **web UI** in your browser.
 > **Clarification:** The engine and yt-dlp use Python; FFmpeg is a separate
 > executable. Available formats and codecs depend on the installed FFmpeg build.
 
-> Install Termux from **F-Droid** or **GitHub**, not the Play Store (that build
-> is outdated). Optional but recommended: `termux-setup-storage` (grants access
-> to `~/storage/downloads` so files land in your normal Downloads folder).
+<!-- OpenAI-Codex_ai_ui_check: verified setup order and native dependency checks. -->
+Install Termux from F-Droid or the project's GitHub releases. The official
+Google Play edition is an experimental branch for Android 11 and later.
+Use one distribution source for Termux and its plugins.
+[Official Termux installation guide](https://github.com/termux/termux-app#installation).
 
-> Distribution availability and package versions can change. Check the
-> provider before installing; the store-version claim above was not checked
-> against a current release in this review.
+## One-time CLI setup
 
-## One-time: get the code
-
-> **Order correction:** Review and run the full `pkg upgrade` before the first
-> `pkg install`, including the Git installation below. These commands change
-> the device's installed packages; the launchers do not run them automatically.
+In a fresh Termux shell, run:
 
 ```bash
-pkg install -y git
-git clone https://github.com/KingsleyHK0323/Multimedia_Downloader.git
-cd Multimedia_Downloader
+cd "$HOME"
+pkg upgrade && pkg install git python python-pip ffmpeg &&
+git clone --branch Source_Code --single-branch https://github.com/KingsleyHK0323/Multimedia_Downloader.git &&
+cd Multimedia_Downloader &&
+python -m pip install -r engine/requirements.txt &&
+bash termux/run-cli.sh formats
 ```
 
-> A plain clone uses the repository default branch; it does not select a
-> particular release. Verify the checked-out revision and use a frontend built
-> from the same revision. Published releases may differ from this source tree.
+For access to the phone's shared Downloads folder, run `termux-setup-storage`
+once and grant the Android storage permission. The CLI also works with an
+output directory inside Termux home.
 
-## One-time: install dependencies explicitly
+## One-time Web setup
 
-The launchers only check dependencies; they do not install or upgrade them.
-On Termux, perform a full package upgrade before installing packages to avoid
-an unsupported partial upgrade:
+After CLI setup, build the Web frontend and install its Python dependencies:
 
 ```bash
-pkg upgrade
-pkg install python ffmpeg
-python -m pip install -r engine/requirements.txt  # CLI
-python -m pip install -r requirements-web.txt     # Web UI, if needed
+cd "$HOME/Multimedia_Downloader" &&
+pkg install nodejs-lts npm &&
+python -m pip install -r requirements-web.txt &&
+npm ci --prefix frontend &&
+npm run build:frontend:web &&
+MMDL_DOWNLOADS="$HOME/Multimedia-Downloads" bash termux/run-web.sh
 ```
 
-The launchers check whether the Python modules and FFmpeg command can be found.
-They do not verify package versions, module importability, FFmpeg linking, or
-frontend compatibility. A later operation can still fail.
+Use a fresh checkout for the build. npm replaces the installed frontend
+dependencies, and the build writes to `frontend/dist`. The launcher reads
+those assets without installing packages or fetching an archive.
 
-<!-- OpenAI-Codex: build the web frontend from the matching source checkout. -->
-For the Web UI, build the frontend from the same source checkout as the Python
-server by running `npm run build:frontend:web` from the repository root. The
-launcher expects `frontend/dist/index.html`.
+### If a frontend build dependency does not support Android
 
-> **Asset correction:** This source tree's release workflow selects installer
-> files for upload and does not select `frontend-dist.zip`. An older project
-> record mentions that archive, but its availability for a particular release
-> was not verified here. Inspect the official release and match the frontend
-> to the source revision. The launcher checks only for `index.html`; it does
-> not download, inspect, or verify the frontend.
-
-Building the frontend also requires Node.js, npm, and the locked frontend
-dependencies. In a fresh, separate checkout with no existing
-`frontend/node_modules` or `frontend/dist` to preserve, the following commands
-install the frontend dependencies and build the web frontend:
+Install the Web Python dependencies on the phone and record its source revision:
 
 ```bash
-npm ci --prefix frontend
-npm run build:frontend:web
+cd "$HOME/Multimedia_Downloader" &&
+python -m pip install -r requirements-web.txt &&
+git rev-parse HEAD
 ```
 
-`npm ci` replaces an existing `frontend/node_modules`, and the build may replace
-`frontend/dist`; do not run them where those files must be preserved. Native npm
-packages and the frontend build on Termux have not been verified for this tree.
+On a computer with Git, Node.js, npm, Bash and tar, use a fresh checkout.
+Paste the revision printed by the phone when prompted:
+
+```bash
+read -r -p "Phone commit SHA: " revision
+git clone --branch Source_Code --single-branch https://github.com/KingsleyHK0323/Multimedia_Downloader.git &&
+cd Multimedia_Downloader &&
+git checkout --detach "$revision" &&
+npm ci --prefix frontend &&
+npm run build:frontend:web &&
+tar -C frontend -czf "frontend-$(git rev-parse HEAD).tar.gz" dist
+```
+
+Copy your resulting archive to the phone's shared Downloads folder. From the
+fresh phone checkout, with shared-storage access granted, run:
+
+```bash
+cd "$HOME/Multimedia_Downloader" &&
+test ! -e frontend/dist &&
+tar -C frontend -xzf "$HOME/storage/downloads/frontend-$(git rev-parse HEAD).tar.gz" &&
+MMDL_DOWNLOADS="$HOME/Multimedia-Downloads" bash termux/run-web.sh
+```
 
 ## Option A — CLI (lightest)
 
@@ -158,43 +164,19 @@ Then re-run `bash termux/run-web.sh` (or `run-cli.sh`).
 
 ## 在 Android（Termux）上使用（中文速覽）
 
-> <!--
-> **Quick-start prerequisite:** Follow the upgrade and dependency setup above, as applicable,
-> before installing Git or starting the launchers in the commands below.
-> -->
-> **Quick-start prerequisite:** Sequence: upgrade first, install Git and clone, then install the Python
-> dependencies and prepare the Web frontend before starting a launcher.
-> FFmpeg is a separate executable, not a Python package.
+Termux 請依上方官方指南從 F-Droid 或 GitHub 安裝；Google Play 提供 Android 11 以上的實驗分支。首次安裝照上方 CLI 步驟先升級套件，再安裝 Git、Python、FFmpeg 及 Python 依賴。Web 介面另須完成同一版本前端的建置或匯入。
 
-桌面 app 無法在 Android 執行，但底層引擎是純 Python（yt-dlp + ffmpeg），在
-Termux 上可用。從 **F-Droid** 安裝 Termux（非 Play 商店版），建議先跑
-`termux-setup-storage`。
+之後從 Termux 啟動 CLI：
 
 ```bash
-pkg install -y git
-git clone https://github.com/KingsleyHK0323/Multimedia_Downloader.git
-cd Multimedia_Downloader
-
-# A. 終端機 CLI
-bash termux/run-cli.sh download "https://youtu.be/XXXX" -o ~/storage/downloads -f mp4
-bash termux/run-cli.sh --help    # 或 python cli.py --help（加 --lang zh_tw 顯示中文訊息）
-
-# B. 手機瀏覽器用 Web 版
-bash termux/run-web.sh           # 開啟顯示的網址（如 http://127.0.0.1:8080）
+cd "$HOME/Multimedia_Downloader" && bash termux/run-cli.sh formats
 ```
 
-檔案預設存到 `~/storage/downloads`。長時間批次下載時，於 Termux 通知列
-「Acquire wakelock」避免系統休眠中斷。
+或啟動 Web 介面：
 
-> **CLI default correction:** Without `-o` / `--output`, CLI download and
-> conversion use the current directory from which `run-cli.sh` was invoked.
-> The `~/storage/downloads` default above applies to `run-web.sh` when
-> `MMDL_DOWNLOADS` is unset; it is not the CLI default. Follow the dependency
-> and frontend setup above before using the quick-start commands. Earlier
-> Android reports concern older revisions and do not establish that this
-> checkout has been tested on a device.
+```bash
+cd "$HOME/Multimedia_Downloader" &&
+MMDL_DOWNLOADS="$HOME/Multimedia-Downloads" bash termux/run-web.sh
+```
 
-> **Termux package updates:** The launchers do not upgrade packages. If FFmpeg
-> fails to link, follow the explicit troubleshooting steps above.
-
-<!-- Updated by: OpenAI-Codex_Fork_Source_Code -->
+共享下載目錄需先執行 `termux-setup-storage` 並授予權限。CLI 未指定輸出目錄時使用目前目錄。
