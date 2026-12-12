@@ -44,36 +44,26 @@ test('a newer failing run overrides an older success', () => {
   assert.notEqual(verify([run(ci), run(matrix), run(matrix, { id: 2, conclusion: 'failure' })]), 0);
 });
 
-// OpenAI-Codex: package publication must recheck the same exact-commit gates.
-const packageWorkflow = await readFile(new URL('../workflows/npm-package.yml', import.meta.url), 'utf8');
-const packagePieces = packageWorkflow.split('SHA="$sha" node -e \x27\n').slice(1);
-assert.equal(packagePieces.length, 2);
-const packageScript = (part) => part.split('\x27 < "$RUNNER_TEMP/package-runs.json"; then')[0]
-  .split('\n').map((line) => line.trim()).join('\n').trim();
-assert.equal(packageScript(packagePieces[0]), packageScript(packagePieces[1]));
-function verifyPackage(runs, total = runs.length) {
-  const result = spawnSync(process.execPath, ['-e', packageScript(packagePieces[0])], {
-    input: JSON.stringify({ total_count: total, workflow_runs: runs }),
-    encoding: 'utf8', env: { ...process.env, SHA: sha }, timeout: 5000,
-  });
-  assert.equal(result.error, undefined);
-  return result.status;
-}
-test('package publication accepts both passing exact-commit checks', () => {
-  assert.equal(verifyPackage([run(ci), run(matrix)]), 0);
-});
-test('package publication rejects missing, incomplete and stale checks', () => {
-  assert.notEqual(verifyPackage([run(ci)]), 0);
-  assert.notEqual(verifyPackage([run(ci), run(matrix, { status: 'in_progress', conclusion: null })]), 0);
-  assert.notEqual(verifyPackage([run(ci), run(matrix, { head_sha: 'b'.repeat(40) })]), 0);
-  assert.notEqual(verifyPackage([run(ci), run(matrix, { head_branch: 'other' })]), 0);
-  assert.notEqual(verifyPackage([run(ci), run(matrix, { event: 'pull_request' })]), 0);
-});
-test('package publication rejects newer failures or incomplete API results', () => {
-  assert.notEqual(verifyPackage([run(ci), run(matrix), run(matrix, { id: 2, conclusion: 'failure' })]), 0);
-  assert.notEqual(verifyPackage([run(ci), run(matrix)], 3), 0);
-  assert.notEqual(verifyPackage([run(ci), run(matrix)], 101), 0);
-  assert.notEqual(verifyPackage([run(ci), run(matrix, { id: null })]), 0);
+// OpenAI-Codex_Source_Code: assert both package gates use the shared exact-run checker.
+const packageWorkflow = (await readFile(new URL('../workflows/npm-package.yml', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
+const packageBuildGate = packageWorkflow.split('      - name: Verify source version and release checks\n')[1]
+  ?.split('\n      - name: Build web application')[0];
+const packagePublishGate = packageWorkflow.split('      - name: Recheck release and publish the tested archive\n')[1]
+  ?.split('\n          mapfile -t archives')[0];
+assert.ok(packageBuildGate && packagePublishGate);
+test('npm publication queries each required workflow and event separately at both gates', () => {
+  for (const gate of [packageBuildGate, packagePublishGate]) {
+    assert.match(gate, /for workflow in ci python-matrix; do/);
+    assert.match(gate, /for event in push workflow_dispatch; do/);
+    assert.match(gate, /actions\/workflows\/\$workflow\.yml\/runs\?head_sha=\$sha&branch=Source_Code&event=\$event&per_page=100/);
+    assert.match(gate, /verify-exact-commit-workflow-runs\.mjs/);
+    assert.doesNotMatch(gate, /actions\/runs\?head_sha=/);
+  }
+  assert.match(packageBuildGate, /checks_dir=source\/\.github\/scripts/);
+  assert.match(packageBuildGate, /\[\[ "\$MODE" != release \]\] \|\| checks_dir=automation\/\.github\/scripts/);
+  assert.match(packagePublishGate, /node automation\/\.github\/scripts\/verify-exact-commit-workflow-runs\.mjs/);
+  assert.match(packageWorkflow.split('  pull_request:\n')[1]?.split('\n  push:')[0],
+    /\.github\/scripts\/verify-exact-commit-workflow-runs\.mjs/);
 });
 
 // OpenAI-Codex: beta releases must meet the same exact-commit requirements.

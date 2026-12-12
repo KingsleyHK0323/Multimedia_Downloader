@@ -12,6 +12,7 @@
 
 ### Unreleased
 
+- Verify npm publication with complete, workflow-scoped CI and Python matrix results for the exact `Source_Code` commit. (OpenAI-Codex_Source_Code)
 - Restrict Linux AppImage release staging to Multimedia Downloader artifacts, excluding linuxdeploy helper images. (OpenAI-Codex_Source_Code)
 
 ### [4.3.26] — 2026-12-11 (Public Beta)
