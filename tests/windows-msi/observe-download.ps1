@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)] [version] $ExpectedVersion,
     [Parameter(Mandatory)] [uri] $MediaUrl,
     [Parameter(Mandatory)] [string] $OutputDirectory,
-    [Parameter(Mandatory)] [string] $EvidenceDirectory
+    [Parameter(Mandatory)] [string] $EvidenceDirectory,
+    [switch] $VerifyFolderPickerCancellation
 )
 
 $ErrorActionPreference = 'Stop'
@@ -136,6 +137,43 @@ function Select-NativeOutputFolder($Panel, $Save, [string] $Directory) {
             [StringComparison]::OrdinalIgnoreCase)
     } 'the selected output folder in the installed application' 8)
 }
+# OpenAI-Codex_Source_Code: verify Cancel closes the native dialog without changing the chosen path.
+function Cancel-NativeOutputFolder($Panel, $Save, [string] $ExpectedDirectory) {
+    $choose = Wait-For {
+        Find-ByCaption $Panel $button '^Choose Folder$'
+    } 'the native output folder button for cancellation'
+    Show-Control $choose
+    $choose.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $mainHandle = $window.Current.NativeWindowHandle
+    $dialog = Wait-For {
+        foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+                [System.Windows.Automation.TreeScope]::Children,
+                [System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($candidate.Current.ProcessId -eq $app.Id -and
+                $candidate.Current.NativeWindowHandle -ne $mainHandle) {
+                return $candidate
+            }
+        }
+    } 'the native folder picker window to cancel'
+    $dialogHandle = $dialog.Current.NativeWindowHandle
+    if ($dialogHandle -eq 0) { throw 'The native folder picker has no window handle.' }
+    $dialog.SetFocus()
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    [void](Wait-For {
+        $stillOpen = $false
+        foreach ($candidate in [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+                [System.Windows.Automation.TreeScope]::Children,
+                [System.Windows.Automation.Condition]::TrueCondition)) {
+            if ($candidate.Current.NativeWindowHandle -eq $dialogHandle) { $stillOpen = $true; break }
+        }
+        if (-not $stillOpen) { return $true }
+    } 'the cancelled native folder picker to close' 8)
+    [void](Wait-For {
+        $value = $Save.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+        if ([string]::Equals([IO.Path]::GetFullPath($value), [IO.Path]::GetFullPath($ExpectedDirectory),
+                [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    } 'the original output folder after cancellation' 8)
+}
 function Read-BrowserChoice($Element) {
     $value = $null
     if ($Element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref] $value) -and $value.Current.Value) {
@@ -234,7 +272,14 @@ try {
     if ($saveIsReadOnly) {
         Select-NativeOutputFolder $panel $save ([IO.Path]::GetFullPath($OutputDirectory))
         $evidence.controls.savePathSelection = 'native-folder-picker'
+        if ($VerifyFolderPickerCancellation) {
+            Cancel-NativeOutputFolder $panel $save ([IO.Path]::GetFullPath($OutputDirectory))
+            $evidence.controls.folderPickerCancellationPreservedPath = $true
+        }
     } else {
+        if ($VerifyFolderPickerCancellation) {
+            throw 'The folder-picker acceptance build must expose a read-only native output control.'
+        }
         # Keep the pinned v4.3.25 MSI regression path for its editable Save Location field.
         Set-Input $save ([IO.Path]::GetFullPath($OutputDirectory))
         $evidence.controls.savePathSelection = 'legacy-editable-field'

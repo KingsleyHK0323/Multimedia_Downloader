@@ -1,0 +1,154 @@
+# OpenAI-Codex_Source_Code: validate the merged folder picker using an MSI built from this PR's trusted base.
+name: Windows MSI folder-picker acceptance
+
+on:
+  pull_request:
+    branches: [Source_Code]
+    paths:
+      - .github/workflows/windows-msi-folder-picker-acceptance.yml
+      - tests/windows-msi/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-msi-folder-picker-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify-context:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    name: Verify trusted Source_Code base
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      source_sha: ${{ steps.verify.outputs.source_sha }}
+      app_version: ${{ steps.verify.outputs.app_version }}
+    steps:
+      - name: Checkout PR acceptance scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            tests/windows-msi
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Check workflow and pinned-MSI invariants
+        run: node tests/windows-msi/folder-picker-workflow.test.mjs
+
+      - name: Checkout the exact trusted base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted-source
+          persist-credentials: false
+          sparse-checkout: |
+            /package.json
+          sparse-checkout-cone-mode: false
+
+      - name: Verify repository, branch, commit, and app version
+        id: verify
+        env:
+          REPOSITORY: ${{ github.repository }}
+          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_BASE_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          SOURCE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          repository = os.environ["REPOSITORY"]
+          if os.environ["PR_HEAD_REPOSITORY"] != repository:
+              raise SystemExit("Only same-repository pull requests may run this acceptance build.")
+          if os.environ["PR_BASE_REPOSITORY"] != repository or os.environ["PR_BASE_REF"] != "Source_Code":
+              raise SystemExit("The trusted base must be this repository's Source_Code branch.")
+          source_sha = os.environ["SOURCE_SHA"]
+          if not re.fullmatch(r"[0-9a-f]{40}", source_sha):
+              raise SystemExit("The Source_Code base SHA is not a full lowercase commit hash.")
+          checked_out = subprocess.run(
+              ["git", "rev-parse", "HEAD"], cwd="trusted-source", check=True,
+              capture_output=True, text=True,
+          ).stdout.strip()
+          if checked_out != source_sha:
+              raise SystemExit("The trusted source checkout does not match the PR base SHA.")
+          package = json.loads(Path("trusted-source/package.json").read_text(encoding="utf-8"))
+          version = package.get("version")
+          if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              raise SystemExit("The trusted Source_Code package version is invalid.")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"source_sha={source_sha}\napp_version={version}\n")
+          PY
+
+  build-windows:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    name: Build MSI from trusted Source_Code base
+    needs: [verify-context]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-build.yml
+    with:
+      platform: windows-latest
+      source_sha: ${{ needs.verify-context.outputs.source_sha }}
+      verify_only: true
+
+  verify-folder-picker:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    name: Install and operate the folder picker on hosted Windows
+    needs: [verify-context, build-windows]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout PR acceptance scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tests/windows-msi
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Download only the MSI build artifact from this workflow run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-windows.outputs.artifact_id }}
+          path: ${{ runner.temp }}/issue160-folder-picker-${{ github.run_id }}-${{ github.run_attempt }}/artifact
+          merge-multiple: true
+          digest-mismatch: error
+
+      - name: Install the verified build and test Download and Convert folders
+        env:
+          MSI_ARTIFACT_DIRECTORY: ${{ runner.temp }}/issue160-folder-picker-${{ github.run_id }}-${{ github.run_attempt }}/artifact
+          EXPECTED_VERSION: ${{ needs.verify-context.outputs.app_version }}
+          SOURCE_SHA: ${{ needs.verify-context.outputs.source_sha }}
+          ARTIFACT_ID: ${{ needs.build-windows.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.build-windows.outputs.artifact_digest }}
+          BUILD_JOB_ID: ${{ needs.build-windows.outputs.job_id }}
+          WORKFLOW_RUN_ID: ${{ github.run_id }}
+          WORKFLOW_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: python -u tests/windows-msi/run-folder-picker-acceptance.py
+
+      - name: Save folder-picker evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msi-folder-picker-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issue160-folder-picker-${{ github.run_id }}-${{ github.run_attempt }}/evidence/**/*.json
+          if-no-files-found: warn
+          retention-days: 7

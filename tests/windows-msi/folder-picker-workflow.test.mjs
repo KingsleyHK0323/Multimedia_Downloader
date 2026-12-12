@@ -1,0 +1,82 @@
+// OpenAI-Codex_Source_Code: protect the dedicated hosted MSI folder-picker acceptance path.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const directory = dirname(fileURLToPath(import.meta.url));
+const root = join(directory, "..", "..");
+const read = (path) => readFileSync(join(root, path), "utf8");
+
+const workflow = read(".github/workflows/windows-msi-folder-picker-acceptance.yml");
+const oldWorkflow = read(".github/workflows/windows-msi-acceptance.yml");
+const oldAcceptance = read("tests/windows-msi/run_acceptance.py");
+const downloadObserver = read("tests/windows-msi/observe-download.ps1");
+const convertObserver = read("tests/windows-msi/observe-convert-folder-picker.ps1");
+const acceptance = read("tests/windows-msi/run-folder-picker-acceptance.py");
+
+assert.match(workflow, /pull_request:\s*\n\s+branches:\s*\[Source_Code\]/);
+assert.match(workflow, /windows-msi-folder-picker-acceptance\.yml/);
+assert.match(workflow, /tests\/windows-msi\/\*\*/);
+assert.equal((workflow.match(/head\.repo\.full_name == github\.repository/g) ?? []).length, 3);
+assert.match(workflow, /PR_BASE_REF.*github\.event\.pull_request\.base\.ref/);
+assert.match(workflow, /PR_BASE_REPOSITORY.*github\.event\.pull_request\.base\.repo\.full_name/);
+assert.match(workflow, /ref:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\}\}/);
+assert.match(workflow, /checked_out != source_sha/);
+assert.match(workflow, /uses:\s*\.\/\.github\/workflows\/release-build\.yml/);
+assert.match(workflow, /platform:\s*windows-latest/);
+assert.match(workflow, /source_sha:\s*\$\{\{\s*needs\.verify-context\.outputs\.source_sha\s*\}\}/);
+assert.match(workflow, /verify_only:\s*true/);
+assert.match(workflow, /artifact-ids:\s*\$\{\{\s*needs\.build-windows\.outputs\.artifact_id\s*\}\}/);
+assert.match(workflow, /digest-mismatch:\s*error/);
+assert.match(workflow, /ARTIFACT_DIGEST:\s*\$\{\{\s*needs\.build-windows\.outputs\.artifact_digest\s*\}\}/);
+assert.match(workflow, /path:\s*\$\{\{\s*runner\.temp\s*\}\}\/issue160-folder-picker-\$\{\{\s*github\.run_id\s*\}\}-\$\{\{\s*github\.run_attempt\s*\}\}\/artifact/);
+assert.equal((workflow.match(/issue160-folder-picker-\$\{\{\s*github\.run_id\s*\}\}-\$\{\{\s*github\.run_attempt\s*\}\}/g) ?? []).length, 3);
+assert.match(workflow, /evidence\/\*\*\/\*\.json/);
+assert.match(workflow, /retention-days:\s*7/);
+assert.match(workflow, /permissions:\s*\n\s+contents:\s*read/);
+assert.doesNotMatch(workflow, /secrets\.|pull_request_target|npm\s+publish|create-release|gh\s+release/i);
+
+const downloadBlock = workflow.slice(
+  workflow.indexOf("uses: actions/download-artifact@"),
+  workflow.indexOf("- name: Install the verified build"),
+);
+assert.doesNotMatch(downloadBlock, /github-token:|run-id:|repository:/);
+assert.match(downloadBlock, /artifact-ids:/);
+
+assert.match(oldWorkflow, /windows-msi-acceptance\.yml/);
+assert.match(oldWorkflow, /tests\/windows-msi\/run_acceptance\.py/);
+assert.match(oldAcceptance, /VERSION = "4\.3\.25"/);
+assert.match(oldAcceptance, /MSI_SHA256 = "[0-9a-f]{64}"/);
+assert.doesNotMatch(oldAcceptance, /folder-picker-acceptance/);
+
+assert.match(downloadObserver, /\[switch\]\s+\$VerifyFolderPickerCancellation/);
+assert.match(downloadObserver, /Cancel-NativeOutputFolder/);
+assert.match(downloadObserver, /folderPickerCancellationPreservedPath\s*=\s*\$true/);
+assert.match(downloadObserver, /legacy-editable-field/);
+assert.match(convertObserver, /ControlTypeProperty/);
+assert.match(convertObserver, /Choose Folder/);
+assert.match(convertObserver, /Expected the native and typed-path Add Files buttons/);
+assert.match(convertObserver, /\$add = \$addButtons\[-1\]/);
+assert.match(convertObserver, /Select-NativeOutputFolder/);
+assert.match(convertObserver, /Cancel-NativeOutputFolder/);
+assert.match(convertObserver, /SendWait\('\{ESC\}'\)/);
+assert.match(convertObserver, /Start Convert/);
+assert.match(convertObserver, /completedStatus/);
+
+assert.match(acceptance, /from run_acceptance import inspect_desktop/);
+assert.match(acceptance, /RUNNER_ENVIRONMENT.*github-hosted/s);
+assert.match(acceptance, /RUNNER_OS.*Windows/s);
+assert.match(acceptance, /artifact_root"\]\.rglob\("\*\.msi"\)/);
+assert.match(acceptance, /len\(candidates\) != 1/);
+assert.match(acceptance, /expected_name = f"Multimedia Downloader_/);
+assert.match(acceptance, /hashlib\.file_digest/);
+assert.match(acceptance, /observe-download\.ps1/);
+assert.match(acceptance, /-VerifyFolderPickerCancellation/);
+assert.match(acceptance, /observe-convert-folder-picker\.ps1/);
+assert.match(acceptance, /folderPickerCancellationPreservedPath/);
+assert.match(acceptance, /conversion-input\.avi/);
+assert.match(acceptance, /ffmpeg_decode/);
+assert.doesNotMatch(acceptance, /releases\/download|https?:\/\/(?!127\.0\.0\.1)/i);
+
+console.log("Hosted Windows MSI folder-picker workflow invariants passed.");
