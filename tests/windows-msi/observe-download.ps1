@@ -257,6 +257,69 @@ function Normalize-AccessiblePath([string] $Value) {
     if ([string]::IsNullOrWhiteSpace($trimmed) -or -not [IO.Path]::IsPathRooted($trimmed)) { return $null }
     try { return [IO.Path]::GetFullPath($trimmed) } catch { return $null }
 }
+# OpenAI-Codex_Source_Code: enter the verified native path field and read its value across the process boundary.
+function Set-NativePickerTextEntry([IntPtr] $DialogHandle, [IntPtr] $EditHandle, $EditElement,
+        [string] $ExpectedPath, $PathEntry) {
+    $currentThread = [OpenAICodexIssue160NativeWindow]::GetCurrentThreadId()
+    $targetThread = [OpenAICodexIssue160NativeWindow]::GetWindowThreadId($EditHandle)
+    if ($targetThread -eq 0) { throw 'Could not identify the native path edit thread.' }
+    $attached = $false
+    try {
+        if ($currentThread -ne $targetThread) {
+            if (-not [OpenAICodexIssue160NativeWindow]::AttachThreadInput($currentThread, $targetThread, $true)) {
+                throw 'Could not attach input to the native path edit thread.'
+            }
+            $attached = $true
+        }
+        $valuePattern = $null
+        if ($EditElement.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref] $valuePattern)) {
+            $PathEntry.valuePatternAvailable = $true
+            try {
+                $valuePattern.SetValue($ExpectedPath)
+                $PathEntry.valuePatternSetValueSucceeded = $true
+            } catch {
+                $PathEntry.valuePatternError = $_.Exception.GetType().FullName
+            }
+        } else {
+            $PathEntry.valuePatternAvailable = $false
+            $PathEntry.valuePatternSetValueSucceeded = $false
+        }
+        [void][OpenAICodexIssue160NativeWindow]::SetFocusNative($EditHandle)
+        [void](Wait-For {
+            if ([OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -eq $DialogHandle -and
+                [OpenAICodexIssue160NativeWindow]::GetFocus() -eq $EditHandle) { return $true }
+        } 'the verified native path edit to receive keyboard focus' 8)
+        [Windows.Forms.SendKeys]::SendWait('^a')
+        foreach ($character in $ExpectedPath.ToCharArray()) {
+            $key = switch ([string]$character) {
+                '+' { '{+}'; break }
+                '^' { '{^}'; break }
+                '%' { '{%}'; break }
+                '~' { '{~}'; break }
+                '(' { '{(}'; break }
+                ')' { '{)}'; break }
+                '{' { '{{}'; break }
+                '}' { '{}}'; break }
+                default { [string]$character }
+            }
+            [Windows.Forms.SendKeys]::SendWait($key)
+        }
+        [void](Wait-For {
+            $rawValue = [OpenAICodexIssue160NativeWindow]::GetControlText($EditHandle).TrimEnd([char]13, [char]10)
+            $PathEntry.observedValue = $rawValue
+            $normalizedPath = Normalize-AccessiblePath $rawValue
+            $PathEntry.observedNormalizedPath = $normalizedPath
+            if ($normalizedPath -and [string]::Equals(
+                    $normalizedPath, $ExpectedPath, [StringComparison]::OrdinalIgnoreCase)) {
+                $PathEntry.matched = $true
+                Save-Evidence
+                return $true
+            }
+        } 'the exact absolute path in the native picker edit' 8)
+    } finally {
+        if ($attached) { [void][OpenAICodexIssue160NativeWindow]::AttachThreadInput($currentThread, $targetThread, $false) }
+    }
+}
 # OpenAI-Codex_Source_Code: fill and read back the hosted Windows Folder edit before accepting the real dialog.
 function Set-NativeFolderPickerPath([int] $Handle, [string] $Directory) {
     $expectedFullPath = [IO.Path]::GetFullPath($Directory)
@@ -284,12 +347,6 @@ function Set-NativeFolderPickerPath([int] $Handle, [string] $Directory) {
         throw 'The native Folder edit AutomationId or process did not match the hosted evidence.'
     }
     Record-NativePicker $dialog $edit 'select-folder'
-    $before = [OpenAICodexIssue160NativeWindow]::GetWindowCaption($editHandle)
-    if (-not [OpenAICodexIssue160NativeWindow]::SetWindowTextNative($editHandle, $expectedFullPath)) {
-        throw 'Could not set the verified native Folder edit.'
-    }
-    $rawValue = [OpenAICodexIssue160NativeWindow]::GetWindowCaption($editHandle)
-    $normalizedPath = Normalize-AccessiblePath $rawValue
     $pathEntry = [ordered]@{
         automationId = $edit.Current.AutomationId
         controlId = 1152
@@ -297,15 +354,17 @@ function Set-NativeFolderPickerPath([int] $Handle, [string] $Directory) {
         className = [OpenAICodexIssue160NativeWindow]::GetWindowClassName($editHandle)
         processId = $app.Id
         nativeWindowHandle = $editHandle.ToInt64()
-        before = $before
         expectedPath = $expectedFullPath
-        observedValue = $rawValue
-        observedNormalizedPath = $normalizedPath
-        matched = ($normalizedPath -and [string]::Equals(
-            $normalizedPath, $expectedFullPath, [StringComparison]::OrdinalIgnoreCase))
-        mechanism = 'SetWindowTextW and GetWindowTextW'
+        observedValue = $null
+        observedNormalizedPath = $null
+        matched = $false
+        valuePatternAvailable = $false
+        valuePatternSetValueSucceeded = $false
+        valuePatternError = $null
+        mechanism = 'UIA ValuePattern.SetValue when supported, then focused per-character keyboard input and WM_GETTEXT'
     }
     $evidence.nativePickerObservations[$evidence.nativePickerObservations.Count - 1].pathEntry = $pathEntry
+    Set-NativePickerTextEntry $dialogHandle $editHandle $edit $expectedFullPath $pathEntry
     Save-Evidence
     if (-not $pathEntry.matched) { throw 'The native Folder edit did not echo the requested absolute path.' }
 }
@@ -473,14 +532,22 @@ public static class OpenAICodexIssue160NativeWindow {
     public static extern IntPtr GetParent(IntPtr handle);
     [DllImport("user32.dll", EntryPoint = "GetDlgItem")]
     public static extern IntPtr GetDialogItem(IntPtr dialog, int itemId);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SetWindowTextW")]
-    public static extern bool SetWindowTextNative(IntPtr handle, string text);
+    [DllImport("user32.dll")]
+    public static extern bool AttachThreadInput(uint attach, uint attachTo, bool attachState);
+    [DllImport("user32.dll", EntryPoint = "SetFocus")]
+    public static extern IntPtr SetFocusNative(IntPtr handle);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetFocus();
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetWindowTextW")]
     private static extern int GetWindowTextNative(IntPtr handle, StringBuilder text, int maxCount);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr handle, out uint processId);
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern IntPtr SendMessageNative(IntPtr handle, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessageTextNative(IntPtr handle, uint message, IntPtr wParam, StringBuilder text);
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", SetLastError = true)]
@@ -499,6 +566,15 @@ public static class OpenAICodexIssue160NativeWindow {
         uint processId;
         GetWindowThreadProcessId(handle, out processId);
         return processId;
+    }
+    public static uint GetWindowThreadId(IntPtr handle) {
+        uint processId;
+        return GetWindowThreadProcessId(handle, out processId);
+    }
+    public static string GetControlText(IntPtr handle) {
+        var text = new StringBuilder(2048);
+        SendMessageTextNative(handle, 0x000D, (IntPtr)text.Capacity, text);
+        return text.ToString();
     }
     public static void SendButtonClick(IntPtr handle) {
         SendMessageNative(handle, 0x00F5, IntPtr.Zero, IntPtr.Zero);
