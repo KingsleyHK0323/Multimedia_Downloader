@@ -10,7 +10,12 @@ The simulation uses fictional URLs, files, progress, and outputs. It does not co
 - An interactive, browser-only walkthrough of download, conversion, queue, and AI plan review screens.
 - Direct links to the source repository, releases, user manual, API reference, and Discord community.
 - English, Traditional Chinese, and Simplified Chinese page copy.
+- Footer links to localized terms, privacy, cookies, disclaimer, copyright, and accessibility sections.
 - Self-hosted League Spartan and Figtree variable fonts under the SIL Open Font License 1.1.
+
+## Privacy and policies
+
+The website has no account, contact, newsletter, or payment forms. Its application code does not include analytics, advertising, or media-service API integrations, and it does not set cookies or write the simulation state or selected language to browser storage. GitHub Pages hosts the site and states that it logs and stores visitor IP addresses for security purposes. See the in-page policies and [GitHub's Privacy Statement](https://github.com/site/privacy) for the separate hosting-platform practices.
 
 ## Project resources
 
@@ -49,3 +54,4 @@ Copyright (c) Kingsley.
 - Third-party materials keep their own license terms. See [Third-Party Notices](THIRD_PARTY_NOTICES.md) for the bundled fonts.
 
 <!-- OpenAI-Codex: rewrote the website README for its project-guide role. -->
+<!-- OpenAI-Codex_Website: documented the localized policy section and hosting privacy boundary. -->

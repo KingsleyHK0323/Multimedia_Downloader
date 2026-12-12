@@ -1,5 +1,12 @@
 # Change Log
 
+## 2026-12-12
+
+- Added English, Traditional Chinese, and Simplified Chinese terms, privacy, cookies, disclaimer, copyright, and accessibility sections with direct footer links; updated the footer copyright year to 2026.
+- Clarified GitHub Pages hosting data, the absence of site-authored cookies and browser storage, and the distinction between the project licenses and third-party materials.
+- Added a keyboard skip link, corrected the demo mode controls to use toggle-button semantics, and preserved the existing visible focus and reduced-motion support. (OpenAI-Codex_Website)
+- Ignored local website acceptance output under Resource/acceptance/ so build artifacts are not included in source uploads. (OpenAI-Codex_Website)
+
 ## 2026-12-02
 
 - Added a direct link to the published API reference in Resources for all three languages. (OpenAI-Codex)

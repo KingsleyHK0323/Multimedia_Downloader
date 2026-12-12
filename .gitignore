@@ -2,3 +2,5 @@ node_modules/
 dist/
 .taste-skill/
 .impeccable/
+# OpenAI-Codex_Website: keep local acceptance output out of source uploads.
+/Resource/acceptance/
