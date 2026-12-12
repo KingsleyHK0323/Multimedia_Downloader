@@ -180,39 +180,6 @@ function Get-NativePickerButtonSnapshot($Dialog) {
         }
     )
 }
-# OpenAI-Codex_Source_Code: capture native dialog location controls for post-Enter navigation proof.
-function Get-NativePickerControlSnapshot($Dialog) {
-    @(
-        foreach ($control in $Dialog.FindAll(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($control.Current.ProcessId -ne $app.Id) { continue }
-            $value = $null
-            $valuePattern = $null
-            if ($control.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref] $valuePattern)) {
-                try { $value = $valuePattern.Current.Value } catch { $value = '<unavailable>' }
-            }
-            $selected = $false
-            $selectionPattern = $null
-            if ($control.TryGetCurrentPattern(
-                    [System.Windows.Automation.SelectionItemPattern]::Pattern, [ref] $selectionPattern)) {
-                try { $selected = $selectionPattern.Current.IsSelected } catch { $selected = $false }
-            }
-            [ordered]@{
-                type = $control.Current.ControlType.ProgrammaticName
-                name = $control.Current.Name
-                automationId = $control.Current.AutomationId
-                value = $value
-                processId = $control.Current.ProcessId
-                nativeWindowHandle = $control.Current.NativeWindowHandle
-                visible = -not $control.Current.IsOffscreen
-                enabled = $control.Current.IsEnabled
-                keyboardFocusable = $control.Current.IsKeyboardFocusable
-                selected = $selected
-            }
-        }
-    )
-}
 function Invoke-NativePickerCommand($Dialog, [int] $CommandId) {
     $automationId = [string]$CommandId
     $matches = @(
@@ -290,55 +257,57 @@ function Normalize-AccessiblePath([string] $Value) {
     if ([string]::IsNullOrWhiteSpace($trimmed) -or -not [IO.Path]::IsPathRooted($trimmed)) { return $null }
     try { return [IO.Path]::GetFullPath($trimmed) } catch { return $null }
 }
-function Confirm-NativePickerNavigation([int] $Handle, [string] $ExpectedPath) {
-    $expectedFullPath = [IO.Path]::GetFullPath($ExpectedPath)
-    $expectedLeaf = [IO.Path]::GetFileName($expectedFullPath)
-    $observation = $evidence.nativePickerObservations[$evidence.nativePickerObservations.Count - 1]
-    $navigation = [ordered]@{
-        expectedPath = $expectedFullPath
-        state = 'waiting-for-location'
-        matchedControl = $null
-        controls = @()
+# OpenAI-Codex_Source_Code: fill and read back the hosted Windows Folder edit before accepting the real dialog.
+function Set-NativeFolderPickerPath([int] $Handle, [string] $Directory) {
+    $expectedFullPath = [IO.Path]::GetFullPath($Directory)
+    if (-not (Test-Path -LiteralPath $expectedFullPath -PathType Container)) {
+        throw 'The expected Download folder does not exist.'
     }
-    $observation.navigation = $navigation
+    $dialog = Get-NativePickerDialog $Handle
+    if ($null -eq $dialog) { throw 'The original native folder dialog is no longer open.' }
+    Confirm-NativePickerForeground $dialog
+    $dialogHandle = [IntPtr]([int]$dialog.Current.NativeWindowHandle)
+    $labelHandle = [OpenAICodexIssue160NativeWindow]::GetDialogItem($dialogHandle, 1090)
+    $editHandle = [OpenAICodexIssue160NativeWindow]::GetDialogItem($dialogHandle, 1152)
+    if ($labelHandle -eq [IntPtr]::Zero -or $editHandle -eq [IntPtr]::Zero -or
+        [OpenAICodexIssue160NativeWindow]::GetParent($labelHandle) -ne $dialogHandle -or
+        [OpenAICodexIssue160NativeWindow]::GetParent($editHandle) -ne $dialogHandle -or
+        [OpenAICodexIssue160NativeWindow]::GetWindowCaption($labelHandle) -cne 'Folder:' -or
+        [OpenAICodexIssue160NativeWindow]::GetWindowClassName($editHandle) -cne 'Edit' -or
+        [OpenAICodexIssue160NativeWindow]::GetWindowProcessId($editHandle) -ne [uint32]$app.Id -or
+        -not [OpenAICodexIssue160NativeWindow]::IsWindowVisible($editHandle) -or
+        -not [OpenAICodexIssue160NativeWindow]::IsWindowEnabled($editHandle)) {
+        throw 'The native Folder edit is not the verified visible child of the app folder dialog.'
+    }
+    $edit = [System.Windows.Automation.AutomationElement]::FromHandle($editHandle)
+    if ($edit.Current.AutomationId -cne '1152' -or $edit.Current.ProcessId -ne $app.Id) {
+        throw 'The native Folder edit AutomationId or process did not match the hosted evidence.'
+    }
+    Record-NativePicker $dialog $edit 'select-folder'
+    $before = [OpenAICodexIssue160NativeWindow]::GetWindowCaption($editHandle)
+    if (-not [OpenAICodexIssue160NativeWindow]::SetWindowTextNative($editHandle, $expectedFullPath)) {
+        throw 'Could not set the verified native Folder edit.'
+    }
+    $rawValue = [OpenAICodexIssue160NativeWindow]::GetWindowCaption($editHandle)
+    $normalizedPath = Normalize-AccessiblePath $rawValue
+    $pathEntry = [ordered]@{
+        automationId = $edit.Current.AutomationId
+        controlId = 1152
+        label = [OpenAICodexIssue160NativeWindow]::GetWindowCaption($labelHandle)
+        className = [OpenAICodexIssue160NativeWindow]::GetWindowClassName($editHandle)
+        processId = $app.Id
+        nativeWindowHandle = $editHandle.ToInt64()
+        before = $before
+        expectedPath = $expectedFullPath
+        observedValue = $rawValue
+        observedNormalizedPath = $normalizedPath
+        matched = ($normalizedPath -and [string]::Equals(
+            $normalizedPath, $expectedFullPath, [StringComparison]::OrdinalIgnoreCase))
+        mechanism = 'SetWindowTextW and GetWindowTextW'
+    }
+    $evidence.nativePickerObservations[$evidence.nativePickerObservations.Count - 1].pathEntry = $pathEntry
     Save-Evidence
-    [void](Wait-For {
-        $current = Get-NativePickerDialog $Handle
-        if ($null -eq $current) { return }
-        $snapshot = @(Get-NativePickerControlSnapshot $current)
-        $navigation.controls = $snapshot
-        foreach ($control in $snapshot) {
-            foreach ($candidatePath in @($control.value, $control.name)) {
-                $normalized = Normalize-AccessiblePath ([string]$candidatePath)
-                if ($normalized -and [string]::Equals(
-                        $normalized, $expectedFullPath, [StringComparison]::OrdinalIgnoreCase)) {
-                    $navigation.state = 'confirmed-by-full-path'
-                    $navigation.matchedControl = [ordered]@{
-                        type = $control.type
-                        name = $control.name
-                        automationId = $control.automationId
-                    }
-                    Save-Evidence
-                    return $true
-                }
-            }
-        }
-        $selectedLeaf = @($snapshot | Where-Object {
-            $_.selected -and $_.name -ceq $expectedLeaf -and
-            $_.type -in @('ControlType.ListItem', 'ControlType.TreeItem') -and $_.visible
-        })
-        if ($selectedLeaf.Count -eq 1) {
-            $navigation.state = 'confirmed-by-unique-selected-item'
-            $navigation.matchedControl = [ordered]@{
-                type = $selectedLeaf[0].type
-                name = $selectedLeaf[0].name
-                automationId = $selectedLeaf[0].automationId
-            }
-            Save-Evidence
-            return $true
-        }
-        $navigation.state = 'target-path-not-yet-observed'
-    } 'the native picker dialog to navigate to the requested path' 15)
+    if (-not $pathEntry.matched) { throw 'The native Folder edit did not echo the requested absolute path.' }
 }
 function Wait-ForSelectedPath([string] $PanelId, [string] $Pattern, [string] $ExpectedPath, [string] $Expected) {
     $expectedFullPath = [IO.Path]::GetFullPath($ExpectedPath)
@@ -392,19 +361,10 @@ function Select-NativeOutputFolder($Panel, [string] $Directory) {
     Set-Stage 'identify-download-native-folder-dialog'
     $dialog = Wait-For { Get-NativePickerDialog } 'the app-owned visible #32770 folder dialog'
     $dialogHandle = $dialog.Current.NativeWindowHandle
-    Set-Stage 'focus-download-native-folder-control'
+    Set-Stage 'verify-download-native-folder-dialog-foreground'
     Confirm-NativePickerForeground $dialog
-    $internal = Focus-NativePickerControl $dialog 'an internal Download folder-dialog control'
-    Record-NativePicker $dialog $internal 'select-folder'
-
-    Set-Stage 'navigate-download-native-folder-dialog'
-    [Windows.Forms.Clipboard]::SetText([IO.Path]::GetFullPath($Directory))
-    [Windows.Forms.SendKeys]::SendWait('^l')
-    [Windows.Forms.SendKeys]::SendWait('^v')
-    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-
-    Set-Stage 'verify-download-native-folder-navigation'
-    Confirm-NativePickerNavigation $dialogHandle ([IO.Path]::GetFullPath($Directory))
+    Set-Stage 'fill-download-native-folder-path'
+    Set-NativeFolderPickerPath $dialogHandle $Directory
 
     Set-Stage 'confirm-download-native-folder-selection'
     $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active native Download folder dialog'
@@ -513,6 +473,8 @@ public static class OpenAICodexIssue160NativeWindow {
     public static extern IntPtr GetParent(IntPtr handle);
     [DllImport("user32.dll", EntryPoint = "GetDlgItem")]
     public static extern IntPtr GetDialogItem(IntPtr dialog, int itemId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SetWindowTextW")]
+    public static extern bool SetWindowTextNative(IntPtr handle, string text);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetWindowTextW")]
     private static extern int GetWindowTextNative(IntPtr handle, StringBuilder text, int maxCount);
     [DllImport("user32.dll")]
