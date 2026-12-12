@@ -1,3 +1,4 @@
+# OpenAI-Codex: cover host-boundary checks for downloader platform detection.
 import unittest
 
 import _path  # noqa: F401  (sys.path shim)
@@ -43,6 +44,15 @@ class PlatformTests(unittest.TestCase):
 
     def test_is_tiktok(self):
         self.assertTrue(formats.is_tiktok("https://www.tiktok.com/@u/video/1"))
+
+    def test_platform_detection_uses_host_boundaries(self):
+        self.assertTrue(formats.is_tiktok("https://m.tiktok.com/video/1"))
+        self.assertTrue(formats.is_tiktok("www.tiktok.com/@u/video/1"))
+        self.assertFalse(formats.is_tiktok("https://tiktok.com.evil.example/video/1"))
+        self.assertFalse(formats.is_tiktok("https://evil-tiktok.com/video/1"))
+        self.assertFalse(formats.is_tiktok("https://example.test/path/tiktok.com"))
+        self.assertTrue(formats.is_douyin("https://v.douyin.com/abc"))
+        self.assertFalse(formats.is_douyin("https://douyin.com.example.test/video/1"))
 
     def test_headers_douyin(self):
         h = formats.platform_headers("https://www.douyin.com/video/1")

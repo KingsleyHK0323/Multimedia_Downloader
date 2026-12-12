@@ -1366,6 +1366,29 @@ class EndpointTests(unittest.TestCase):
                 "/api/download", json={"operation_id": operation_id, "urls": ["u"]}
             )
         self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.get_json(),
+            {
+                "error": "Another operation is already running.",
+                "error_code": "busy",
+            },
+        )
+
+    # OpenAI-Codex: sidecar exception text must never be reflected to HTTP clients.
+    def test_sidecar_exception_details_are_not_returned(self):
+        operation_id = self._reserve("download")
+        secret_detail = "Traceback (most recent call last): C:\\private\\engine.py:42"
+        failure = {"id": "download", "ok": False, "error": secret_detail}
+        with patch.object(web_app._sidecar, "dispatch", return_value=failure):
+            response = self.client.post(
+                "/api/download", json={"operation_id": operation_id, "urls": ["u"]}
+            )
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            response.get_json(),
+            {"error": "The operation could not be completed."},
+        )
+        self.assertNotIn(secret_detail, response.get_data(as_text=True))
 
     def test_conversion_response_links_only_existing_confined_outputs(self):
         operation_id = self._reserve("convert")

@@ -8,6 +8,8 @@ AI planner, tests). Ported verbatim from V3.0 ``core.py`` behaviour.
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  Format catalogue
 # ─────────────────────────────────────────────────────────────────────────────
@@ -121,11 +123,29 @@ def ensure_known(value: str, allowed: list[str], field: str) -> str:
 
 
 def is_douyin(url: str) -> bool:
-    return "douyin.com" in url or "v.douyin.com" in url
+    return _url_host_matches(url, "douyin.com")
 
 
 def is_tiktok(url: str) -> bool:
-    return "tiktok.com" in url
+    return _url_host_matches(url, "tiktok.com")
+
+
+# OpenAI-Codex: identify platform URLs from the parsed hostname, not substrings.
+def _url_host_matches(url: str, domain: str) -> bool:
+    if not isinstance(url, str) or not url:
+        return False
+    try:
+        parsed = urlsplit(url)
+        if not parsed.netloc and not parsed.scheme:
+            parsed = urlsplit("//" + url)
+        hostname = parsed.hostname
+    except ValueError:
+        return False
+    if not hostname:
+        return False
+    hostname = hostname.rstrip(".").casefold()
+    domain = domain.casefold()
+    return hostname == domain or hostname.endswith("." + domain)
 
 
 def platform_headers(url: str) -> dict[str, str]:

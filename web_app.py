@@ -211,11 +211,19 @@ def _dispatch(cmd: str, args: dict, *, operation_id=None, before_execute=None):
     if resp.get("ok"):
         return jsonify(_add_output_links(cmd, resp.get("result")))
     code = resp.get("error_code")
-    status = 409 if code in {"busy", "invalid_operation"} else 500
-    error = {"error": resp.get("error", "error")}
-    if code:
-        error["error_code"] = code
-    return jsonify(error), status
+    # OpenAI-Codex: do not return exception details from the sidecar to HTTP clients.
+    if code == "busy":
+        return jsonify(
+            {"error": "Another operation is already running.", "error_code": "busy"}
+        ), 409
+    if code == "invalid_operation":
+        return jsonify(
+            {
+                "error": "The operation is invalid or expired.",
+                "error_code": "invalid_operation",
+            }
+        ), 409
+    return jsonify({"error": "The operation could not be completed."}), 500
 
 
 # ── Path confinement ─────────────────────────────────────────────────────────
