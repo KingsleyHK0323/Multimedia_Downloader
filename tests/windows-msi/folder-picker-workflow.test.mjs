@@ -158,6 +158,14 @@ assert.match(convertObserver, /Start Convert/);
 assert.match(convertObserver, /verify-start-convert-enabled/);
 assert.match(convertObserver, /\$evidence\.convertStartEnabled = \$start\.Current\.IsEnabled/);
 assert.match(convertObserver, /completedStatus/);
+assert.match(convertObserver, /completionObservations/);
+assert.match(convertObserver, /ControlType\]::Group/);
+assert.match(convertObserver, /Show-ControlAndAncestors \$candidate/);
+assert.doesNotMatch(convertObserver, /ControlType -eq \$text -and -not \$candidate\.Current\.IsOffscreen/);
+const completedLookup = convertObserver.indexOf("NameProperty, 'Completed'");
+const completedShow = convertObserver.indexOf("Show-Control $candidate", completedLookup);
+const completedVisibilityCheck = convertObserver.indexOf("$candidate.Current.IsOffscreen", completedShow);
+assert.ok(completedLookup >= 0 && completedShow > completedLookup && completedVisibilityCheck > completedShow);
 
 assert.match(acceptance, /from run_acceptance import inspect_desktop/);
 assert.match(acceptance, /RUNNER_ENVIRONMENT.*github-hosted/s);
@@ -176,11 +184,24 @@ assert.match(acceptance, /typed_input\.get\("addFilesButtonIndex"\) != 1/);
 assert.match(acceptance, /not isinstance\(typed_input\.get\("addFilesButtonName"\), str\)/);
 assert.match(acceptance, /typed_input\.get\("valuePatternAvailable"\), bool\)/);
 assert.match(acceptance, /typed_input\.get\("valuePatternSetValueSucceeded"\), bool\)/);
+assert.match(acceptance, /typed_input\.get\("valuePatternAvailable"\) is not True/);
+assert.match(acceptance, /typed_input\.get\("valuePatternSetValueSucceeded"\) is not True/);
 assert.match(acceptance, /typed_input\.get\("keyboardCharacterInput"\) is not True/);
 assert.match(acceptance, /typed_input\.get\("expectedPath"\) != expected_input_path/);
 assert.match(acceptance, /typed_input\.get\("observedValue"\) != expected_input_path/);
 assert.match(acceptance, /observed\.get\("convertStartEnabled"\) is not True/);
 assert.match(acceptance, /observed\.get\("completedStatus"\) != "Completed"/);
+assert.match(acceptance, /def collect_convert_output_diagnostics\(/);
+assert.match(acceptance, /report\["convert_output_listing"\] = listing/);
+assert.match(acceptance, /len\(files\) != 1/);
+assert.match(acceptance, /"ffmpeg_decode": "pending"/);
+assert.match(acceptance, /output_details\["ffmpeg_decode"\] = "passed"/);
+assert.match(acceptance, /except subprocess\.TimeoutExpired as error/);
+const runConvertBlock = acceptance.slice(acceptance.indexOf("def run_convert"), acceptance.indexOf("\ndef main()"));
+assert.ok(
+  runConvertBlock.indexOf("output_errors = collect_convert_output_diagnostics") >= 0 &&
+    runConvertBlock.indexOf("output_errors = collect_convert_output_diagnostics") < runConvertBlock.indexOf("if result is None:"),
+);
 assert.match(acceptance, /conversion-input\.avi/);
 assert.match(acceptance, /ffmpeg_decode/);
 assert.match(acceptance, /len\(files\) != 1/);

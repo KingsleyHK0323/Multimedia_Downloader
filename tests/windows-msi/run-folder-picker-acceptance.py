@@ -331,6 +331,106 @@ def run_download(app, media, output_directory, evidence_directory, context, repo
         raise RuntimeError("Downloaded MP4 bytes did not match the loopback fixture.")
 
 
+def collect_convert_output_diagnostics(output_directory, expected_output, report):
+    listing = {
+        "directory_exists": output_directory.exists(),
+        "directory_is_symlink": output_directory.is_symlink(),
+        "entries": [],
+    }
+    report["convert_output_listing"] = listing
+    errors = []
+    if listing["directory_is_symlink"]:
+        errors.append("Convert output directory is a symlink.")
+        return errors
+    if not output_directory.is_dir():
+        errors.append("Convert output directory was not created.")
+        return errors
+
+    try:
+        files = sorted(output_directory.iterdir(), key=lambda item: item.name.casefold())
+    except OSError as error:
+        listing["read_error"] = f"{type(error).__name__}: {error}"
+        errors.append("Could not list the Convert output directory.")
+        return errors
+
+    for path in files:
+        is_symlink = path.is_symlink()
+        is_file = path.is_file() and not is_symlink
+        is_directory = path.is_dir() and not is_symlink
+        try:
+            size = path.stat().st_size if is_file else None
+        except OSError as error:
+            size = None
+            listing.setdefault("entry_errors", []).append(
+                f"{path.name}: {type(error).__name__}: {error}"
+            )
+        listing["entries"].append(
+            {
+                "name": path.name,
+                "kind": (
+                    "symlink"
+                    if is_symlink
+                    else "file"
+                    if is_file
+                    else "directory"
+                    if is_directory
+                    else "other"
+                ),
+                "bytes": size,
+            }
+        )
+
+    if listing.get("entry_errors"):
+        errors.append("Could not read one or more Convert output entries.")
+    if len(files) != 1:
+        errors.append(
+            f"Expected exactly one Convert output file; found {len(files)} entries."
+        )
+        return errors
+    output = files[0]
+    if (
+        output.is_symlink()
+        or not output.is_file()
+        or output.resolve() != expected_output.resolve()
+    ):
+        errors.append(
+            f"Expected the sole Convert output to be {expected_output.name}; found {output.name}."
+        )
+        return errors
+
+    output_details = {
+        "name": output.name,
+        "bytes": output.stat().st_size,
+        "sha256": digest(output),
+        "ffmpeg_decode": "pending",
+    }
+    report["convert_output"] = output_details
+    ffmpeg = Path(report["installed_root"]) / "engine_sidecar" / "ffmpeg.exe"
+    try:
+        subprocess.run(  # noqa: S603 -- use the FFmpeg binary from the verified MSI.
+            [
+                ffmpeg,
+                "-v",
+                "error",
+                "-nostdin",
+                "-i",
+                output,
+                "-f",
+                "null",
+                "-",
+            ],
+            check=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        output_details["ffmpeg_decode"] = "failed"
+        output_details["ffmpeg_error"] = f"{type(error).__name__}: {error}"
+        errors.append("FFmpeg could not decode the sole Convert output.")
+    else:
+        output_details["ffmpeg_decode"] = "passed"
+    return errors
+
+
 def run_convert(app, conversion_input, output_directory, evidence_path, context, report):
     output_directory.mkdir()
     expected_output = output_directory / f"{conversion_input.stem}.mp4"
@@ -342,35 +442,62 @@ def run_convert(app, conversion_input, output_directory, evidence_path, context,
         / "System32/WindowsPowerShell/v1.0/powershell.exe"
     )
     report["stage"] = "observe Convert folder selection and conversion"
-    result = subprocess.run(  # noqa: S603 -- fixed UIA script and local fixture paths.
-        [
-            powershell,
-            "-NoLogo",
-            "-NoProfile",
-            "-STA",
-            "-File",
-            script,
-            "-ExePath",
-            app,
-            "-ExpectedVersion",
-            context["expected_app_version"],
-            "-InputPath",
-            conversion_input,
-            "-OutputDirectory",
-            output_directory,
-            "-EvidencePath",
-            evidence_path,
-        ],
-        timeout=300,
-        check=False,
+    try:
+        result = subprocess.run(  # noqa: S603 -- fixed UIA script and local fixture paths.
+            [
+                powershell,
+                "-NoLogo",
+                "-NoProfile",
+                "-STA",
+                "-File",
+                script,
+                "-ExePath",
+                app,
+                "-ExpectedVersion",
+                context["expected_app_version"],
+                "-InputPath",
+                conversion_input,
+                "-OutputDirectory",
+                output_directory,
+                "-EvidencePath",
+                evidence_path,
+            ],
+            timeout=300,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        result = None
+        report["convert_gui_timeout"] = f"{type(error).__name__}: {error}"
+        report["convert_gui_exit"] = None
+    else:
+        report["convert_gui_exit"] = result.returncode
+    observed = None
+    try:
+        observed = json.loads(evidence_path.read_text(encoding="utf-8-sig"))
+        if isinstance(observed, dict):
+            report["convert_gui"] = observed
+        else:
+            report["convert_gui_evidence_error"] = "Convert GUI evidence was not a JSON object."
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        report["convert_gui_evidence_error"] = f"{type(error).__name__}: {error}"
+
+    output_errors = collect_convert_output_diagnostics(
+        output_directory, expected_output, report
     )
-    report["convert_gui_exit"] = result.returncode
-    if result.returncode != 0:
-        raise RuntimeError(f"Convert UI Automation returned {result.returncode}.")
-    observed = json.loads(evidence_path.read_text(encoding="utf-8-sig"))
-    report["convert_gui"] = observed
-    if observed.get("verdict") != "passed":
-        raise RuntimeError("Convert folder-picker GUI evidence did not pass.")
+    gui_errors = []
+    if result is None:
+        gui_errors.append("Convert UI Automation exceeded its 300-second process timeout.")
+    elif result.returncode != 0:
+        gui_errors.append(f"Convert UI Automation returned {result.returncode}.")
+        if isinstance(observed, dict) and observed.get("error"):
+            gui_errors.append(str(observed["error"]))
+    if not isinstance(observed, dict):
+        gui_errors.append("Convert GUI evidence could not be read.")
+    elif observed.get("verdict") != "passed":
+        gui_errors.append("Convert folder-picker GUI evidence did not pass.")
+    if gui_errors or output_errors:
+        raise RuntimeError("; ".join(gui_errors + output_errors))
+
     typed_input = observed.get("typedInput")
     expected_input_path = str(conversion_input.resolve())
     if (
@@ -381,6 +508,8 @@ def run_convert(app, conversion_input, output_directory, evidence_path, context,
         or not isinstance(typed_input.get("addFilesButtonName"), str)
         or not isinstance(typed_input.get("valuePatternAvailable"), bool)
         or not isinstance(typed_input.get("valuePatternSetValueSucceeded"), bool)
+        or typed_input.get("valuePatternAvailable") is not True
+        or typed_input.get("valuePatternSetValueSucceeded") is not True
         or typed_input.get("keyboardCharacterInput") is not True
         or typed_input.get("expectedPath") != expected_input_path
         or typed_input.get("observedValue") != expected_input_path
@@ -400,36 +529,6 @@ def run_convert(app, conversion_input, output_directory, evidence_path, context,
         output_directory.resolve()
     ).casefold():
         raise RuntimeError("Convert GUI evidence did not record the selected output folder.")
-    if not expected_output.is_file() or expected_output.is_symlink():
-        raise RuntimeError(f"Converted MP4 was not created at {expected_output}.")
-    files = list(output_directory.iterdir())
-    if len(files) != 1 or files[0].resolve() != expected_output.resolve():
-        raise RuntimeError(
-            f"Expected the Convert output folder to contain one MP4, found "
-            f"{[path.name for path in files]}."
-        )
-    ffmpeg = Path(report["installed_root"]) / "engine_sidecar" / "ffmpeg.exe"
-    subprocess.run(  # noqa: S603 -- use the FFmpeg binary from the verified MSI.
-        [
-            ffmpeg,
-            "-v",
-            "error",
-            "-nostdin",
-            "-i",
-            expected_output,
-            "-f",
-            "null",
-            "-",
-        ],
-        check=True,
-        timeout=60,
-    )
-    report["convert_output"] = {
-        "name": expected_output.name,
-        "bytes": expected_output.stat().st_size,
-        "sha256": digest(expected_output),
-        "ffmpeg_decode": "passed",
-    }
 
 
 def main():

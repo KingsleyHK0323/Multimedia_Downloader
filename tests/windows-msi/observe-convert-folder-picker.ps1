@@ -29,6 +29,7 @@ $evidence = [ordered]@{
     folderPickerCancellationPreservedPath = $false
     nativePickerObservations = [Collections.Generic.List[object]]::new()
     nativePathVerificationObservations = [Collections.Generic.List[object]]::new()
+    completionObservations = [Collections.Generic.List[object]]::new()
     completedStatus = $null
 }
 $app = $null
@@ -77,6 +78,17 @@ function Show-Control($Element) {
             $scroll.ScrollIntoView()
         }
     }
+}
+function Show-ControlAndAncestors($Element, [int] $MaxDepth = 12) {
+    $current = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($Element)
+    $ancestorLevelsVisited = 0
+    for ($depth = 0; $depth -lt $MaxDepth -and $null -ne $current; $depth++) {
+        $ancestorLevelsVisited++
+        Show-Control $current
+        if (-not $Element.Current.IsOffscreen) { break }
+        $current = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($current)
+    }
+    $ancestorLevelsVisited
 }
 function Send-KeyboardText([string] $Text) {
     foreach ($character in $Text.ToCharArray()) {
@@ -719,7 +731,32 @@ public static class OpenAICodexIssue160NativeWindow {
             $condition = [System.Windows.Automation.PropertyCondition]::new(
                 [System.Windows.Automation.AutomationElement]::NameProperty, 'Completed')
             foreach ($candidate in $panel.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
-                if ($candidate.Current.ControlType -eq $text -and -not $candidate.Current.IsOffscreen) {
+                $controlType = $candidate.Current.ControlType
+                if ($controlType -ne $text -and
+                    $controlType -ne [System.Windows.Automation.ControlType]::Group) { continue }
+                $observation = $null
+                foreach ($knownObservation in $evidence.completionObservations) {
+                    if ($knownObservation.controlType -ceq $controlType.ProgrammaticName -and
+                        $knownObservation.name -ceq $candidate.Current.Name) {
+                        $observation = $knownObservation
+                        break
+                    }
+                }
+                if ($null -eq $observation) {
+                    $observation = [ordered]@{
+                        controlType = $controlType.ProgrammaticName
+                        name = $candidate.Current.Name
+                        offscreenAfterShow = $null
+                        ancestorLevelsVisited = 0
+                    }
+                    $evidence.completionObservations.Add($observation)
+                }
+                Show-Control $candidate
+                if ($candidate.Current.IsOffscreen) {
+                    $observation.ancestorLevelsVisited = Show-ControlAndAncestors $candidate
+                }
+                $observation.offscreenAfterShow = $candidate.Current.IsOffscreen
+                if (-not $observation.offscreenAfterShow) {
                     $terminal = $candidate
                     break
                 }
