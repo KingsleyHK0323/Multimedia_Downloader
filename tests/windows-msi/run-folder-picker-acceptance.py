@@ -117,10 +117,11 @@ def install_msi(msi, root, context, report):
     if result.returncode != 0:
         raise RuntimeError(f"Windows Installer returned {result.returncode}.")
 
-    apps = list(installed.glob("Multimedia Downloader.exe"))
+    apps = list(installed.glob("*.exe"))
     if len(apps) != 1 or not apps[0].is_file():
         raise RuntimeError(
-            f"Expected one installed Multimedia Downloader.exe, found {len(apps)}."
+            f"Expected exactly one installed application executable, found "
+            f"{[path.name for path in apps]}."
         )
     ffmpeg = installed / "engine_sidecar" / "ffmpeg.exe"
     if not ffmpeg.is_file():

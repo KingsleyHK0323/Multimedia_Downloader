@@ -70,6 +70,7 @@ assert.match(acceptance, /RUNNER_OS.*Windows/s);
 assert.match(acceptance, /artifact_root"\]\.rglob\("\*\.msi"\)/);
 assert.match(acceptance, /len\(candidates\) != 1/);
 assert.match(acceptance, /expected_name = f"Multimedia Downloader_/);
+assert.match(acceptance, /apps = list\(installed\.glob\("\*\.exe"\)\)/);
 assert.match(acceptance, /hashlib\.file_digest/);
 assert.match(acceptance, /observe-download\.ps1/);
 assert.match(acceptance, /-VerifyFolderPickerCancellation/);
