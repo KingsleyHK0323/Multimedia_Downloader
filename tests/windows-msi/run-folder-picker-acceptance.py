@@ -371,6 +371,26 @@ def run_convert(app, conversion_input, output_directory, evidence_path, context,
     report["convert_gui"] = observed
     if observed.get("verdict") != "passed":
         raise RuntimeError("Convert folder-picker GUI evidence did not pass.")
+    typed_input = observed.get("typedInput")
+    expected_input_path = str(conversion_input.resolve())
+    if (
+        not isinstance(typed_input, dict)
+        or typed_input.get("matched") is not True
+        or not isinstance(typed_input.get("expectedPath"), str)
+        or not isinstance(typed_input.get("observedValue"), str)
+        or not isinstance(typed_input.get("addFilesButtonName"), str)
+        or typed_input.get("expectedPath", "").casefold() != expected_input_path.casefold()
+        or typed_input.get("observedValue", "").casefold() != expected_input_path.casefold()
+        or typed_input.get("addFilesButtonIndex") != 1
+        or not typed_input["addFilesButtonName"].endswith("Add Files")
+    ):
+        raise RuntimeError(
+            "Convert GUI evidence did not confirm the typed fixture path and second Add Files button."
+        )
+    if observed.get("convertStartEnabled") is not True:
+        raise RuntimeError("The Start Convert button was not enabled after adding the typed path.")
+    if observed.get("completedStatus") != "Completed":
+        raise RuntimeError("Convert GUI evidence did not record a Completed result.")
     if observed.get("folderPickerCancellationPreservedPath") is not True:
         raise RuntimeError("Convert folder-picker cancellation did not preserve the path.")
     if observed.get("selectedOutputDirectory", "").casefold() != str(

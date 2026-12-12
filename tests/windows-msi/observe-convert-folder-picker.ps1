@@ -24,6 +24,8 @@ $evidence = [ordered]@{
     sessionId = $null
     installedFileVersion = $null
     selectedOutputDirectory = $null
+    typedInput = $null
+    convertStartEnabled = $false
     folderPickerCancellationPreservedPath = $false
     nativePickerObservations = [Collections.Generic.List[object]]::new()
     nativePathVerificationObservations = [Collections.Generic.List[object]]::new()
@@ -75,6 +77,18 @@ function Show-Control($Element) {
             $scroll.ScrollIntoView()
         }
     }
+}
+function Set-Input($Element, [string] $Text) {
+    Show-Control $Element
+    $Element.SetFocus()
+    [void](Wait-For { $Element.Current.HasKeyboardFocus } 'focus on the Convert input path textarea' 8)
+    [Windows.Forms.Clipboard]::SetText($Text)
+    [Windows.Forms.SendKeys]::SendWait('^a')
+    [Windows.Forms.SendKeys]::SendWait('^v')
+    [void](Wait-For {
+        $value = $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $value.Current.Value.TrimEnd([char]13, [char]10) -ceq $Text
+    } 'the exact fixture path in the Convert input path textarea' 8)
 }
 # OpenAI-Codex_Source_Code: accept only the app's visible native #32770 dialog and its internal controls.
 function Get-NativePickerDialog([int] $ExpectedHandle = 0) {
@@ -449,80 +463,6 @@ function Cancel-NativeOutputFolder($Panel, [string] $ExpectedDirectory) {
     Set-Stage 'verify-convert-folder-cancel-preserved-path'
     Wait-ForSelectedPath 'panel-convert' '^Output Location$' $ExpectedDirectory 'the Convert output folder after cancellation'
 }
-# OpenAI-Codex_Source_Code: select the synthetic AVI through the installed app's real native file dialog.
-function Select-NativeInputFile($Panel, [string] $InputPath) {
-    Set-Stage 'open-convert-file-picker'
-    $addButtons = @(
-        foreach ($candidate in $Panel.FindAll(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.PropertyCondition]::new($typeProperty, $button))) {
-            if ($candidate.Current.Name -match '\+\s*Add Files$') { $candidate }
-        }
-    )
-    if ($addButtons.Count -ne 2) {
-        throw "Expected the native and typed-path Add Files buttons, found $($addButtons.Count)."
-    }
-    $fileButton = $addButtons[0]
-    if (-not $fileButton.Current.IsEnabled -or $fileButton.Current.IsOffscreen) {
-        throw 'The native Convert Add Files button is not enabled and visible.'
-    }
-    $fileButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-
-    Set-Stage 'identify-convert-native-file-dialog'
-    $dialog = Wait-For { Get-NativePickerDialog } 'the app-owned visible #32770 Convert file dialog'
-    $dialogHandle = $dialog.Current.NativeWindowHandle
-    Set-Stage 'verify-convert-native-file-dialog-foreground'
-    Confirm-NativePickerForeground $dialog
-    $expectedFullPath = [IO.Path]::GetFullPath($InputPath)
-    if (-not (Test-Path -LiteralPath $expectedFullPath -PathType Leaf)) {
-        throw 'The expected Convert input fixture does not exist.'
-    }
-    Set-Stage 'fill-convert-native-file-name'
-    $fileEdit = Wait-For {
-        $focus = [System.Windows.Automation.AutomationElement]::FocusedElement
-        if ($focus -and $focus.Current.AutomationId -ceq '1148' -and
-            $focus.Current.ClassName -ceq 'Edit' -and $focus.Current.ProcessId -eq $app.Id -and
-            $focus.Current.HasKeyboardFocus) { return $focus }
-    } 'the focused native file name edit from the verified hosted dialog' 8
-    $fileHandle = [IntPtr]$fileEdit.Current.NativeWindowHandle
-    if ($fileHandle -eq [IntPtr]::Zero -or
-        -not [OpenAICodexIssue160NativeWindow]::IsChild([IntPtr]$dialogHandle, $fileHandle) -or
-        [OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -ne [IntPtr]$dialogHandle) {
-        throw 'The focused native file name edit is not a child of the active app dialog.'
-    }
-    Record-NativePicker $dialog $fileEdit 'select-file'
-    $pathEntry = [ordered]@{
-        automationId = $fileEdit.Current.AutomationId
-        className = $fileEdit.Current.ClassName
-        processId = $fileEdit.Current.ProcessId
-        nativeWindowHandle = $fileHandle.ToInt64()
-        expectedPath = $expectedFullPath
-        observedValue = $null
-        observedNormalizedPath = $null
-        matched = $false
-        valuePatternAvailable = $false
-        valuePatternSetValueSucceeded = $false
-        valuePatternError = $null
-        mechanism = 'UIA ValuePattern.SetValue when supported, then focused per-character keyboard input and WM_GETTEXT'
-    }
-    $evidence.nativePickerObservations[$evidence.nativePickerObservations.Count - 1].pathEntry = $pathEntry
-    Set-NativePickerTextEntry $dialogHandle $fileHandle $fileEdit $expectedFullPath $pathEntry
-    $activeDialog = Wait-For { Get-NativePickerDialog $dialogHandle } 'the active Convert file dialog before Open'
-    Confirm-NativePickerForeground $activeDialog
-    $open = Wait-For {
-        $active = Get-NativePickerDialog $dialogHandle
-        if ($active) {
-            $candidate = Invoke-NativePickerCommand $active 1
-            if ($candidate) { return $candidate }
-        }
-    } 'the enabled visible native Convert file IDOK button (command 1)' 8
-    $evidence.nativePickerObservations[$evidence.nativePickerObservations.Count - 1].actionButton = $open
-    Save-Evidence
-    Set-Stage 'commit-convert-native-file-selection'
-    Wait-NativePickerClosed $dialogHandle 'the native Convert file dialog to close after selecting the verified fixture'
-    Set-Stage 'verify-convert-native-file-selection'
-}
-
 try {
     Set-Stage 'launch-installed-application'
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo((Get-Item -LiteralPath $ExePath).FullName)
@@ -545,8 +485,6 @@ public static class OpenAICodexIssue160NativeWindow {
     public static extern IntPtr GetParent(IntPtr handle);
     [DllImport("user32.dll", EntryPoint = "GetDlgItem")]
     public static extern IntPtr GetDialogItem(IntPtr dialog, int itemId);
-    [DllImport("user32.dll")]
-    public static extern bool IsChild(IntPtr parent, IntPtr child);
     [DllImport("user32.dll")]
     public static extern bool AttachThreadInput(uint attach, uint attachTo, bool attachState);
     [DllImport("user32.dll", EntryPoint = "SetFocus")]
@@ -632,17 +570,6 @@ public static class OpenAICodexIssue160NativeWindow {
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
     $panel = Wait-For { Find-ByProperty $window $idProperty 'panel-convert' } 'the Convert panel'
 
-    Set-Stage 'select-local-convert-fixture'
-    Select-NativeInputFile $panel ([IO.Path]::GetFullPath($InputPath))
-    [void](Wait-For {
-        foreach ($item in $panel.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.Condition]::TrueCondition)) {
-            if ($item.Current.ControlType -eq $text -and $item.Current.Name -like '*conversion-input.avi*') {
-                return $true
-            }
-        }
-    } 'the AVI fixture selected through the native file dialog' 15)
-
     Set-Stage 'select-and-cancel-convert-output-folder'
     $save = Wait-For {
         Find-ByCaption $panel $edit '^Output Location$'
@@ -658,11 +585,57 @@ public static class OpenAICodexIssue160NativeWindow {
     Cancel-NativeOutputFolder $panel ([IO.Path]::GetFullPath($OutputDirectory))
     $evidence.folderPickerCancellationPreservedPath = $true
 
-    Set-Stage 'start-conversion'
+    Set-Stage 'enter-convert-fixture-through-path-textarea'
+    $expectedInputPath = [IO.Path]::GetFullPath($InputPath)
+    if (-not (Test-Path -LiteralPath $expectedInputPath -PathType Leaf)) {
+        throw 'The expected Convert input fixture does not exist.'
+    }
+    $inputPaths = Wait-For {
+        Find-ByCaption $panel $edit '^Input file paths$'
+    } 'the Convert input path textarea' 20
+    Set-Input $inputPaths $expectedInputPath
+    $inputPathValue = $inputPaths.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.TrimEnd([char]13, [char]10)
+    $typedAddButtons = @(
+        foreach ($candidate in $panel.FindAll(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.PropertyCondition]::new($typeProperty, $button))) {
+            if ($candidate.Current.Name -match '\+\s*Add Files$') { $candidate }
+        }
+    )
+    if ($typedAddButtons.Count -ne 2) {
+        throw "Expected exactly two Convert Add Files buttons, found $($typedAddButtons.Count)."
+    }
+    $typedAdd = $typedAddButtons[1]
+    if (-not $typedAdd.Current.IsEnabled -or $typedAdd.Current.IsOffscreen) {
+        throw 'The second Convert Add Files button is not enabled and visible.'
+    }
+    $addInvoke = $null
+    if (-not $typedAdd.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $addInvoke)) {
+        throw 'The typed-path Add Files button has no InvokePattern.'
+    }
+    $inputControlName = $inputPaths.Current.Name
+    $addFilesButtonName = $typedAdd.Current.Name
+    $addInvoke.Invoke()
+    $evidence.typedInput = [ordered]@{
+        controlName = $inputControlName
+        expectedPath = $expectedInputPath
+        observedValue = $inputPathValue
+        matched = [string]::Equals($inputPathValue, $expectedInputPath, [StringComparison]::OrdinalIgnoreCase)
+        addFilesButtonName = $addFilesButtonName
+        addFilesButtonIndex = 1
+    }
+    if (-not $evidence.typedInput.matched) { throw 'The Convert input path textarea did not retain the fixture path.' }
+    Save-Evidence
+
+    Set-Stage 'verify-start-convert-enabled'
     $start = Wait-For {
         $candidate = Find-ByCaption $panel $button 'Start Convert\s*$'
         if ($candidate -and $candidate.Current.IsEnabled) { return $candidate }
-    } 'the enabled Start Convert button' 90
+    } 'the enabled Start Convert button after typed-path Add Files' 90
+    $evidence.convertStartEnabled = $start.Current.IsEnabled
+    Save-Evidence
+
+    Set-Stage 'start-conversion'
     Show-Control $start
     $start.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 
