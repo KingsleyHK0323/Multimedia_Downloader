@@ -66,9 +66,10 @@ function deferred() {
   return { promise, resolve };
 }
 const requests = [];
-function mount(mode, urls) {
+// OpenAI-Codex_Source_Code: supply the new native-folder busy guard to the extracted handler.
+function mount(mode, urls, pickingSaveFolder = false) {
   const vm = createContext({
-    urlList: urls, formats: {}, validSavePath: true, validCookieFile: true, mode,
+    urlList: urls, formats: {}, validSavePath: true, validCookieFile: true, mode, pickingSaveFolder,
     downloadResultUnreliable: false, videoFmt: "mp4", audioFmt: "mp3", quality: "best",
     savePath: "/synthetic", browser: "none", cookieFile: "", bitrate: "192", stopping: false,
     api: { startDownload: () => { const pending = deferred(); requests.push(pending); return pending.promise; } },

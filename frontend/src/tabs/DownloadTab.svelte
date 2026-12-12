@@ -406,7 +406,7 @@
           <div class="flex flex-col gap-2">
             <textarea id={`download-save-location-${mode}`} class={inputCls + " min-w-0 flex-1 resize-y whitespace-pre-wrap break-all font-mono text-[13px]"}
                       rows="2" readonly aria-label={tr("sec_save")} value={savePath}
-                      placeholder={tr("local_output_unselected")} aria-describedby={`download-save-hint-${mode}`} />
+                      placeholder={tr("local_output_unselected")} aria-describedby={`download-save-hint-${mode}`}></textarea>
             <button type="button" class="min-h-11 self-start rounded-lg border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700"
                     onclick={chooseSaveFolder} disabled={pickingSaveFolder || $busy}>{tr("btn_choose_folder")}</button>
           </div>

@@ -492,7 +492,7 @@
           <div class="flex flex-col gap-2">
             <textarea id="convert-save-location" class={inputCls + " min-w-0 flex-1 resize-y whitespace-pre-wrap break-all font-mono text-[13px]"}
                       rows="2" readonly aria-label={tr("cv_output")} value={savePath}
-                      placeholder={tr("local_output_unselected")} aria-describedby="convert-save-hint" />
+                      placeholder={tr("local_output_unselected")} aria-describedby="convert-save-hint"></textarea>
             <button type="button" class="min-h-11 self-start rounded-lg border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700"
                     onclick={chooseSaveFolder} disabled={pickingSaveFolder || pickingFiles || $busy}>{tr("btn_choose_folder")}</button>
           </div>
