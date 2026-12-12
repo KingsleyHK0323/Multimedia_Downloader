@@ -134,11 +134,14 @@ assert.ok(
   convertObserver.indexOf("Set-NativeFolderPickerPath $dialogHandle $Directory") <
     convertObserver.indexOf("Invoke-NativePickerCommand $current 1"),
 );
-assert.match(convertObserver, /function Set-Input\(\$Element, \[string\] \$Text\)/);
-assert.match(convertObserver, /\[Windows\.Forms\.Clipboard\]::SetText\(\$Text\)/);
-assert.match(convertObserver, /SendWait\('\^v'\)/);
-assert.match(convertObserver, /Find-ByCaption \$panel \$edit '\^Input file paths\$'/);
-assert.match(convertObserver, /Set-Input \$inputPaths \$expectedInputPath/);
+assert.match(convertObserver, /function Set-Input\(\$Panel, \[string\] \$Text\)/);
+assert.match(convertObserver, /\$valuePattern\.SetValue\(\$Text\)/);
+assert.match(convertObserver, /function Send-KeyboardText\(\[string\] \$Text\)/);
+assert.match(convertObserver, /Send-KeyboardText \$Text/);
+assert.match(convertObserver, /StringComparison\]::Ordinal/);
+assert.doesNotMatch(convertObserver, /Clipboard|SendWait\('\^v'\)/);
+assert.match(convertObserver, /Find-ByCaption \$Panel \$edit '\^Input file paths\$'/);
+assert.match(convertObserver, /Set-Input \$panel \$expectedInputPath/);
 assert.match(convertObserver, /Expected exactly two Convert Add Files buttons/);
 assert.match(convertObserver, /\$typedAdd = \$typedAddButtons\[1\]/);
 assert.match(convertObserver, /\$addInvoke\.Invoke\(\)/);
@@ -171,7 +174,11 @@ assert.match(acceptance, /folderPickerCancellationPreservedPath/);
 assert.match(acceptance, /typed_input = observed\.get\("typedInput"\)/);
 assert.match(acceptance, /typed_input\.get\("addFilesButtonIndex"\) != 1/);
 assert.match(acceptance, /not isinstance\(typed_input\.get\("addFilesButtonName"\), str\)/);
-assert.match(acceptance, /typed_input\["addFilesButtonName"\]\.endswith\("Add Files"\)/);
+assert.match(acceptance, /typed_input\.get\("valuePatternAvailable"\), bool\)/);
+assert.match(acceptance, /typed_input\.get\("valuePatternSetValueSucceeded"\), bool\)/);
+assert.match(acceptance, /typed_input\.get\("keyboardCharacterInput"\) is not True/);
+assert.match(acceptance, /typed_input\.get\("expectedPath"\) != expected_input_path/);
+assert.match(acceptance, /typed_input\.get\("observedValue"\) != expected_input_path/);
 assert.match(acceptance, /observed\.get\("convertStartEnabled"\) is not True/);
 assert.match(acceptance, /observed\.get\("completedStatus"\) != "Completed"/);
 assert.match(acceptance, /conversion-input\.avi/);

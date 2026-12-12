@@ -78,17 +78,87 @@ function Show-Control($Element) {
         }
     }
 }
-function Set-Input($Element, [string] $Text) {
-    Show-Control $Element
-    $Element.SetFocus()
-    [void](Wait-For { $Element.Current.HasKeyboardFocus } 'focus on the Convert input path textarea' 8)
-    [Windows.Forms.Clipboard]::SetText($Text)
+function Send-KeyboardText([string] $Text) {
+    foreach ($character in $Text.ToCharArray()) {
+        $key = switch ([string]$character) {
+            '+' { '{+}'; break }
+            '^' { '{^}'; break }
+            '%' { '{%}'; break }
+            '~' { '{~}'; break }
+            '(' { '{(}'; break }
+            ')' { '{)}'; break }
+            '{' { '{{}'; break }
+            '}' { '{}}'; break }
+            default { [string]$character }
+        }
+        [Windows.Forms.SendKeys]::SendWait($key)
+    }
+}
+function Set-Input($Panel, [string] $Text) {
+    $element = Wait-For {
+        Find-ByCaption $Panel $edit '^Input file paths$'
+    } 'the Convert input path textarea before editing' 8
+    Show-Control $element
+    $valuePattern = $null
+    $valuePatternAvailable = $element.TryGetCurrentPattern(
+        [System.Windows.Automation.ValuePattern]::Pattern, [ref] $valuePattern)
+    $valuePatternSetValueSucceeded = $false
+    $valuePatternError = $null
+    if ($valuePatternAvailable) {
+        try {
+            $valuePattern.SetValue($Text)
+            $valuePatternSetValueSucceeded = $true
+        } catch {
+            $valuePatternError = $_.Exception.GetType().FullName
+        }
+    }
+
+    $element = Wait-For {
+        Find-ByCaption $Panel $edit '^Input file paths$'
+    } 'the current Convert input path textarea' 8
+    Show-Control $element
+    $element.SetFocus()
+    [void](Wait-For { $element.Current.HasKeyboardFocus } 'focus on the Convert input path textarea' 8)
     [Windows.Forms.SendKeys]::SendWait('^a')
-    [Windows.Forms.SendKeys]::SendWait('^v')
-    [void](Wait-For {
-        $value = $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        $value.Current.Value.TrimEnd([char]13, [char]10) -ceq $Text
-    } 'the exact fixture path in the Convert input path textarea' 8)
+    Send-KeyboardText $Text
+
+    $inputEvidence = [ordered]@{
+        controlName = 'Input file paths'
+        expectedPath = $Text
+        observedValue = $null
+        matched = $false
+        valuePatternAvailable = $valuePatternAvailable
+        valuePatternSetValueSucceeded = $valuePatternSetValueSucceeded
+        valuePatternError = $valuePatternError
+        keyboardCharacterInput = $true
+    }
+    $evidence.typedInput = $inputEvidence
+    Save-Evidence
+    $deadline = $clock.Elapsed.TotalSeconds + 8
+    do {
+        if ($app.HasExited) { throw "Application exited with code $($app.ExitCode) while reading the Convert input path." }
+        try {
+            $currentElement = Find-ByCaption $Panel $edit '^Input file paths$'
+            if ($currentElement) {
+                $currentValuePattern = $null
+                if ($currentElement.TryGetCurrentPattern(
+                        [System.Windows.Automation.ValuePattern]::Pattern, [ref] $currentValuePattern)) {
+                    $inputEvidence.observedValue = $currentValuePattern.Current.Value.TrimEnd([char]13, [char]10)
+                    $inputEvidence.matched = [string]::Equals(
+                        $inputEvidence.observedValue, $Text, [StringComparison]::Ordinal)
+                    if ($inputEvidence.matched) {
+                        Save-Evidence
+                        return $inputEvidence
+                    }
+                }
+            }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            # The WebView can replace its accessibility subtree while the input changes.
+        }
+        Start-Sleep -Milliseconds 250
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    Save-Evidence
+    throw "The Convert input path textarea did not retain the exact fixture path. Last observed value: '$($inputEvidence.observedValue)'."
 }
 # OpenAI-Codex_Source_Code: accept only the app's visible native #32770 dialog and its internal controls.
 function Get-NativePickerDialog([int] $ExpectedHandle = 0) {
@@ -590,11 +660,8 @@ public static class OpenAICodexIssue160NativeWindow {
     if (-not (Test-Path -LiteralPath $expectedInputPath -PathType Leaf)) {
         throw 'The expected Convert input fixture does not exist.'
     }
-    $inputPaths = Wait-For {
-        Find-ByCaption $panel $edit '^Input file paths$'
-    } 'the Convert input path textarea' 20
-    Set-Input $inputPaths $expectedInputPath
-    $inputPathValue = $inputPaths.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value.TrimEnd([char]13, [char]10)
+    $inputEvidence = Set-Input $panel $expectedInputPath
+    $inputPathValue = $inputEvidence.observedValue
     $typedAddButtons = @(
         foreach ($candidate in $panel.FindAll(
                 [System.Windows.Automation.TreeScope]::Descendants,
@@ -613,16 +680,20 @@ public static class OpenAICodexIssue160NativeWindow {
     if (-not $typedAdd.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $addInvoke)) {
         throw 'The typed-path Add Files button has no InvokePattern.'
     }
-    $inputControlName = $inputPaths.Current.Name
+    $inputControlName = $inputEvidence.controlName
     $addFilesButtonName = $typedAdd.Current.Name
     $addInvoke.Invoke()
     $evidence.typedInput = [ordered]@{
         controlName = $inputControlName
         expectedPath = $expectedInputPath
         observedValue = $inputPathValue
-        matched = [string]::Equals($inputPathValue, $expectedInputPath, [StringComparison]::OrdinalIgnoreCase)
+        matched = [string]::Equals($inputPathValue, $expectedInputPath, [StringComparison]::Ordinal)
         addFilesButtonName = $addFilesButtonName
         addFilesButtonIndex = 1
+        valuePatternAvailable = $inputEvidence.valuePatternAvailable
+        valuePatternSetValueSucceeded = $inputEvidence.valuePatternSetValueSucceeded
+        valuePatternError = $inputEvidence.valuePatternError
+        keyboardCharacterInput = $inputEvidence.keyboardCharacterInput
     }
     if (-not $evidence.typedInput.matched) { throw 'The Convert input path textarea did not retain the fixture path.' }
     Save-Evidence

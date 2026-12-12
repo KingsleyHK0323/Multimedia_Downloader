@@ -379,10 +379,13 @@ def run_convert(app, conversion_input, output_directory, evidence_path, context,
         or not isinstance(typed_input.get("expectedPath"), str)
         or not isinstance(typed_input.get("observedValue"), str)
         or not isinstance(typed_input.get("addFilesButtonName"), str)
-        or typed_input.get("expectedPath", "").casefold() != expected_input_path.casefold()
-        or typed_input.get("observedValue", "").casefold() != expected_input_path.casefold()
+        or not isinstance(typed_input.get("valuePatternAvailable"), bool)
+        or not isinstance(typed_input.get("valuePatternSetValueSucceeded"), bool)
+        or typed_input.get("keyboardCharacterInput") is not True
+        or typed_input.get("expectedPath") != expected_input_path
+        or typed_input.get("observedValue") != expected_input_path
         or typed_input.get("addFilesButtonIndex") != 1
-        or not typed_input["addFilesButtonName"].endswith("Add Files")
+        or not typed_input["addFilesButtonName"].casefold().endswith("add files")
     ):
         raise RuntimeError(
             "Convert GUI evidence did not confirm the typed fixture path and second Add Files button."
