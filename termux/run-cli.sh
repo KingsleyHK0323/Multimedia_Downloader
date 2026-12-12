@@ -11,8 +11,9 @@ if ! command -v python >/dev/null 2>&1; then
   echo "Python is required. See termux/README.md for explicit setup steps." >&2
   exit 1
 fi
-if ! command -v ffmpeg >/dev/null 2>&1; then
-  echo "FFmpeg is required. See termux/README.md for explicit setup steps." >&2
+# OpenAI-Codex_ai_ui_check: Android may find the executable even when its libraries cannot load.
+if ! ffmpeg -version >/dev/null; then
+  echo "A working FFmpeg is required. See termux/README.md for explicit setup steps." >&2
   exit 1
 fi
 if ! python -B -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("yt_dlp") is None)'; then
