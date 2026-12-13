@@ -825,16 +825,28 @@ jobs:
                 ['.github/scripts/verify-release-assets.mjs', '24f704391248e8fd2da01ad73b279fb3ad2e203f'],
                 ['.github/scripts/release-commit-notes.mjs', '37a37e58593055947daab2c58f8e747455389960'],
               ]);
+              // A source PR can predate the release-build verifier. Its absence is a mismatch and can only
+              // reach read-only verification of an existing tag; Source_Code must always retain the pin.
+              const historicalFilesAllowedToBeMissing = new Set([
+                '.github/scripts/verify-release-build-source.mjs',
+              ]);
               const releaseProvenanceMismatches = [];
               for (const [path, expected] of trustedFiles) {
                 const sourceEntries = headTree.filter(entry => entry?.path === path);
                 const currentEntries = currentTree.filter(entry => entry?.path === path);
-                if (sourceEntries.length !== 1 || currentEntries.length !== 1 ||
-                    sourceEntries[0].type !== 'blob' || sourceEntries[0].mode !== '100644' ||
-                    currentEntries[0].type !== 'blob' || currentEntries[0].mode !== '100644') {
+                const sourceMissingLegacyFile = sourceEntries.length === 0 && historicalFilesAllowedToBeMissing.has(path);
+                const sourceEntry = sourceEntries[0], currentEntry = currentEntries[0];
+                const sourceEntrySafe = sourceMissingLegacyFile || (sourceEntries.length === 1 &&
+                  sourceEntry?.type === 'blob' && sourceEntry.mode === '100644' && SHA.test(sourceEntry.sha || ''));
+                const currentEntrySafe = currentEntries.length === 1 && currentEntry?.type === 'blob' &&
+                  currentEntry.mode === '100644' && SHA.test(currentEntry.sha || '');
+                if (!currentEntrySafe || currentEntry.sha !== expected) {
+                  throw new Error('A release provenance helper changed or differs from Source_Code, or is missing or unsafe: ' + path);
+                }
+                if (!sourceEntrySafe) {
                   throw new Error('A release provenance helper is missing or unsafe: ' + path);
                 }
-                if (sourceEntries[0].sha !== expected || currentEntries[0].sha !== expected) {
+                if (sourceMissingLegacyFile || sourceEntry.sha !== expected) {
                   releaseProvenanceMismatches.push(path);
                 }
               }
