@@ -294,80 +294,6 @@ def _plain_windows_ancestors(path: str) -> bool:
     return True
 
 
-def _windows_long_path(path: str) -> str:
-    import ctypes
-    from ctypes import wintypes
-
-    function = ctypes.WinDLL("kernel32", use_last_error=True).GetLongPathNameW
-    function.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
-    function.restype = wintypes.DWORD
-    buffer = ctypes.create_unicode_buffer(32768)
-    length = function(path, buffer, len(buffer))
-    if not length or length >= len(buffer):
-        raise UploadError("unsafe_path")
-    return buffer.value
-
-
-def _ambiguous_windows_long_name(path: str) -> bool:
-    """Identify short-name aliases without crossing an unknown reparse point."""
-    drive, tail = os.path.splitdrive(path)
-    if not drive or not tail.startswith(("\\", "/")):
-        return False
-    current = drive + "\\"
-    for component in re.split(r"[\\/]+", tail):
-        if not component or component == ".":
-            continue
-        if component == "..":
-            current = os.path.normpath(os.path.join(current, ".."))
-        else:
-            current = os.path.join(current, component)
-        try:
-            info = os.lstat(current)
-        except FileNotFoundError:
-            break
-        except OSError:
-            raise UploadError("unsafe_path") from None
-        if _is_reparse(info):
-            break
-        if _reserved_hint(_windows_long_path(current)) and not _reserved_hint(current):
-            return True
-    return False
-
-
-def _ambiguous_windows_alias(path: str, downloads_dir: str) -> bool:
-    """Reject a known stage ancestor whose spelling is not one of its configured names."""
-    if not _windows_local_root(downloads_dir):
-        return False
-    if not _plain_windows_ancestors(downloads_dir):
-        return False
-    lexical_root = os.path.abspath(downloads_dir)
-    real_root = os.path.realpath(downloads_dir)
-    if not _windows_local_root(real_root):
-        return False
-    stage = os.path.join(real_root, _ROOT_NAME)
-    if not os.path.lexists(stage):
-        return False
-    _directory(stage)
-    allowed = {
-        os.path.normcase(os.path.normpath(os.path.join(root, _ROOT_NAME)))
-        for root in (lexical_root, real_root)
-    }
-    for candidate in (path, os.path.abspath(path), os.path.realpath(path)):
-        current = candidate
-        while True:
-            try:
-                if os.path.samefile(current, stage):
-                    if os.path.normcase(os.path.normpath(current)) not in allowed:
-                        return True
-            except (FileNotFoundError, NotADirectoryError):
-                pass
-            parent = os.path.dirname(current)
-            if parent == current:
-                break
-            current = parent
-    return False
-
-
 class UploadStore:
     """Append-only, quota-accounted upload slots for a trusted single user."""
 
@@ -744,9 +670,18 @@ class UploadStore:
         if not isinstance(upload_id, str) or not _ID.fullmatch(upload_id):
             raise UploadError("invalid_request")
         stage, plan = self._write_root()
-        if int(upload_id[:2]) >= plan["slots"]:
+        slot_name = next(
+            (
+                f"slot-{index:02d}"
+                for index in range(plan["slots"])
+                if upload_id[:2] == f"{index:02d}"
+            ),
+            None,
+        )
+        if slot_name is None:
             raise UploadError("not_found")
-        slot = os.path.join(stage, "slot-" + upload_id[:2])
+        # OpenAI-Codex: build filesystem paths only from bounded server-side slot names.
+        slot = os.path.join(stage, slot_name)
         if not os.path.lexists(slot):
             raise UploadError("not_found")
         return slot, plan
@@ -873,14 +808,24 @@ class UploadStore:
                 return
             if os.name == "nt" and _reserved_hint(path) and not _namespace_roots(path):
                 raise UploadError("unsafe_path")
-            if os.name == "nt" and _ambiguous_windows_long_name(path):
-                raise UploadError("unsafe_path")
-            if os.name == "nt" and _ambiguous_windows_alias(path, self.downloads_dir):
-                raise UploadError("unsafe_path")
             lexical = os.path.abspath(path)
             resolved = os.path.realpath(path)
             lexical_roots = _namespace_roots(lexical)
             resolved_roots = _namespace_roots(resolved)
+            if os.name == "nt":
+                lexical_namespaces = {
+                    os.path.normcase(os.path.normpath(root))
+                    for root in lexical_roots
+                }
+                resolved_namespaces = {
+                    os.path.normcase(os.path.normpath(root))
+                    for root in resolved_roots
+                }
+                # Reject alternate spellings when the request names the private
+                # namespace directly; read-only external aliases are validated
+                # against the resolved completed-upload path below.
+                if lexical_namespaces and lexical_namespaces != resolved_namespaces:
+                    raise UploadError("unsafe_path")
             if not lexical_roots and not resolved_roots:
                 return
             if (
@@ -889,12 +834,15 @@ class UploadStore:
                 or (lexical_roots and not resolved_roots)
             ):
                 raise UploadError("unsafe_path")
-            valid_roots = {
-                os.path.normcase(os.path.normpath(os.path.join(root, _ROOT_NAME)))
+            valid_stages = tuple(
+                os.path.normpath(os.path.join(root, _ROOT_NAME))
                 for root in (
                     os.path.abspath(self.downloads_dir),
                     os.path.realpath(self.downloads_dir),
                 )
+            )
+            valid_roots = {
+                os.path.normcase(os.path.normpath(root)) for root in valid_stages
             }
             if any(
                 os.path.normcase(os.path.normpath(root)) not in valid_roots
@@ -903,7 +851,17 @@ class UploadStore:
                 raise UploadError("unsafe_path")
             if write:
                 raise UploadError("unsafe_path")
-            stage = resolved_roots[0]
+            resolved_stage = os.path.normcase(os.path.normpath(resolved_roots[0]))
+            stage = next(
+                (
+                    candidate
+                    for candidate in valid_stages
+                    if os.path.normcase(os.path.normpath(candidate)) == resolved_stage
+                ),
+                None,
+            )
+            if stage is None:
+                raise UploadError("unsafe_path")
             relative = os.path.relpath(resolved, stage).split(os.sep)
             if (
                 len(relative) != 2
@@ -912,7 +870,16 @@ class UploadStore:
             ):
                 raise UploadError("unsafe_path")
             plan = self._saved_plan(stage)
-            slot = os.path.join(stage, relative[0])
+            slot = next(
+                (
+                    os.path.join(stage, f"slot-{index:02d}")
+                    for index in range(plan["slots"])
+                    if relative[0] == f"slot-{index:02d}"
+                ),
+                None,
+            )
+            if slot is None:
+                raise UploadError("unsafe_path")
             with self._locked(slot):
                 meta = self._meta(slot, plan)
                 if meta["payload"] != relative[1] or not self._completed(slot):
