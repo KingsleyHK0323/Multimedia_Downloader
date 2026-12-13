@@ -213,16 +213,22 @@ def _dispatch(cmd: str, args: dict, *, operation_id=None, before_execute=None):
     code = resp.get("error_code")
     # OpenAI-Codex: do not return exception details from the sidecar to HTTP clients.
     if code == "busy":
-        return jsonify(
-            {"error": "Another operation is already running.", "error_code": "busy"}
-        ), 409
+        return (
+            jsonify(
+                {"error": "Another operation is already running.", "error_code": "busy"}
+            ),
+            409,
+        )
     if code == "invalid_operation":
-        return jsonify(
-            {
-                "error": "The operation is invalid or expired.",
-                "error_code": "invalid_operation",
-            }
-        ), 409
+        return (
+            jsonify(
+                {
+                    "error": "The operation is invalid or expired.",
+                    "error_code": "invalid_operation",
+                }
+            ),
+            409,
+        )
     return jsonify({"error": "The operation could not be completed."}), 500
 
 

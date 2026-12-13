@@ -253,9 +253,9 @@ def main():
     upload_id = created["upload_id"]
     assert len(upload_id) == 35 and created["next_offset"] == 0
     slot = DOWNLOADS / ".mmdl-uploads-v1" / ("slot-" + upload_id[:2])
-    assert os.path.normcase(os.path.normpath(store._slot(upload_id)[0])) == os.path.normcase(
-        os.path.normpath(str(slot))
-    )
+    assert os.path.normcase(
+        os.path.normpath(store._slot(upload_id)[0])
+    ) == os.path.normcase(os.path.normpath(str(slot)))
     rejected("invalid_request", store._slot, "../" + upload_id)
     rejected("not_found", store._slot, "99-" + ("0" * 32))
     payload = slot / "payload.mkv"
@@ -330,8 +330,10 @@ def main():
                 return saved_realpath(value, *args, **kwargs)
             if relative == ".":
                 return str(stage)
-            if not os.path.isabs(relative) and relative != ".." and not relative.startswith(
-                ".." + os.sep
+            if (
+                not os.path.isabs(relative)
+                and relative != ".."
+                and not relative.startswith(".." + os.sep)
             ):
                 return os.path.join(str(stage), relative)
             return saved_realpath(value, *args, **kwargs)

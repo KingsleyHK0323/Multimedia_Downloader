@@ -814,12 +814,10 @@ class UploadStore:
             resolved_roots = _namespace_roots(resolved)
             if os.name == "nt":
                 lexical_namespaces = {
-                    os.path.normcase(os.path.normpath(root))
-                    for root in lexical_roots
+                    os.path.normcase(os.path.normpath(root)) for root in lexical_roots
                 }
                 resolved_namespaces = {
-                    os.path.normcase(os.path.normpath(root))
-                    for root in resolved_roots
+                    os.path.normcase(os.path.normpath(root)) for root in resolved_roots
                 }
                 # Reject alternate spellings when the request names the private
                 # namespace directly; read-only external aliases are validated
