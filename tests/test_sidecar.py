@@ -45,7 +45,10 @@ class DispatchPureTests(unittest.TestCase):
             response = self.side.dispatch({"id": "diagnostics", "cmd": "diagnostics"})
         self.assertTrue(response["ok"])
         result = response["result"]
-        self.assertEqual(result["app_version"], "4.3.27")
+        # OpenAI-Codex: Check the diagnostic version against the app manifest.
+        manifest = Path(__file__).resolve().parents[1] / "package.json"
+        expected = json.loads(manifest.read_text(encoding="utf-8"))["version"]
+        self.assertEqual(result["app_version"], expected)
         self.assertEqual(
             result["python_version"], ".".join(map(str, sc.sys.version_info[:3]))
         )
