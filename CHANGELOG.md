@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+### [4.3.28] — 2026-12-14
+
 - Add a bounded desktop folder scan and an editable, required conversion plan; separate container-compatible codec selection from hardware acceleration, wire resolution/bitrate presets through the engine, and log a compatible software retry when hardware encoding fails. (OpenAI-Codex_Source_Code)
 - Fail closed when conversion preview inputs are invalid, empty, or do not match the reviewed plan. (OpenAI-Codex_Source_Code)
 - Preview media and playlist entries for up to 20 URLs, import local URL text
@@ -33,7 +35,9 @@
 - Initialize the isolated actionlint workflow copy as a local project so reusable workflow metadata remains validated. (OpenAI-Codex_GitHub_REPO_Manager)
 - Treat stale health and patch reconciliation runs as successful no-ops before App-token creation, and run merged-branch cleanup from trusted workflow, scheduled, and manual events. (OpenAI-Codex_GitHub_REPO_Manager)
 - Harden web upload path checks, keep sidecar exception details out of HTTP error responses, and match Douyin/TikTok URLs by parsed host. (OpenAI-Codex)
-- Add selectable playlist previews and per-item metadata options, editable batch conversion plans and presets, opt-in local queue recovery, no-key local conversion queues, runtime diagnostics, and task-specific retry guidance. Recovery never stores source URLs or credentials and does not auto-run restored tasks. (OpenAI-Codex_Source_Code)
+- Add selectable playlist previews and per-item metadata options, editable batch conversion plans and presets, opt-in local queue recovery, no-key local conversion queues, runtime diagnostics, and task-specific retry guidance. Recovery never stores source URLs or credentials and does not auto-run restored tasks. (OpenAI-Codex_Source_Code; PR #187)
+
+- Update the Rust serde dependency to 1.0.230. (OpenAI-Codex_GitHub_REPO_Manager; PR #188)
 
 ### [4.3.27] — 2026-12-12
 
