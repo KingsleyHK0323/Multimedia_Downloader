@@ -142,8 +142,9 @@ export async function inspectMergedPatch({ github, context, workflowSha, anchorP
   // OpenAI-Codex_GitHub_REPO_Manager: check exact release-critical blob pins for new tags.
   // Historical tags may proceed only to read-only verification of their published provenance.
   const trustedFiles = new Map([
-    ['.github/workflows/release.yml', 'b31a78f3da97f115f204cdc1c41ac05de24de6d0'],
-    ['.github/workflows/release-build.yml', '6b6446171e44231f6f1ba28a93117e340ec9c30d'],
+    ['.github/workflows/release.yml', '4ed1b88fca23cc44ddf8fcff562e6c9162c46bed'],
+    ['.github/workflows/release-build.yml', '67e687192d4b5a7052ad1166ed15d298e156650a'],
+    ['.github/scripts/verify-release-build-source.mjs', 'e24a49e11344c1bb6929e2cfce96ae2e1e1d3266'],
     ['.github/scripts/upload-release-assets.mjs', 'dfc8465957eedc56448bc1fe71fc086acaad509c'],
     ['.github/scripts/verify-tag-protection.mjs', '12d61171e87bec08779e52648a77a7d7d5ac62ea'],
     ['.github/scripts/select-release-artifacts.mjs', 'c7fd3a52e296ef311e230a13d9a8d96039bad621'],
@@ -153,16 +154,28 @@ export async function inspectMergedPatch({ github, context, workflowSha, anchorP
     ['.github/scripts/verify-release-assets.mjs', '24f704391248e8fd2da01ad73b279fb3ad2e203f'],
     ['.github/scripts/release-commit-notes.mjs', '37a37e58593055947daab2c58f8e747455389960'],
   ]);
+  // A source PR can predate the release-build verifier. Its absence is a mismatch and can only
+  // reach read-only verification of an existing tag; Source_Code must always retain the pin.
+  const historicalFilesAllowedToBeMissing = new Set([
+    '.github/scripts/verify-release-build-source.mjs',
+  ]);
   const releaseProvenanceMismatches = [];
   for (const [path, expected] of trustedFiles) {
     const sourceEntries = headTree.filter(entry => entry?.path === path);
     const currentEntries = currentTree.filter(entry => entry?.path === path);
-    if (sourceEntries.length !== 1 || currentEntries.length !== 1 ||
-        sourceEntries[0].type !== 'blob' || sourceEntries[0].mode !== '100644' ||
-        currentEntries[0].type !== 'blob' || currentEntries[0].mode !== '100644') {
+    const sourceMissingLegacyFile = sourceEntries.length === 0 && historicalFilesAllowedToBeMissing.has(path);
+    const sourceEntry = sourceEntries[0], currentEntry = currentEntries[0];
+    const sourceEntrySafe = sourceMissingLegacyFile || (sourceEntries.length === 1 &&
+      sourceEntry?.type === 'blob' && sourceEntry.mode === '100644' && SHA.test(sourceEntry.sha || ''));
+    const currentEntrySafe = currentEntries.length === 1 && currentEntry?.type === 'blob' &&
+      currentEntry.mode === '100644' && SHA.test(currentEntry.sha || '');
+    if (!currentEntrySafe || currentEntry.sha !== expected) {
+      throw new Error('A release provenance helper changed or differs from Source_Code, or is missing or unsafe: ' + path);
+    }
+    if (!sourceEntrySafe) {
       throw new Error('A release provenance helper is missing or unsafe: ' + path);
     }
-    if (sourceEntries[0].sha !== expected || currentEntries[0].sha !== expected) {
+    if (sourceMissingLegacyFile || sourceEntry.sha !== expected) {
       releaseProvenanceMismatches.push(path);
     }
   }
