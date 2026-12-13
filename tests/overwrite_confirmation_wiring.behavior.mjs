@@ -129,10 +129,12 @@ if (selected("ui")) {
   function queueHarness(input) {
     const factory = new Function("input", [
       'let plan={tasks:input.tasks},$busy=false,$eventReady=true,planPathsValid=true;',
+      'let runTasks=plan.tasks,needsUrlInput={},urlDrafts={},recoveryEnabled=false,recoveredFromStorage=false,hasConvertTasks=true,canConfirmPlan=true;',
       'let queueResultsUnreliable=false,phase="review",stopping=false,queueStarted=false,disposed=false,activeUnlisten;',
       'let taskStatus={},taskResults={},errorText="",confirms=0; const calls=[];',
       'const window={confirm(){confirms++;return input.accept;}},tr=(key)=>key,toast=()=>{},redactLog=String;',
       'const busy={set(v){$busy=v;}},activeOperation={set(){}};',
+      'const isHttpUrl=(value)=>{try{const url=new URL(value);return (url.protocol==="http:"||url.protocol==="https:")&&Boolean(url.hostname)&&!url.username&&!url.password;}catch{return false;}}; function persistQueueState(){}',
       'const api={async onEvent(){return ()=>{};},async runQueue(tasks,confirmed){calls.push({tasks,confirmed});return null;}};',
       'function invalidateQueuePreview(){} function clearSubscription(){} function markQueueResultUnreliable(){}',
       'const isValidQueueResult=()=>false,operationOutcome=()=>"unknown",reconcileTaskStatuses=()=>({});',
@@ -141,7 +143,7 @@ if (selected("ui")) {
     ].join("\n"));
     return factory(input);
   }
-  const download = {kind:"download",task_id:"download",url:"synthetic-url"};
+  const download = {kind:"download",task_id:"download",url:"https://example.invalid/source"};
   for (const [policy, accept, requests, confirms] of [
     ["rename", false, 1, 0], ["skip", false, 1, 0],
     ["overwrite", false, 0, 1], ["overwrite", true, 1, 1],

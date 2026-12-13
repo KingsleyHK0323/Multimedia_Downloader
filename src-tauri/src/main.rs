@@ -418,6 +418,13 @@ async fn get_formats(app: tauri::AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn get_diagnostics(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || one_shot(&app, "diagnostics", json!({})))
+        .await
+        .map_err(|e| format!("background task failed: {e}"))?
+}
+
+#[tauri::command]
 async fn get_locales(app: tauri::AppHandle) -> Result<Value, String> {
     // Frontend expects the {code: name} map directly.
     tauri::async_runtime::spawn_blocking(move || {
@@ -822,6 +829,7 @@ fn main() {
         .manage(Engine::default())
         .invoke_handler(tauri::generate_handler![
             get_formats,
+            get_diagnostics,
             select_convert_files,
             select_convert_folder,
             scan_convert_folder,

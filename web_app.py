@@ -808,6 +808,11 @@ def api_formats():
     return _dispatch("formats", {})
 
 
+@app.get("/api/diagnostics")
+def api_diagnostics():
+    return _dispatch("diagnostics", {})
+
+
 @app.get("/api/locales")
 def api_locales():
     # Frontend expects the {code: name} map directly (Rust unwraps .available).

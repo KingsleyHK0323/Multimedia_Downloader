@@ -544,6 +544,21 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return response.get_json()["operation_id"]
 
+    def test_diagnostics_endpoint_forwards_only_the_sidecar_command(self):
+        payload = {
+            "app_version": "4.3.27",
+            "python_version": "3.14.7",
+            "yt_dlp": {"available": True, "version": "synthetic"},
+            "ffmpeg": {"available": False, "version": None},
+        }
+        with patch.object(
+            web_app, "_dispatch", side_effect=lambda cmd, args: web_app.jsonify(payload)
+        ) as dispatch:
+            response = self.client.get("/api/diagnostics")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), payload)
+        dispatch.assert_called_once_with("diagnostics", {})
+
     # OpenAI-Codex_web_ai: exercise reservation identity and pre-start stop.
     def test_prepare_and_release_forward_the_contract(self):
         prepared = {

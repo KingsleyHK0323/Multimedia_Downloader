@@ -47,6 +47,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
 import sys
 import threading
 import time
@@ -57,6 +59,7 @@ from uuid import uuid4
 import i18n
 from ai import Orchestrator, OrchestratorError
 from engine import (
+    __version__ as APP_VERSION,
     AUDIO_FORMATS,
     BROWSERS,
     CONVERSION_QUALITIES,
@@ -428,6 +431,44 @@ class Sidecar:
             "hardware_video_formats": HARDWARE_VIDEO_FORMATS,
             "conversion_resolutions": CONVERSION_RESOLUTIONS,
             "conversion_qualities": CONVERSION_QUALITIES,
+        }
+
+    def _cmd_diagnostics(self, args: dict) -> dict:
+        try:
+            import yt_dlp.version as ytdlp_version
+
+            ytdlp = {"available": True, "version": str(ytdlp_version.__version__)}
+        except (ImportError, AttributeError, TypeError):
+            ytdlp = {"available": False, "version": None}
+
+        ffmpeg_version = None
+        try:
+            # DEFAULT_FFMPEG is resolved from the bundled app or trusted config.
+            result = subprocess.run(  # noqa: S603
+                [DEFAULT_FFMPEG, "-version"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            first_line = next(
+                (line.strip() for line in result.stdout.splitlines() if line.strip()),
+                "",
+            )
+            match = re.match(r"^ffmpeg\s+version\s+(\S+)", first_line, re.IGNORECASE)
+            if result.returncode == 0 and match:
+                ffmpeg_version = match.group(1)[:120]
+        except (OSError, subprocess.SubprocessError, UnicodeError, ValueError):
+            pass
+
+        return {
+            "app_version": APP_VERSION,
+            "python_version": ".".join(str(part) for part in sys.version_info[:3]),
+            "yt_dlp": ytdlp,
+            "ffmpeg": {
+                "available": ffmpeg_version is not None,
+                "version": ffmpeg_version,
+            },
         }
 
     # OpenAI-Codex_Source_Code: cap a non-recursive scan after native selection.

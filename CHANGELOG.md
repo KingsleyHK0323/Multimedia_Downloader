@@ -25,6 +25,7 @@
 - Remove shared Rust caching from release builds and disable automatic package-manager caching in release and npm publication workflows. (OpenAI-Codex_GitHub_REPO_Manager)
 - Treat stale health and patch reconciliation runs as successful no-ops before App-token creation, and run merged-branch cleanup from trusted workflow, scheduled, and manual events. (OpenAI-Codex_GitHub_REPO_Manager)
 - Harden web upload path checks, keep sidecar exception details out of HTTP error responses, and match Douyin/TikTok URLs by parsed host. (OpenAI-Codex)
+- Add selectable playlist previews and per-item metadata options, editable batch conversion plans and presets, opt-in local queue recovery, no-key local conversion queues, runtime diagnostics, and task-specific retry guidance. Recovery never stores source URLs or credentials and does not auto-run restored tasks. (OpenAI-Codex_Source_Code)
 
 ### [4.3.27] — 2026-12-12
 

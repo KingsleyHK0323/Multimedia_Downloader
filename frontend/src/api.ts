@@ -203,10 +203,18 @@ export type AiContext = { save_path: string; browser: string };
 export type QueueResultTask = { task_id: string; kind: string; label: string; status: string; error: string; dst_path?: string; download_url?: string };
 export type QueueResult = { tasks: QueueResultTask[]; summary: OperationSummary };
 export type StopResult = { stopping: boolean };
+export type DependencyDiagnostic = { available: boolean; version: string | null };
+export type EngineDiagnostics = {
+  app_version: string;
+  python_version: string;
+  yt_dlp: DependencyDiagnostic;
+  ffmpeg: DependencyDiagnostic;
+};
 export type OperationNotice = "uncertain" | "result_lost" | "not_started" | "result_unknown" | "response_error";
 
 export interface Api {
   getFormats(): Promise<Formats>;
+  getDiagnostics(): Promise<EngineDiagnostics>;
   getLocales(): Promise<Record<string, string>>;
   startDownload(args: DownloadArgs): Promise<DownloadResult>;
   previewPlaylist(args: PlaylistPreviewArgs): Promise<PlaylistPreview>;
@@ -227,6 +235,7 @@ type DownloadRequest = DownloadArgs & { operation_id: string };
 type ConvertRequest = ConvertArgs & { operation_id: string };
 interface Transport extends ReservationTransport {
   getFormats(): Promise<Formats>;
+  getDiagnostics(): Promise<EngineDiagnostics>;
   getLocales(): Promise<Record<string, string>>;
   startDownload(args: DownloadRequest): Promise<DownloadResult>;
   previewPlaylist(args: PlaylistPreviewArgs): Promise<PlaylistPreview>;
@@ -258,6 +267,7 @@ class TauriApi implements Transport {
     return invoke<T>(cmd, args);
   }
   getFormats() { return this.invoke<Formats>("get_formats"); }
+  getDiagnostics() { return this.invoke<EngineDiagnostics>("get_diagnostics"); }
   getLocales() { return this.invoke<Record<string, string>>("get_locales"); }
   prepare(command: OperationCommand) { return this.invoke<Reservation>("prepare_operation", { args: { command } }); }
   release(operationId: string) { return this.invoke<{ released: boolean }>("release_operation", { args: { operation_id: operationId } }); }
@@ -356,6 +366,7 @@ class WebApi implements Transport {
   }
 
   getFormats() { return this.get<Formats>("/api/formats"); }
+  getDiagnostics() { return this.get<EngineDiagnostics>("/api/diagnostics"); }
   getLocales() { return this.get<Record<string, string>>("/api/locales"); }
   prepare(command: OperationCommand) { return this.post<Reservation>("/api/operations", { command }); }
   release(operationId: string) { return this.post<{ released: boolean }>("/api/operations/release", { operation_id: operationId }); }
@@ -460,6 +471,14 @@ class MockApi implements Transport {
   }
 
   getFormats() { return Promise.resolve(FORMATS); }
+  getDiagnostics() {
+    return Promise.resolve<EngineDiagnostics>({
+      app_version: "mock",
+      python_version: "unavailable",
+      yt_dlp: { available: false, version: null },
+      ffmpeg: { available: false, version: null },
+    });
+  }
   getLocales() {
     return Promise.resolve({ en: "English", zh_tw: "繁體中文", zh_cn: "简体中文" });
   }
@@ -683,6 +702,7 @@ class CoordinatedApi implements Api {
     });
   }
   getFormats() { return this.transport.getFormats(); }
+  getDiagnostics() { return this.transport.getDiagnostics(); }
   getLocales() { return this.transport.getLocales(); }
   startDownload(args: DownloadArgs) {
     return this.operations.run("download", (operation_id) => this.transport.startDownload({ ...args, operation_id }));
@@ -732,6 +752,17 @@ export async function selectOutputFolder(): Promise<string | null> {
   if (!isTauri) throw new Error("Native folder selection is only available in the desktop app.");
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<string | null>("select_output_folder");
+}
+
+// OpenAI-Codex: reuse the registered native multi-file picker for manual queues.
+export async function selectConvertFiles(): Promise<string[]> {
+  if (!isTauri) throw new Error("Native file selection is only available in the desktop app.");
+  const { invoke } = await import("@tauri-apps/api/core");
+  const result = await invoke<unknown>("select_convert_files");
+  if (!Array.isArray(result) || !result.every((path) => typeof path === "string")) {
+    throw new Error("The conversion file picker returned an invalid result.");
+  }
+  return result;
 }
 
 // OpenAI-Codex: keep folder batch scanning behind the native picker and sidecar.

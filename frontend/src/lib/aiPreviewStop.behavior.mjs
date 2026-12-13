@@ -26,7 +26,7 @@ export async function runPreviewStopChecks({ source: overrideSource, allowAbsent
   const preview = extract("previewQueueConversions"), stop = extract("stopQueue");
   function harness(scrub, config = {}) {
     const body = [
-      'let phase="review",plan={tasks:[{kind:"convert",task_id:"synthetic",src_path:"/synthetic",dst_path:"/synthetic"}]};',
+      'let phase="review",plan={tasks:[{kind:"convert",task_id:"synthetic",src_path:"/synthetic",dst_path:"/synthetic"}]},runTasks=plan.tasks;',
       'let hasConvertTasks=true,queuePreviewInputs=[{}],queuePreviewing=false,$busy=false,planPathsValid=true,queuePreviewKey="same",queuePreview=null,disposed=false;',
       'let stopping=false,queueStarted=true,$activeOperation="ai-queue",invalidations=0;const messages=[];',
       'const tr=(key)=>key;',
