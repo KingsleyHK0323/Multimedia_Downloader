@@ -47,6 +47,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
 import sys
 import threading
 import time
@@ -57,11 +59,16 @@ from uuid import uuid4
 import i18n
 from ai import Orchestrator, OrchestratorError
 from engine import (
+    __version__ as APP_VERSION,
     AUDIO_FORMATS,
     BROWSERS,
+    CONVERSION_QUALITIES,
+    CONVERSION_RESOLUTIONS,
     HARDWARE_VIDEO_FORMATS,
     QUALITY_PRESETS,
     VIDEO_ENCODERS,
+    VIDEO_CODEC_FORMATS,
+    VIDEO_CODECS,
     VIDEO_FORMATS,
     ConvertJob,
     Converter,
@@ -419,8 +426,58 @@ class Sidecar:
             "browsers": BROWSERS,
             # OpenAI-Codex_Fork_Source_Code: these are choices, not GPU detection.
             "video_encoders": VIDEO_ENCODERS,
+            "video_codecs": VIDEO_CODECS,
+            "video_codec_formats": VIDEO_CODEC_FORMATS,
             "hardware_video_formats": HARDWARE_VIDEO_FORMATS,
+            "conversion_resolutions": CONVERSION_RESOLUTIONS,
+            "conversion_qualities": CONVERSION_QUALITIES,
         }
+
+    def _cmd_diagnostics(self, args: dict) -> dict:
+        try:
+            import yt_dlp.version as ytdlp_version
+
+            ytdlp = {"available": True, "version": str(ytdlp_version.__version__)}
+        except (ImportError, AttributeError, TypeError):
+            ytdlp = {"available": False, "version": None}
+
+        ffmpeg_version = None
+        try:
+            # DEFAULT_FFMPEG is resolved from the bundled app or trusted config.
+            result = subprocess.run(  # noqa: S603
+                [DEFAULT_FFMPEG, "-version"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                check=False,
+            )
+            first_line = next(
+                (line.strip() for line in result.stdout.splitlines() if line.strip()),
+                "",
+            )
+            match = re.match(r"^ffmpeg\s+version\s+(\S+)", first_line, re.IGNORECASE)
+            if result.returncode == 0 and match:
+                ffmpeg_version = match.group(1)[:120]
+        except (OSError, subprocess.SubprocessError, UnicodeError, ValueError):
+            pass
+
+        return {
+            "app_version": APP_VERSION,
+            "python_version": ".".join(str(part) for part in sys.version_info[:3]),
+            "yt_dlp": ytdlp,
+            "ffmpeg": {
+                "available": ffmpeg_version is not None,
+                "version": ffmpeg_version,
+            },
+        }
+
+    # OpenAI-Codex_Source_Code: cap a non-recursive scan after native selection.
+    def _cmd_scan_convert_folder(self, args: dict) -> dict:
+        folder = args.get("folder")
+        if args.get("require_absolute_paths"):
+            self._require_native_absolute(folder, "conversion folder")
+        files = Converter.list_source_files(folder)
+        return {"files": files}
 
     def _cmd_locales(self, args: dict) -> dict:
         return {"available": i18n.available()}
@@ -466,6 +523,7 @@ class Sidecar:
         }
 
     def _cmd_preview_playlist(self, args: dict) -> dict:
+        # OpenAI-Codex_Source_Code: keep the legacy single-URL command wire compatible.
         options = args.get("options")
         if not isinstance(options, dict):
             raise ValueError("playlist preview options must be an object")
@@ -476,15 +534,42 @@ class Sidecar:
         clean_options = dict(options)
         clean_options.setdefault("save_path", "")
         downloader = Downloader(DownloadOptions(**clean_options))
+        urls = args.get("urls")
+        if urls is not None:
+            if args.get("url") not in (None, ""):
+                raise ValueError("provide either url or urls, not both")
+            return downloader.preview_downloads(urls)
         return downloader.preview_playlist(args.get("url"))
 
     def _cmd_preview_convert(self, args: dict) -> dict:
+        files = args.get("files")
+        if (
+            not isinstance(files, list)
+            or not files
+            or any(not isinstance(source, str) or not source for source in files)
+        ):
+            raise ValueError("conversion preview requires a non-empty file list")
         if args.get("require_absolute_paths"):
             self._require_native_absolute(args.get("save_path"), "save path")
-            for source in args.get("files", []):
+            for source in files:
                 self._require_native_absolute(source, "conversion source")
-        converter = Converter(save_path=args["save_path"], dst_fmt=args["dst_fmt"])
-        return {"jobs": converter.preview_batch(args["files"])}
+        converter = Converter(
+            save_path=args["save_path"],
+            dst_fmt=args["dst_fmt"],
+            video_encoder=args.get("video_encoder", "software"),
+            video_codec=args.get("video_codec", "auto"),
+            resolution=args.get("resolution", "source"),
+            quality=args.get("quality", "source"),
+        )
+        jobs = converter.preview_batch(files)
+        if len(jobs) != len(files) or any(
+            not isinstance(job, dict) or job.get("src") != source
+            for source, job in zip(files, jobs)
+        ):
+            raise ValueError("conversion preview did not preserve source order")
+        return {
+            "jobs": [{**job, "source_index": index} for index, job in enumerate(jobs)]
+        }
 
     # OpenAI-Codex_web_ai: preview reviewed queue pairs without starting work.
     def _cmd_preview_queue(self, args: dict) -> dict:
@@ -553,6 +638,9 @@ class Sidecar:
             ffmpeg_bin=args.get("ffmpeg_bin") or DEFAULT_FFMPEG,
             conflict_policy=args.get("conflict_policy") or "rename",
             video_encoder=args.get("video_encoder", "software"),
+            video_codec=args.get("video_codec", "auto"),
+            resolution=args.get("resolution", "source"),
+            quality=args.get("quality", "source"),
         )
         self._set_active(conv)
         jobs = conv.convert_batch(args["files"])
@@ -757,6 +845,13 @@ class Sidecar:
         "bitrate",
         # OpenAI-Codex_Fork_Source_Code: preserve single-entry playlist selection.
         "noplaylist",
+        # OpenAI-Codex: forward reviewed metadata and subtitle selections.
+        "write_subtitles",
+        "embed_subtitles",
+        "subtitle_languages",
+        "embed_chapters",
+        "embed_thumbnail",
+        "embed_metadata",
     )
 
     @classmethod

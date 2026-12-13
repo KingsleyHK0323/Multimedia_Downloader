@@ -35,6 +35,10 @@ from .options import (
     ItemStartCallback,
     LogCallback,
     ProgressCallback,
+    SUBTITLE_EMBED_VIDEO_FORMATS,
+    SUBTITLE_LANGUAGE_OPTION_LIMIT,
+    SUBTITLE_LANGUAGE_SELECTION_LIMIT,
+    THUMBNAIL_EMBED_AUDIO_FORMATS,
     batch_summary,
 )
 
@@ -47,6 +51,14 @@ _RETRY_DELAY_S = 2
 _BILIBILI_HTTP_CHUNK_SIZE = 10 << 20
 # OpenAI-Codex_Fork_Source_Code: cap metadata-only playlist previews.
 _PLAYLIST_PREVIEW_LIMIT = 500
+# OpenAI-Codex_Source_Code: bound URL batches, response size, and user-facing metadata.
+
+
+_DOWNLOAD_PREVIEW_INPUT_LIMIT = 20
+_DOWNLOAD_PREVIEW_TEXT_LIMIT = 500
+_DOWNLOAD_PREVIEW_FORMAT_LIMIT = 40
+_DOWNLOAD_PREVIEW_TOTAL_LIMIT = 500
+_SUBTITLE_LANGUAGE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 
 # OpenAI-Codex: consume documented progress fields even without a formatted percentage.
@@ -175,6 +187,67 @@ class Downloader:
 
     def preview_playlist(self, url: str) -> dict:
         """Return a bounded metadata listing without downloading media."""
+        return self._preview_url(url)
+
+    def preview_downloads(self, urls: list[str]) -> dict:
+        """Preview a bounded URL list, expanding playlists without downloading."""
+        if not isinstance(urls, list) or not urls:
+            raise ValueError("preview URLs must be a non-empty list")
+        if len(urls) > _DOWNLOAD_PREVIEW_INPUT_LIMIT:
+            raise ValueError(
+                f"preview accepts at most {_DOWNLOAD_PREVIEW_INPUT_LIMIT} URLs"
+            )
+        # Validate every URL before making any network request.
+
+        targets = [self._validate_preview_url(url) for url in urls]
+        entries = []
+        unavailable = 0
+        declared_total = 0
+        truncated = False
+        source_titles = []
+        failed_input_indices = []
+        for input_index, target in enumerate(targets, start=1):
+            remaining = _DOWNLOAD_PREVIEW_TOTAL_LIMIT - len(entries)
+            if remaining <= 0:
+                truncated = True
+                break
+            try:
+                result = self._preview_url(target)
+            except ValueError:
+                # OpenAI-Codex_Source_Code: isolate expected per-source preview failures.
+                failed_input_indices.append(input_index)
+                continue
+            source_titles.append(result["title"])
+            declared_total += result["total_entries"]
+            unavailable += result["unavailable_entries"]
+            source_entries = result["entries"]
+            selected_entries = source_entries[:remaining]
+            for entry in selected_entries:
+                decorated = dict(entry)
+                decorated["entry_id"] = f"{input_index}:{entry['entry_id']}"
+                decorated["input_index"] = input_index
+                decorated["selection_index"] = len(entries) + 1
+                entries.append(decorated)
+            if len(source_entries) > remaining:
+                truncated = True
+                break
+            truncated = truncated or result["truncated"]
+        total_entries = min(max(declared_total, len(entries)), (1 << 53) - 1)
+        title = source_titles[0] if len(source_titles) == 1 else "Download preview"
+        return {
+            "kind": "batch",
+            "title": title,
+            "entries": entries,
+            "total_entries": total_entries,
+            "unavailable_entries": unavailable,
+            "truncated": truncated,
+            "preview_limit": _DOWNLOAD_PREVIEW_TOTAL_LIMIT,
+            "input_count": len(targets),
+            "failed_input_indices": failed_input_indices,
+        }
+
+    @staticmethod
+    def _validate_preview_url(url: object) -> str:
         if (
             not isinstance(url, str)
             or not url.strip()
@@ -182,14 +255,24 @@ class Downloader:
             or len(url) > 8192
             or any(ord(char) < 32 for char in url)
         ):
-            raise ValueError("playlist URL must be a non-empty string")
+            raise ValueError("preview URL must be a non-empty HTTP or HTTPS URL")
         target = url.strip()
         try:
             parsed_target = urlsplit(target)
         except ValueError:
-            raise ValueError("playlist URL is invalid") from None
-        if parsed_target.scheme not in ("http", "https") or not parsed_target.netloc:
-            raise ValueError("playlist URL must use HTTP or HTTPS")
+            raise ValueError("preview URL is invalid") from None
+        if (
+            parsed_target.scheme not in ("http", "https")
+            or not parsed_target.netloc
+            or parsed_target.username is not None
+            or parsed_target.password is not None
+        ):
+            raise ValueError("preview URL must use HTTP or HTTPS without credentials")
+        return target
+
+    def _preview_url(self, url: str) -> dict:
+        """Inspect one media URL or a playlist with bounded metadata only."""
+        target = self._validate_preview_url(url)
         options = self._build_ydl_opts(target)
         for key in (
             "outtmpl",
@@ -235,9 +318,9 @@ class Downloader:
         if not isinstance(info, dict):
             raise ValueError("playlist metadata is unavailable")
         raw_entries = info.get("entries")
-        if raw_entries is None or isinstance(raw_entries, (str, bytes, dict)):
-            raise ValueError("the URL did not resolve to a playlist")
-        if extracted is None:
+        if raw_entries is None:
+            return self._single_media_preview(info, target)
+        if isinstance(raw_entries, (str, bytes, dict)) or extracted is None:
             raise ValueError("playlist entries are unavailable") from None
 
         shown = extracted[:_PLAYLIST_PREVIEW_LIMIT]
@@ -306,9 +389,19 @@ class Downloader:
                 {
                     "entry_id": f"{index}:{ordinal}:{video_id}",
                     "index": index,
+                    "selection_index": len(entries) + 1,
+                    "media_id": video_id or None,
                     "url": entry_url,
                     "title": title or f"Item {index}",
                     "duration_seconds": duration,
+                    "detail_status": "unknown",
+                    "extractor": self._preview_text(
+                        item.get("ie_key") or item.get("extractor_key"), 100
+                    )
+                    or None,
+                    "formats_status": "unknown",
+                    "formats": [],
+                    "capabilities": self._unknown_capabilities(),
                 }
             )
 
@@ -329,8 +422,9 @@ class Downloader:
         )
         playlist_title = info.get("title")
         return {
+            "kind": "playlist",
             "title": (
-                playlist_title.strip()[:500]
+                self._preview_text(playlist_title, _DOWNLOAD_PREVIEW_TEXT_LIMIT)
                 if isinstance(playlist_title, str) and playlist_title.strip()
                 else "Playlist"
             ),
@@ -339,6 +433,163 @@ class Downloader:
             "unavailable_entries": unavailable,
             "truncated": truncated,
             "preview_limit": _PLAYLIST_PREVIEW_LIMIT,
+        }
+
+    @classmethod
+    def _single_media_preview(cls, info: dict, target: str) -> dict:
+        """Build an allow-listed single-media response without signed media URLs."""
+        # Keep the submitted page URL; info.url can be a signed CDN stream.
+
+        entry_url = target
+        raw_id = cls._preview_text(info.get("id"), 128)
+        formats_status = "unknown"
+        formats = []
+        if "formats" in info and isinstance(info.get("formats"), list):
+            raw_formats = info["formats"]
+            for raw_format in raw_formats[:_DOWNLOAD_PREVIEW_FORMAT_LIMIT]:
+                if not isinstance(raw_format, dict):
+                    continue
+                formats.append(
+                    {
+                        "format_id": cls._preview_text(raw_format.get("format_id"), 64),
+                        "ext": cls._preview_text(raw_format.get("ext"), 16) or None,
+                        "resolution": cls._preview_text(
+                            raw_format.get("resolution"), 32
+                        )
+                        or None,
+                        "width": cls._preview_integer(raw_format.get("width")),
+                        "height": cls._preview_integer(raw_format.get("height")),
+                        "fps": cls._preview_number(raw_format.get("fps")),
+                        "vcodec": cls._preview_text(raw_format.get("vcodec"), 32)
+                        or None,
+                        "acodec": cls._preview_text(raw_format.get("acodec"), 32)
+                        or None,
+                        "filesize": cls._preview_integer(raw_format.get("filesize"))
+                        or cls._preview_integer(raw_format.get("filesize_approx")),
+                    }
+                )
+            formats_status = "supported" if formats else "unsupported"
+        entry = {
+            "entry_id": f"media:{raw_id or 'single'}",
+            "media_id": raw_id or None,
+            "index": 1,
+            "url": entry_url,
+            "title": cls._preview_text(info.get("title"), _DOWNLOAD_PREVIEW_TEXT_LIMIT)
+            or "Media item",
+            "duration_seconds": cls._preview_number(info.get("duration")),
+            "detail_status": "complete",
+            "extractor": cls._preview_text(
+                info.get("extractor_key") or info.get("extractor"), 100
+            )
+            or None,
+            "uploader": cls._preview_text(info.get("uploader"), 200) or None,
+            "upload_date": cls._preview_text(info.get("upload_date"), 16) or None,
+            "view_count": cls._preview_integer(info.get("view_count")),
+            "width": cls._preview_integer(info.get("width")),
+            "height": cls._preview_integer(info.get("height")),
+            "formats_status": formats_status,
+            "formats": formats,
+            "capabilities": cls._media_capabilities(info),
+        }
+        return {
+            "kind": "media",
+            "title": entry["title"],
+            "entries": [entry],
+            "total_entries": 1,
+            "unavailable_entries": 0,
+            "truncated": False,
+            "preview_limit": _PLAYLIST_PREVIEW_LIMIT,
+        }
+
+    @staticmethod
+    def _preview_text(value: object, limit: int) -> str:
+        if not isinstance(value, str):
+            return ""
+        return re.sub(r"[\x00-\x1f\x7f]+", " ", value).strip()[:limit]
+
+    @staticmethod
+    def _preview_integer(value: object) -> Optional[int]:
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        return value if 0 <= value <= (1 << 53) - 1 else None
+
+    @staticmethod
+    def _preview_number(value: object) -> Optional[float]:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        try:
+            number = float(value)
+        except (OverflowError, ValueError):
+            return None
+        return number if math.isfinite(number) and number >= 0 else None
+
+    @classmethod
+    def _media_capabilities(cls, info: dict) -> dict:
+        subtitle_keys = ("subtitles", "automatic_captions")
+        subtitle_languages = set()
+        subtitle_known = all(key in info for key in subtitle_keys)
+        for key in subtitle_keys:
+            subtitles = info.get(key)
+            if isinstance(subtitles, dict):
+                subtitle_languages.update(
+                    cls._preview_text(language, 32)
+                    for language in subtitles
+                    if _SUBTITLE_LANGUAGE.fullmatch(cls._preview_text(language, 32))
+                )
+        subtitles_status = (
+            "supported"
+            if subtitle_languages
+            else "unsupported" if subtitle_known else "unknown"
+        )
+
+        chapters = info.get("chapters")
+        chapters_status = (
+            "supported"
+            if isinstance(chapters, list) and chapters
+            else "unsupported" if isinstance(chapters, list) else "unknown"
+        )
+
+        thumbnails = info.get("thumbnails")
+        thumbnail_status = (
+            "supported"
+            if (isinstance(thumbnails, list) and thumbnails)
+            or bool(cls._preview_text(info.get("thumbnail"), 4096))
+            else (
+                "unsupported"
+                if "thumbnails" in info or "thumbnail" in info
+                else "unknown"
+            )
+        )
+
+        metadata_keys = ("title", "description", "uploader", "upload_date")
+        metadata_status = (
+            "supported"
+            if any(cls._preview_text(info.get(key), 1024) for key in metadata_keys)
+            else (
+                "unsupported"
+                if all(key in info for key in metadata_keys)
+                else "unknown"
+            )
+        )
+        return {
+            "subtitles": {
+                "status": subtitles_status,
+                "languages": sorted(subtitle_languages)[
+                    :SUBTITLE_LANGUAGE_OPTION_LIMIT
+                ],
+            },
+            "chapters": {"status": chapters_status},
+            "thumbnail": {"status": thumbnail_status},
+            "metadata": {"status": metadata_status},
+        }
+
+    @staticmethod
+    def _unknown_capabilities() -> dict:
+        return {
+            "subtitles": {"status": "unknown", "languages": []},
+            "chapters": {"status": "unknown"},
+            "thumbnail": {"status": "unknown"},
+            "metadata": {"status": "unknown"},
         }
 
     @staticmethod
@@ -549,8 +800,8 @@ class Downloader:
             raise ValueError("noplaylist must be a boolean")
         if o.noplaylist:
             base["noplaylist"] = True
-
         # Cookies: file first (more reliable), then browser.
+
         if o.cookie_file:
             if not os.path.isfile(o.cookie_file):
                 raise ValueError("Cookie file does not exist or is not a regular file")
@@ -562,6 +813,7 @@ class Downloader:
 
         if headers:
             base["http_headers"] = headers
+        base.update(self._metadata_ydl_options())
 
         # Validated here, in the branch that consumes them, because this is
         # where they are composed into the output template and the format
@@ -576,8 +828,8 @@ class Downloader:
                 "format": build_ydl_format_string(quality, fmt),
                 "merge_output_format": fmt,
             }
-
         # audio mode
+
         bitrate = o.bitrate.strip() if isinstance(o.bitrate, str) else ""
         digits = bitrate.lstrip("0") or "0"
         if (
@@ -587,19 +839,103 @@ class Downloader:
             or not 1 <= int(digits) <= 9999
         ):
             raise ValueError("bitrate must be a decimal string between 1 and 9999 kbps")
+        postprocessors = [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": ensure_known(
+                    o.audio_fmt, AUDIO_FORMATS, "audio format"
+                ),
+                "preferredquality": str(int(digits)),
+            },
+            *base.get("postprocessors", []),
+        ]
         return {
             **base,
             "format": "bestaudio/best",
-            "postprocessors": [
-                {
-                    "key": "FFmpegExtractAudio",
-                    "preferredcodec": ensure_known(
-                        o.audio_fmt, AUDIO_FORMATS, "audio format"
-                    ),
-                    "preferredquality": str(int(digits)),
-                }
-            ],
+            "postprocessors": postprocessors,
         }
+
+    def _metadata_ydl_options(self) -> dict:
+        """Validate preview-selected metadata fields before forwarding to yt-dlp."""
+        boolean_fields = (
+            "write_subtitles",
+            "embed_subtitles",
+            "embed_chapters",
+            "embed_thumbnail",
+            "embed_metadata",
+        )
+        for field in boolean_fields:
+            if type(getattr(self.opts, field)) is not bool:
+                raise ValueError(f"{field} must be a boolean")
+        languages = self.opts.subtitle_languages
+        if languages is None:
+            languages = []
+        if (
+            not isinstance(languages, list)
+            or len(languages) > SUBTITLE_LANGUAGE_SELECTION_LIMIT
+        ):
+            raise ValueError(
+                f"subtitle_languages must be a list of at most {SUBTITLE_LANGUAGE_SELECTION_LIMIT} tags"
+            )
+        clean_languages = []
+        for language in languages:
+            if not isinstance(language, str) or not _SUBTITLE_LANGUAGE.fullmatch(
+                language
+            ):
+                raise ValueError("subtitle language tag is invalid")
+            if language not in clean_languages:
+                clean_languages.append(language)
+        if self.opts.embed_subtitles and not self.opts.write_subtitles:
+            raise ValueError("embedding subtitles requires subtitle download")
+        if self.opts.embed_subtitles and (
+            self.opts.mode != "video"
+            or not isinstance(self.opts.video_fmt, str)
+            or self.opts.video_fmt not in SUBTITLE_EMBED_VIDEO_FORMATS
+        ):
+            raise ValueError("subtitle embedding requires a supported video container")
+        if self.opts.write_subtitles and not clean_languages:
+            raise ValueError("select at least one available subtitle language")
+        if clean_languages and not self.opts.write_subtitles:
+            raise ValueError("subtitle languages require subtitle download")
+        if self.opts.embed_thumbnail and (
+            self.opts.mode != "audio"
+            or not isinstance(self.opts.audio_fmt, str)
+            or self.opts.audio_fmt not in THUMBNAIL_EMBED_AUDIO_FORMATS
+        ):
+            raise ValueError("thumbnail embedding requires a supported audio container")
+        options = {}
+        if self.opts.write_subtitles:
+            options.update(
+                {
+                    "writesubtitles": True,
+                    "writeautomaticsub": True,
+                    "subtitleslangs": clean_languages,
+                }
+            )
+        if self.opts.embed_subtitles:
+            options.setdefault("postprocessors", []).append(
+                {
+                    "key": "FFmpegEmbedSubtitle",
+                    "already_have_subtitle": True,
+                }
+            )
+        if self.opts.embed_chapters or self.opts.embed_metadata:
+            options.setdefault("postprocessors", []).append(
+                {
+                    "key": "FFmpegMetadata",
+                    "add_metadata": self.opts.embed_metadata,
+                    "add_chapters": self.opts.embed_chapters,
+                }
+            )
+        if self.opts.embed_thumbnail:
+            options["writethumbnail"] = True
+            options.setdefault("postprocessors", []).append(
+                {
+                    "key": "EmbedThumbnail",
+                    "already_have_thumbnail": True,
+                }
+            )
+        return options
 
     def _ydl_hook(self, d: dict) -> None:
         """yt-dlp progress hook — fans out to the registered progress callback."""

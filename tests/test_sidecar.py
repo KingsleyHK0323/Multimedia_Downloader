@@ -5,8 +5,10 @@ import yt_dlp
 from yt_dlp.downloader.common import FileDownloader
 import os
 import threading
+import tempfile
 import unittest
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -29,6 +31,53 @@ class DispatchPureTests(unittest.TestCase):
         self.assertIn("mp4", r["result"]["video"])
         self.assertIn("mp3", r["result"]["audio"])
         self.assertIn("best", r["result"]["quality"])
+
+    def test_diagnostics_reports_versions_without_exposing_binary_path(self):
+        completed = SimpleNamespace(
+            returncode=0,
+            stdout="ffmpeg version n7.1.2-full_build Copyright\n",
+            stderr="",
+        )
+        with (
+            patch.object(sc, "DEFAULT_FFMPEG", "synthetic-ffmpeg"),
+            patch.object(sc.subprocess, "run", return_value=completed) as run,
+        ):
+            response = self.side.dispatch({"id": "diagnostics", "cmd": "diagnostics"})
+        self.assertTrue(response["ok"])
+        result = response["result"]
+        self.assertEqual(result["app_version"], "4.3.27")
+        self.assertEqual(
+            result["python_version"], ".".join(map(str, sc.sys.version_info[:3]))
+        )
+        self.assertEqual(result["yt_dlp"]["available"], True)
+        self.assertTrue(result["yt_dlp"]["version"])
+        self.assertEqual(
+            result["ffmpeg"], {"available": True, "version": "n7.1.2-full_build"}
+        )
+        run.assert_called_once_with(
+            ["synthetic-ffmpeg", "-version"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        self.assertNotIn("synthetic-ffmpeg", json.dumps(result))
+
+    def test_diagnostics_marks_missing_ffmpeg_without_error_details(self):
+        with (
+            patch.object(sc, "DEFAULT_FFMPEG", "secret-local-path"),
+            patch.object(
+                sc.subprocess, "run", side_effect=FileNotFoundError("secret-local-path")
+            ),
+        ):
+            response = self.side.dispatch(
+                {"id": "diagnostics-missing", "cmd": "diagnostics"}
+            )
+        self.assertTrue(response["ok"])
+        self.assertEqual(
+            response["result"]["ffmpeg"], {"available": False, "version": None}
+        )
+        self.assertNotIn("secret-local-path", json.dumps(response["result"]))
 
     def test_locales(self):
         r = self.side.dispatch({"id": "3", "cmd": "locales"})
@@ -99,6 +148,26 @@ class RoutingTests(unittest.TestCase):
                 for e in self.events
             )
         )
+
+    # OpenAI-Codex_Source_Code: preserve the preview command while accepting URL batches.
+    def test_preview_playlist_command_forwards_urls_batch(self):
+        urls = ["https://video.example/one", "https://video.example/two"]
+        expected = {"kind": "batch", "entries": [], "total_entries": 0}
+        with patch.object(sc, "Downloader") as downloader:
+            downloader.return_value.preview_downloads.return_value = expected
+            response = self.side.dispatch(
+                {
+                    "id": "preview-batch",
+                    "cmd": "preview_playlist",
+                    "args": {
+                        "urls": urls,
+                        "options": {"save_path": ""},
+                    },
+                }
+            )
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["result"], expected)
+        downloader.return_value.preview_downloads.assert_called_once_with(urls)
 
     # OpenAI-Codex_bili65_review: desktop selections reach Downloader unchanged.
     def test_desktop_download_forwards_selected_url_and_options(self):
@@ -393,6 +462,61 @@ class OperationLifecycleTests(unittest.TestCase):
         )
         updates = [event for event in events if event.get("type") == "task_update"]
         self.assertEqual({event["task_id"] for event in updates}, {"one", "two"})
+
+    def test_run_queue_downloads_return_null_destinations_for_recovery(self):
+        side = sc.Sidecar(lambda _event: None)
+        with tempfile.TemporaryDirectory() as output:
+            calls = []
+
+            def download_one_with_retry(_downloader, url, *, index, total):
+                calls.append((url, index, total))
+                if url.endswith("/b"):
+                    raise OSError("No space left on device")
+
+            with patch.object(
+                sc.Downloader,
+                "download_one_with_retry",
+                download_one_with_retry,
+            ):
+                response = side.dispatch(
+                    {
+                        "id": "queue-null-dst",
+                        "cmd": "run_queue",
+                        "args": {
+                            "tasks": [
+                                {
+                                    "task_id": "download-a",
+                                    "kind": "download",
+                                    "label": "A",
+                                    "url": "https://example.invalid/a",
+                                    "options": {"save_path": output},
+                                },
+                                {
+                                    "task_id": "download-b",
+                                    "kind": "download",
+                                    "label": "B",
+                                    "url": "https://example.invalid/b",
+                                    "options": {"save_path": output},
+                                },
+                            ]
+                        },
+                    }
+                )
+
+        self.assertTrue(response["ok"], response)
+        tasks = response["result"]["tasks"]
+        self.assertEqual(
+            calls,
+            [
+                ("https://example.invalid/a", 1, 2),
+                ("https://example.invalid/b", 2, 2),
+            ],
+        )
+        self.assertEqual(
+            [(task["task_id"], task["status"], task["dst_path"]) for task in tasks],
+            [("download-a", "done", None), ("download-b", "error", None)],
+        )
+        self.assertIn("No space left on device", tasks[1]["error"])
 
     def test_stop_requested_before_downloader_is_active_is_preserved(self):
         side = sc.Sidecar(lambda event: None)
@@ -715,8 +839,9 @@ class ReservationTests(unittest.TestCase):
                 captured["queue_log"]("info", "queue")
                 captured["queue_update"](tasks[0])
 
-        with patch.object(sc, "Converter", MemoryConverter), patch.object(
-            sc, "TaskQueue", MemoryQueue
+        with (
+            patch.object(sc, "Converter", MemoryConverter),
+            patch.object(sc, "TaskQueue", MemoryQueue),
         ):
             conversion = self.prepare("convert")
             result = self.side.dispatch(
@@ -1008,6 +1133,7 @@ class ReservationTests(unittest.TestCase):
 
 
 class PreviewRoutingTests(unittest.TestCase):
+    # OpenAI-Codex_Source_Code: verify stable source indices and bounded folder scans.
     def test_preview_returns_rows_without_starting_media(self):
         rows = [
             {
@@ -1027,9 +1153,37 @@ class PreviewRoutingTests(unittest.TestCase):
                 }
             )
         self.assertTrue(result["ok"], result)
-        self.assertEqual(result["result"]["jobs"], rows)
+        self.assertEqual(result["result"]["jobs"], [{**rows[0], "source_index": 0}])
         converter.return_value.preview_batch.assert_called_once_with(["a.mkv"])
         converter.return_value.convert_batch.assert_not_called()
+
+    def test_folder_scan_returns_direct_regular_files_only(self):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "b.mkv").write_bytes(b"b")
+            Path(root, "A.mp4").write_bytes(b"a")
+            Path(root, "child").mkdir()
+            Path(root, "child", "nested.mov").write_bytes(b"nested")
+            result = sc.Sidecar(lambda event: None).dispatch(
+                {
+                    "cmd": "scan_convert_folder",
+                    "args": {"folder": root, "require_absolute_paths": True},
+                }
+            )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(
+            [Path(path).name for path in result["result"]["files"]],
+            ["A.mp4", "b.mkv"],
+        )
+
+    def test_folder_scan_rejects_relative_path(self):
+        result = sc.Sidecar(lambda event: None).dispatch(
+            {
+                "cmd": "scan_convert_folder",
+                "args": {"folder": "relative", "require_absolute_paths": True},
+            }
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("absolute", result["error"])
 
     def test_desktop_preview_rejects_relative_paths_before_constructing_converter(self):
         path = os.path.abspath("output")
@@ -1046,6 +1200,29 @@ class PreviewRoutingTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertIn("absolute path", result["error"])
             converter.assert_not_called()
+
+    def test_preview_rejects_rows_that_do_not_match_source_order(self):
+        row = {
+            "src": "other.mkv",
+            "dst": "out/other.mp4",
+            "existing": "missing",
+            "batch_duplicate": False,
+            "source_matches": "no",
+        }
+        with patch.object(sc, "Converter") as converter:
+            converter.return_value.preview_batch.return_value = [row]
+            result = sc.Sidecar(lambda event: None).dispatch(
+                {
+                    "cmd": "preview_convert",
+                    "args": {
+                        "save_path": "out",
+                        "dst_fmt": "mp4",
+                        "files": ["selected.mkv"],
+                    },
+                }
+            )
+        self.assertFalse(result["ok"])
+        self.assertIn("source order", result["error"])
 
     # OpenAI-Codex_web_ai: queue preview keeps explicit destinations and task IDs.
     def test_queue_preview_forwards_explicit_jobs_without_execution(self):
@@ -1203,9 +1380,10 @@ class DesktopPathTests(unittest.TestCase):
             [],
             os.path.abspath("cookies.txt") + "\x00suffix",
         )
-        with patch.object(sc, "Downloader") as downloader, patch.object(
-            sc, "TaskQueue"
-        ) as queue:
+        with (
+            patch.object(sc, "Downloader") as downloader,
+            patch.object(sc, "TaskQueue") as queue,
+        ):
             for cookie_file in invalid:
                 options = {"save_path": native_path, "cookie_file": cookie_file}
                 requests = [
@@ -1274,9 +1452,10 @@ class DesktopPathTests(unittest.TestCase):
                     )
                     if required is not None:
                         args["require_absolute_paths"] = required
-                    with patch.object(sc, "Downloader") as downloader, patch.object(
-                        sc, "TaskQueue"
-                    ) as queue:
+                    with (
+                        patch.object(sc, "Downloader") as downloader,
+                        patch.object(sc, "TaskQueue") as queue,
+                    ):
                         downloader.return_value.download_batch.return_value = []
                         result = sc.Sidecar(lambda event: None).dispatch(
                             {"cmd": cmd, "args": args}
@@ -1344,8 +1523,9 @@ class SidecarProgressProtocolTests(unittest.TestCase):
             downloader._finish_multiline_status()
             return 0
 
-        with redirect_stdout(output), patch.object(
-            yt_dlp.YoutubeDL, "download", report_progress
+        with (
+            redirect_stdout(output),
+            patch.object(yt_dlp.YoutubeDL, "download", report_progress),
         ):
             sc.main(inp=io.StringIO(json.dumps(request) + "\n"), out=output)
 

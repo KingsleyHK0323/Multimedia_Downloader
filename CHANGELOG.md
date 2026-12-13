@@ -12,6 +12,19 @@
 
 ### Unreleased
 
+- Add a bounded desktop folder scan and an editable, required conversion plan; separate container-compatible codec selection from hardware acceleration, wire resolution/bitrate presets through the engine, and log a compatible software retry when hardware encoding fails. (OpenAI-Codex_Source_Code)
+- Fail closed when conversion preview inputs are invalid, empty, or do not match the reviewed plan. (OpenAI-Codex_Source_Code)
+- Preview media and playlist entries for up to 20 URLs, import local URL text
+  lists, select entries or ranges, list up to 256 common subtitle languages
+  while limiting each download to 32 selected languages, and offer only
+  supported embedding formats. Changing download settings requires a fresh
+  preview or an explicit preview clear; failed and invalidated previews cannot
+  fall back to the full URL list. Individual source preview failures are
+  reported by input number; only successful, selected entries remain runnable.
+  Unavailable entries remain a separate count, and the limit notice appears
+  only when the bounded preview omits entries.
+  Detail inspection preserves the original
+  entry and rejects mismatched media. (OpenAI-Codex_Source_Code)
 - Add a native folder chooser to desktop download and conversion output controls while preserving server-relative web paths. (OpenAI-Codex_Source_Code)
 - Trigger automatic patch releases from successful trusted Source_Code CI, require current release provenance for new tags, and verify published provenance before accepting historical tags. (OpenAI-Codex_GitHub_REPO_Manager)
 - Allow historical version PRs without the newly pinned release-build verifier only for read-only verification of an existing release, while requiring the verifier pin in current Source_Code. (OpenAI-Codex_GitHub_REPO_Manager)
@@ -20,6 +33,7 @@
 - Initialize the isolated actionlint workflow copy as a local project so reusable workflow metadata remains validated. (OpenAI-Codex_GitHub_REPO_Manager)
 - Treat stale health and patch reconciliation runs as successful no-ops before App-token creation, and run merged-branch cleanup from trusted workflow, scheduled, and manual events. (OpenAI-Codex_GitHub_REPO_Manager)
 - Harden web upload path checks, keep sidecar exception details out of HTTP error responses, and match Douyin/TikTok URLs by parsed host. (OpenAI-Codex)
+- Add selectable playlist previews and per-item metadata options, editable batch conversion plans and presets, opt-in local queue recovery, no-key local conversion queues, runtime diagnostics, and task-specific retry guidance. Recovery never stores source URLs or credentials and does not auto-run restored tasks. (OpenAI-Codex_Source_Code)
 
 ### [4.3.27] — 2026-12-12
 

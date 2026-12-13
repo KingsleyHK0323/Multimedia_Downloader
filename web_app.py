@@ -48,6 +48,7 @@ import ipaddress
 import json
 import os
 import queue
+import re
 import sys
 import threading
 from urllib.parse import urlsplit
@@ -58,10 +59,20 @@ import i18n
 from engine import (
     AUDIO_FORMATS,
     BROWSERS,
+    CONVERSION_QUALITIES,
+    CONVERSION_RESOLUTIONS,
     HARDWARE_VIDEO_FORMATS,
     QUALITY_PRESETS,
     VIDEO_ENCODERS,
+    VIDEO_CODECS,
     VIDEO_FORMATS,
+    build_conversion_codec_args,
+    build_conversion_preset_args,
+)
+from engine.options import (
+    SUBTITLE_EMBED_VIDEO_FORMATS,
+    SUBTITLE_LANGUAGE_SELECTION_LIMIT,
+    THUMBNAIL_EMBED_AUDIO_FORMATS,
 )
 from engine_sidecar import Sidecar
 from web_upload import UploadError, UploadStore
@@ -422,6 +433,27 @@ def _video_encoder_choice(value, output_format=None) -> str:
     return value
 
 
+# OpenAI-Codex_Source_Code: validate codec, resolution and quality as one preset.
+def _conversion_preset_values(args, output_format, video_encoder):
+    video_codec = _choice(
+        args.get("video_codec"), set(VIDEO_CODECS), "video codec", "auto"
+    )
+    resolution = _choice(
+        args.get("resolution"), set(CONVERSION_RESOLUTIONS), "resolution", "source"
+    )
+    quality = _choice(
+        args.get("quality"), set(CONVERSION_QUALITIES), "conversion quality", "source"
+    )
+    try:
+        build_conversion_codec_args(output_format, video_codec)
+        build_conversion_preset_args(output_format, resolution, quality)
+        if video_encoder != "software" and video_codec not in ("auto", "h264"):
+            raise ValueError("hardware video encoders require H.264 output")
+    except (TypeError, ValueError) as error:
+        raise UnsafePath(str(error)) from error
+    return video_codec, resolution, quality
+
+
 def _bitrate(value) -> str:
     if not isinstance(value, str):
         raise UnsafePath("invalid bitrate")
@@ -601,8 +633,8 @@ def _preview_display_path(path):
             return os.path.relpath(confined, os.path.realpath(DOWNLOADS_DIR)).replace(
                 os.sep, "/"
             )
-
         # OpenAI-Codex_web_ai: compare lexical names without resolving the target.
+
         absolute = os.path.abspath(path)
         if not os.path.isabs(absolute):
             return unavailable
@@ -776,6 +808,11 @@ def api_formats():
     return _dispatch("formats", {})
 
 
+@app.get("/api/diagnostics")
+def api_diagnostics():
+    return _dispatch("diagnostics", {})
+
+
 @app.get("/api/locales")
 def api_locales():
     # Frontend expects the {code: name} map directly (Rust unwraps .available).
@@ -824,21 +861,60 @@ def api_download():
     noplaylist = a.get("noplaylist", False)
     if type(noplaylist) is not bool:
         raise UnsafePath("noplaylist must be a boolean")
+    # OpenAI-Codex_Source_Code: validate reviewed metadata choices before dispatch.
+
+    metadata_options = {}
+    for key in (
+        "write_subtitles",
+        "embed_subtitles",
+        "embed_chapters",
+        "embed_thumbnail",
+        "embed_metadata",
+    ):
+        value = a.get(key, False)
+        if type(value) is not bool:
+            raise UnsafePath(f"{key} must be a boolean")
+        metadata_options[key] = value
+    languages = a.get("subtitle_languages", [])
+    if (
+        not isinstance(languages, list)
+        or len(languages) > SUBTITLE_LANGUAGE_SELECTION_LIMIT
+        or any(
+            not isinstance(language, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", language)
+            for language in languages
+        )
+    ):
+        raise UnsafePath("invalid subtitle language list")
+    metadata_options["subtitle_languages"] = languages
+    mode = _choice(a.get("mode"), {"video", "audio"}, "mode", "video")
+    video_fmt = _choice(a.get("video_fmt"), set(VIDEO_FORMATS), "video format", "mp4")
+    audio_fmt = _choice(a.get("audio_fmt"), set(AUDIO_FORMATS), "audio format", "mp3")
+    if metadata_options["embed_subtitles"] and (
+        not metadata_options["write_subtitles"]
+        or mode != "video"
+        or video_fmt not in SUBTITLE_EMBED_VIDEO_FORMATS
+    ):
+        raise UnsafePath("subtitle embedding requires a supported video container")
+    if metadata_options["write_subtitles"] and not languages:
+        raise UnsafePath("select at least one available subtitle language")
+    if not metadata_options["write_subtitles"] and languages:
+        raise UnsafePath("subtitle languages require subtitle download")
+    if metadata_options["embed_thumbnail"] and (
+        mode != "audio" or audio_fmt not in THUMBNAIL_EMBED_AUDIO_FORMATS
+    ):
+        raise UnsafePath("thumbnail embedding requires a supported audio container")
     operation_id = _operation_id(a)
     args = {
         "urls": a.get("urls", []),
         "options": {
             "save_path": _save_path(a.get("save_path")),
-            "mode": _choice(a.get("mode"), {"video", "audio"}, "mode", "video"),
+            "mode": mode,
             # The engine rejects these too -- that is the check that actually
             # protects the CLI, TUI and desktop app. Repeating it here only
             # buys a 400 instead of a 500 for a malformed request.
-            "video_fmt": _choice(
-                a.get("video_fmt"), set(VIDEO_FORMATS), "video format", "mp4"
-            ),
-            "audio_fmt": _choice(
-                a.get("audio_fmt"), set(AUDIO_FORMATS), "audio format", "mp3"
-            ),
+            "video_fmt": video_fmt,
+            "audio_fmt": audio_fmt,
             "quality": _choice(
                 a.get("quality"), set(QUALITY_PRESETS), "quality preset", "best"
             ),
@@ -846,6 +922,7 @@ def api_download():
             "bitrate": _bitrate(a.get("bitrate", "192")),
             "cookie_file": _cookie_file(a.get("cookie_file")),
             "noplaylist": noplaylist,
+            **metadata_options,
         },
     }
     return _dispatch(
@@ -862,15 +939,36 @@ def api_preview_playlist():
     a = request.get_json() or {}
     if not isinstance(a, dict):
         raise UnsafePath("invalid request")
-    url = a.get("url")
-    if (
-        not isinstance(url, str)
-        or not url.strip()
-        or "\x00" in url
-        or len(url) > 8192
-        or any(ord(char) < 32 for char in url)
-    ):
-        raise UnsafePath("invalid playlist URL")
+    urls = a.get("urls")
+    if urls is not None:
+        if "url" in a:
+            raise UnsafePath("provide either url or urls, not both")
+        if (
+            not isinstance(urls, list)
+            or not urls
+            or len(urls) > 20
+            or any(
+                not isinstance(url, str)
+                or not url.strip()
+                or "\x00" in url
+                or len(url) > 8192
+                or any(ord(char) < 32 for char in url)
+                for url in urls
+            )
+        ):
+            raise UnsafePath("invalid preview URL list")
+        preview_args = {"urls": urls}
+    else:
+        url = a.get("url")
+        if (
+            not isinstance(url, str)
+            or not url.strip()
+            or "\x00" in url
+            or len(url) > 8192
+            or any(ord(char) < 32 for char in url)
+        ):
+            raise UnsafePath("invalid playlist URL")
+        preview_args = {"url": url.strip()}
     options = {
         # Metadata preview never creates or writes to the downloads directory.
         "save_path": "",
@@ -888,7 +986,7 @@ def api_preview_playlist():
         "bitrate": _bitrate(a.get("bitrate", "192")),
         "cookie_file": _cookie_file(a.get("cookie_file")),
     }
-    return _dispatch("preview_playlist", {"url": url.strip(), "options": options})
+    return _dispatch("preview_playlist", {**preview_args, "options": options})
 
 
 @app.post("/api/convert")
@@ -904,6 +1002,9 @@ def api_convert():
         "mp4",
     )
     video_encoder = _video_encoder_choice(a.get("video_encoder", "software"), dst_fmt)
+    video_codec, resolution, quality = _conversion_preset_values(
+        a, dst_fmt, video_encoder
+    )
     args = {
         "files": _confine_all(a.get("files")),
         "dst_fmt": dst_fmt,
@@ -913,6 +1014,9 @@ def api_convert():
         ),
         # OpenAI-Codex_Fork_Source_Code: absent clients retain software default.
         "video_encoder": video_encoder,
+        "video_codec": video_codec,
+        "resolution": resolution,
+        "quality": quality,
         # OpenAI-Codex_app_ui: forward explicit boolean confirmation.
         **(
             {"overwrite_confirmed": True}
@@ -933,17 +1037,26 @@ def api_preview_convert():
     a = request.get_json() or {}
     if not isinstance(a, dict):
         raise UnsafePath("invalid request")
+    dst_fmt = _choice(
+        a.get("dst_fmt"),
+        set(VIDEO_FORMATS) | set(AUDIO_FORMATS),
+        "output format",
+        "mp4",
+    )
+    video_encoder = _video_encoder_choice(a.get("video_encoder", "software"), dst_fmt)
+    video_codec, resolution, quality = _conversion_preset_values(
+        a, dst_fmt, video_encoder
+    )
     return _dispatch(
         "preview_convert",
         {
             "files": _confine_all(a.get("files")),
-            "dst_fmt": _choice(
-                a.get("dst_fmt"),
-                set(VIDEO_FORMATS) | set(AUDIO_FORMATS),
-                "output format",
-                "mp4",
-            ),
+            "dst_fmt": dst_fmt,
             "save_path": _save_path(a.get("save_path")),
+            "video_encoder": video_encoder,
+            "video_codec": video_codec,
+            "resolution": resolution,
+            "quality": quality,
         },
     )
 

@@ -15,6 +15,60 @@ from unittest.mock import patch
 import _path  # noqa: F401
 import engine.converter as converter_module
 from engine import Converter, ConvertJob
+from engine.formats import build_conversion_codec_args, build_conversion_preset_args
+
+
+# OpenAI-Codex_Source_Code: conversion folder and preset coverage.
+class ConversionFolderAndPresetTests(unittest.TestCase):
+    def test_folder_scan_lists_sorted_direct_regular_files_only(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            (folder / "b.mkv").write_bytes(b"b")
+            (folder / "A.mp4").write_bytes(b"a")
+            (folder / "child").mkdir()
+            (folder / "child" / "nested.mov").write_bytes(b"nested")
+            files = Converter.list_source_files(str(folder))
+        self.assertEqual([Path(path).name for path in files], ["A.mp4", "b.mkv"])
+
+    def test_folder_scan_rejects_relative_missing_and_oversized_inputs(self):
+        for folder in ("relative", "", "\x00bad"):
+            with self.subTest(folder=folder), self.assertRaises(ValueError):
+                Converter.list_source_files(folder)
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            for name in ("a.mkv", "b.mkv"):
+                (folder / name).touch()
+            with patch.object(converter_module, "MAX_CONVERSION_FOLDER_FILES", 1):
+                with self.assertRaisesRegex(ValueError, "file limit"):
+                    Converter.list_source_files(str(folder))
+
+    def test_video_codec_and_preset_arguments_are_bounded_and_container_aware(self):
+        self.assertEqual(
+            build_conversion_codec_args("mp4", "h264"), ["-c:v", "libx264"]
+        )
+        self.assertEqual(build_conversion_codec_args("mkv", "mpeg4"), ["-c:v", "mpeg4"])
+        self.assertEqual(
+            build_conversion_codec_args("webm", "vp9"), ["-c:v", "libvpx-vp9"]
+        )
+        self.assertEqual(
+            build_conversion_preset_args("mp4", "720p", "balanced"),
+            ["-vf", "scale=-2:min(ih\\,720)", "-b:v", "5M"],
+        )
+        self.assertEqual(
+            build_conversion_preset_args("mp3", "source", "compact"),
+            ["-b:a", "128k"],
+        )
+        for fmt, codec in (("webm", "h264"), ("mp4", "vp9"), ("flac", "h264")):
+            with self.subTest(fmt=fmt, codec=codec), self.assertRaises(ValueError):
+                build_conversion_codec_args(fmt, codec)
+        for fmt, resolution, quality in (
+            ("mp3", "720p", "source"),
+            ("flac", "source", "high"),
+            ("webm", "bogus", "source"),
+        ):
+            with self.subTest(fmt=fmt, resolution=resolution, quality=quality):
+                with self.assertRaises(ValueError):
+                    build_conversion_preset_args(fmt, resolution, quality)
 
 
 class MakeJobTests(unittest.TestCase):
@@ -402,6 +456,115 @@ class ConvertOneTests(unittest.TestCase):
     def _completed_success(args, **_kwargs):
         Path(args[-1]).write_bytes(b"converted")
         return SimpleNamespace(returncode=0, stderr=(), wait=lambda: 0)
+
+
+# OpenAI-Codex_Source_Code: hardware failures retry the selected software codec.
+class HardwareFallbackTests(unittest.TestCase):
+    def test_hardware_failure_retries_h264_with_same_resolution_and_quality(self):
+        calls = []
+        logs = []
+
+        def fake_popen(args, **_kwargs):
+            calls.append(list(args))
+            if len(calls) == 1:
+                Path(args[-1]).write_bytes(b"partial hardware output")
+                return SimpleNamespace(
+                    returncode=1,
+                    stderr=["synthetic hardware unavailable\n"],
+                    wait=lambda: 1,
+                )
+            Path(args[-1]).write_bytes(b"software h264 output")
+            return SimpleNamespace(returncode=0, stderr=(), wait=lambda: 0)
+
+        def publish_with_same_filesystem_replace(temporary, destination, _protected):
+            # Keep this test focused on fallback; publication policy is tested separately.
+            os.replace(temporary, destination)
+            return destination, True
+
+        with tempfile.TemporaryDirectory() as root:
+            converter = Converter(
+                save_path=root,
+                dst_fmt="mp4",
+                video_encoder="h264_nvenc",
+                video_codec="h264",
+                resolution="720p",
+                quality="balanced",
+                log_cb=lambda level, key, **fmt: logs.append((level, key, fmt)),
+            )
+            with patch(
+                "engine.converter.subprocess.Popen",
+                side_effect=fake_popen,
+            ), patch.object(
+                converter,
+                "_publish",
+                side_effect=publish_with_same_filesystem_replace,
+            ):
+                job = converter.convert_batch(["clip.mkv"])[0]
+            self.assertEqual(job.status, "done")
+            self.assertEqual(
+                Path(root, "clip.mp4").read_bytes(), b"software h264 output"
+            )
+
+        self.assertEqual(len(calls), 2)
+        self.assertIn("h264_nvenc", calls[0])
+        self.assertIn("libx264", calls[1])
+        for command in calls:
+            self.assertIn("scale=-2:min(ih\\,720)", command)
+            self.assertIn("5M", command)
+        self.assertIn(
+            ("warn", "log_convert_hardware_fallback", {"encoder": "h264_nvenc"}),
+            logs,
+        )
+
+    def test_user_cancellation_after_hardware_failure_does_not_start_fallback(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as root:
+            converter = Converter(
+                save_path=root,
+                dst_fmt="mp4",
+                video_encoder="h264_nvenc",
+                video_codec="h264",
+            )
+
+            class CancelOnWait:
+                returncode = 1
+                stderr = ()
+
+                def poll(self):
+                    return self.returncode
+
+                def terminate(self):
+                    return None
+
+                def wait(self, timeout=None):
+                    converter.stop()
+                    return self.returncode
+
+            def hardware_failure(args, **_kwargs):
+                calls.append(list(args))
+                Path(args[-1]).write_bytes(b"partial hardware output")
+                return CancelOnWait()
+
+            with patch(
+                "engine.converter.subprocess.Popen", side_effect=hardware_failure
+            ):
+                job = converter.convert_batch(["clip.mkv"])[0]
+
+            self.assertEqual(job.status, "skipped")
+            self.assertTrue(converter.last_summary["cancelled"])
+            self.assertFalse(Path(root, "clip.mp4").exists())
+            self.assertEqual(
+                len(calls), 1, "cancellation must prevent a software retry"
+            )
+
+    def test_incompatible_hardware_and_codec_pair_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "require H.264"):
+            Converter(
+                save_path="out",
+                dst_fmt="mp4",
+                video_encoder="h264_nvenc",
+                video_codec="mpeg4",
+            )
 
 
 class ConvertBatchSummaryTests(unittest.TestCase):

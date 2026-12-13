@@ -31,14 +31,14 @@ const success = {
   summary: { total: 1, succeeded: 1, failed: 0, skipped: 0, cancelled: false },
 };
 function harness({ startCall = async () => success, stopCall = async () => ({ stopping: true }),
-                   scrub = redactLog, failToast = false, pickingSaveFolder = false } = {}) {
+     scrub = redactLog, failToast = false, pickingSaveFolder = false } = {}) {
   // OpenAI-Codex_Source_Code: evaluate the real start guard with picker state initialized.
   const token = {};
   const state = { items: [], busy: false, active: null, phase: "", current: true, notices: [] };
   const context = createContext({
     Error, String,
     urlList: ["synthetic-input"], $busy: false, $eventReady: true, formats: {},
-    validSavePath: true, validCookieFile: true, $activeOperation: "download", $downloadItems: [], pickingSaveFolder,
+     validSavePath: true, validCookieFile: true, $activeOperation: "download", $downloadItems: [], pickingSaveFolder, previewNeedsRefresh: false,
     mode: "video", videoFmt: "mp4", audioFmt: "mp3", quality: "best",
     savePath: "/synthetic", browser: "none", cookieFile: "", bitrate: "192",
     downloadResultUnreliable: false, stopping: false,

@@ -1,7 +1,12 @@
 <script lang="ts">
   // OpenAI-Codex_app_ui: localize the log level control's accessible name.
   import { Search, Trash2, FileDown, ArrowDownToLine } from "lucide-svelte";
+  import { onMount } from "svelte";
   import { t, logs, clearLogs } from "../store";
+  import { api, type EngineDiagnostics } from "../api";
+  import { loadAiQueueSummary, subscribeAiQueueSummary, type AiQueueSummary } from "../lib/queueRecovery";
+  import { diagnoseExecutionError } from "../lib/executionDiagnostics";
+  import { redactLog } from "../lib/operation";
 
   const tr = $derived($t);
 
@@ -11,6 +16,31 @@
   let consoleEl = $state<HTMLDivElement | null>(null);
   let showClearConfirm = $state(false);
   let cancelBtnEl = $state<HTMLButtonElement | null>(null);
+  let diagnostics = $state<EngineDiagnostics | null>(null);
+  let diagnosticsFailed = $state(false);
+  let queueSummary = $state<AiQueueSummary | null>(null);
+
+  function browserStorage(): Storage | null {
+    try { return typeof localStorage === "undefined" ? null : localStorage; }
+    catch { return null; }
+  }
+
+  const errorLogs = $derived($logs.filter((line) => line.level === "err"));
+  const latestFailure = $derived(errorLogs[errorLogs.length - 1] ?? null);
+  const latestGuidance = $derived(latestFailure ? diagnoseExecutionError(latestFailure.text) : null);
+
+  onMount(() => {
+    const storage = browserStorage();
+    if (storage) queueSummary = loadAiQueueSummary(storage);
+    const stopQueueSummaryUpdates = subscribeAiQueueSummary((summary) => { queueSummary = summary; });
+    let active = true;
+    void api.getDiagnostics().then((result) => {
+      if (active) diagnostics = result;
+    }).catch(() => {
+      if (active) diagnosticsFailed = true;
+    });
+    return () => { active = false; stopQueueSummaryUpdates(); };
+  });
 
   // Chrome suppresses the native `autofocus` attribute once the user has
   // already interacted with the page (which is always true here, since this
@@ -61,6 +91,39 @@
 </script>
 
 <div class="flex h-full flex-col gap-3">
+  <section class="grid gap-2 rounded-xl border border-zinc-200 bg-white p-3 text-xs dark:border-zinc-800 dark:bg-zinc-950" aria-label={tr("diagnostics_title")}>
+    <h2 class="font-semibold">{tr("diagnostics_title")}</h2>
+    {#if diagnostics}
+      <div class="grid gap-1 sm:grid-cols-2">
+        <p>{tr("diagnostics_app_version")}: {diagnostics.app_version}</p>
+        <p>{tr("diagnostics_python_version")}: {diagnostics.python_version}</p>
+        <p>{tr("diagnostics_ytdlp_version")}: {diagnostics.yt_dlp.available ? diagnostics.yt_dlp.version : tr("diagnostics_unavailable")}</p>
+        <p>{tr("diagnostics_ffmpeg_version")}: {diagnostics.ffmpeg.available ? diagnostics.ffmpeg.version : tr("diagnostics_unavailable")}</p>
+      </div>
+    {:else if diagnosticsFailed}
+      <p role="status" class="text-amber-700 dark:text-amber-400">{tr("diagnostics_load_failed")}</p>
+    {:else}
+      <p role="status" class="text-zinc-500">{tr("diagnostics_loading")}</p>
+    {/if}
+  </section>
+
+  {#if queueSummary}
+    <section class="grid gap-1 rounded-xl border border-zinc-200 bg-white p-3 text-xs dark:border-zinc-800 dark:bg-zinc-950" aria-label={tr("queue_summary_title")}>
+      <h2 class="font-semibold">{tr("queue_summary_title")}</h2>
+      <p>{tr("queue_summary_counts", queueSummary)}</p>
+      <p class="text-zinc-500">{new Date(queueSummary.savedAt).toLocaleString()}</p>
+    </section>
+  {/if}
+
+  {#if latestFailure && latestGuidance}
+    <section class="grid gap-1 rounded-xl border border-red-200 bg-red-50 p-3 text-xs dark:border-red-900 dark:bg-red-950/30" aria-label={tr("diagnostics_latest_failure")}>
+      <h2 class="font-semibold">{tr("diagnostics_latest_failure")}</h2>
+      <p>{tr(latestGuidance.causeKey)}</p>
+      <p>{tr(latestGuidance.actionKey)}</p>
+      <p class="break-all font-mono">{redactLog(latestFailure.text)}</p>
+    </section>
+  {/if}
+
   <!-- Toolbar -->
   <div class="flex flex-wrap items-center gap-2">
     <div class="relative min-w-40 flex-1">

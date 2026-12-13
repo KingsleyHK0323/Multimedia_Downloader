@@ -544,6 +544,21 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         return response.get_json()["operation_id"]
 
+    def test_diagnostics_endpoint_forwards_only_the_sidecar_command(self):
+        payload = {
+            "app_version": "4.3.27",
+            "python_version": "3.14.7",
+            "yt_dlp": {"available": True, "version": "synthetic"},
+            "ffmpeg": {"available": False, "version": None},
+        }
+        with patch.object(
+            web_app, "_dispatch", side_effect=lambda cmd, args: web_app.jsonify(payload)
+        ) as dispatch:
+            response = self.client.get("/api/diagnostics")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), payload)
+        dispatch.assert_called_once_with("diagnostics", {})
+
     # OpenAI-Codex_web_ai: exercise reservation identity and pre-start stop.
     def test_prepare_and_release_forward_the_contract(self):
         prepared = {
@@ -1034,6 +1049,7 @@ class EndpointTests(unittest.TestCase):
                 "existing": "missing",
                 "batch_duplicate": False,
                 "source_matches": "no",
+                "source_index": 0,
             }
         ]
         result = {"id": "preview_convert", "ok": True, "result": {"jobs": jobs}}
@@ -1047,6 +1063,9 @@ class EndpointTests(unittest.TestCase):
                     "files": ["a.mkv"],
                     "dst_fmt": "mp4",
                     "save_path": "",
+                    "video_codec": "h264",
+                    "resolution": "720p",
+                    "quality": "balanced",
                 },
             )
             self.assertEqual(response.status_code, 200)
@@ -1058,6 +1077,7 @@ class EndpointTests(unittest.TestCase):
                     "existing": "missing",
                     "batch_duplicate": False,
                     "source_matches": "no",
+                    "source_index": 0,
                 },
             )
             req = dispatch.call_args.args[0]
@@ -1068,6 +1088,10 @@ class EndpointTests(unittest.TestCase):
                     "files": [os.path.join(root, "a.mkv")],
                     "dst_fmt": "mp4",
                     "save_path": web_app.DOWNLOADS_DIR,
+                    "video_encoder": "software",
+                    "video_codec": "h264",
+                    "resolution": "720p",
+                    "quality": "balanced",
                 },
             )
             self.assertNotIn("operation_id", req)
@@ -1144,6 +1168,7 @@ class EndpointTests(unittest.TestCase):
                         "existing": "unknown",
                         "batch_duplicate": False,
                         "source_matches": "unknown",
+                        "source_index": 0,
                     }
                 ]
             },
@@ -1275,6 +1300,143 @@ class EndpointTests(unittest.TestCase):
             os.path.join(os.path.realpath(web_app.DOWNLOADS_DIR), "cookies.txt"),
         )
 
+    # OpenAI-Codex_Source_Code: keep selected metadata choices on the Web wire.
+
+    def test_download_forwards_metadata_choices_and_rejects_invalid_values(self):
+        operation_id = self._reserve("download")
+        with patch.object(
+            web_app,
+            "_dispatch",
+            side_effect=lambda _cmd, args, **_kwargs: web_app.jsonify(args),
+        ):
+            response = self.client.post(
+                "/api/download",
+                json={
+                    "operation_id": operation_id,
+                    "urls": ["https://video.example/watch?id=synthetic"],
+                    "mode": "video",
+                    "write_subtitles": True,
+                    "embed_subtitles": True,
+                    "subtitle_languages": ["en", "zh-Hant"],
+                    "embed_chapters": True,
+                    "embed_metadata": True,
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        options = response.get_json()["options"]
+        self.assertTrue(options["write_subtitles"])
+        self.assertTrue(options["embed_subtitles"])
+        self.assertEqual(options["subtitle_languages"], ["en", "zh-Hant"])
+        self.assertTrue(options["embed_chapters"])
+        self.assertFalse(options["embed_thumbnail"])
+        self.assertTrue(options["embed_metadata"])
+        released = self.client.post(
+            "/api/operations/release", json={"operation_id": operation_id}
+        )
+        self.assertEqual(released.status_code, 200)
+
+        operation_id = self._reserve("download")
+        with patch.object(
+            web_app,
+            "_dispatch",
+            side_effect=lambda _cmd, args, **_kwargs: web_app.jsonify(args),
+        ):
+            audio_response = self.client.post(
+                "/api/download",
+                json={
+                    "operation_id": operation_id,
+                    "urls": ["https://video.example/watch?id=synthetic"],
+                    "mode": "audio",
+                    "audio_fmt": "mp3",
+                    "write_subtitles": True,
+                    "subtitle_languages": ["en"],
+                    "embed_thumbnail": True,
+                },
+            )
+        self.assertEqual(audio_response.status_code, 200)
+        audio_options = audio_response.get_json()["options"]
+        self.assertTrue(audio_options["embed_thumbnail"])
+        self.assertTrue(
+            audio_options["write_subtitles"],
+            "audio mode may still download sidecar subtitle files",
+        )
+        self.assertFalse(
+            audio_options["embed_subtitles"], "audio mode never embeds video subtitles"
+        )
+
+        for bad in (
+            {"embed_metadata": "yes"},
+            {"subtitle_languages": ["../secret"]},
+            {"subtitle_languages": [f"lang-{i}" for i in range(33)]},
+            {
+                "mode": "audio",
+                "write_subtitles": True,
+                "embed_subtitles": True,
+                "subtitle_languages": ["en"],
+            },
+            {
+                "video_fmt": "avi",
+                "write_subtitles": True,
+                "embed_subtitles": True,
+                "subtitle_languages": ["en"],
+            },
+            {"mode": "video", "embed_thumbnail": True},
+            {"mode": "audio", "audio_fmt": "wav", "embed_thumbnail": True},
+            {"write_subtitles": True, "subtitle_languages": []},
+            {"subtitle_languages": ["en"]},
+        ):
+            with self.subTest(bad=bad):
+                rejected = self.client.post(
+                    "/api/download", json={"urls": ["u"], **bad}
+                )
+                self.assertEqual(rejected.status_code, 400)
+
+    # OpenAI-Codex_Source_Code: accept a bounded batch while retaining the old URL field.
+
+    def test_preview_accepts_multiple_urls_and_keeps_single_url_contract(self):
+        urls = ["https://video.example/one", "https://video.example/two"]
+        with patch.object(
+            web_app,
+            "_dispatch",
+            side_effect=lambda _cmd, args, **_kwargs: web_app.jsonify(args),
+        ):
+            response = self.client.post("/api/preview_playlist", json={"urls": urls})
+            legacy = self.client.post(
+                "/api/preview_playlist", json={"url": "https://video.example/legacy"}
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["urls"], urls)
+        self.assertEqual(legacy.status_code, 200)
+        self.assertEqual(legacy.get_json()["url"], "https://video.example/legacy")
+
+        rejected = self.client.post(
+            "/api/preview_playlist", json={"url": urls[0], "urls": urls}
+        )
+        self.assertEqual(rejected.status_code, 400)
+
+    def test_preview_rejects_invalid_batch_options_before_dispatch(self):
+        invalid_options = (
+            {"mode": "unknown"},
+            {"video_fmt": "../outside"},
+            {"audio_fmt": "../outside"},
+            {"quality": "unknown"},
+        )
+        with patch.object(web_app, "_dispatch") as dispatch:
+            for options in invalid_options:
+                with self.subTest(options=options):
+                    response = self.client.post(
+                        "/api/preview_playlist",
+                        json={
+                            "urls": [
+                                "https://video.example/a",
+                                "https://video.example/b",
+                            ],
+                            **options,
+                        },
+                    )
+                    self.assertEqual(response.status_code, 400)
+            dispatch.assert_not_called()
+
     def test_download_rejects_outside_cookie_file_and_invalid_bitrate(self):
         for fields in ({"cookie_file": "../outside.txt"}, {"bitrate": "1.5"}):
             with self.subTest(fields=fields):
@@ -1297,10 +1459,16 @@ class EndpointTests(unittest.TestCase):
                     "operation_id": operation_id,
                     "files": ["a.mkv"],
                     "conflict_policy": "skip",
+                    "video_codec": "h264",
+                    "resolution": "720p",
+                    "quality": "balanced",
                 },
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["conflict_policy"], "skip")
+        self.assertEqual(response.get_json()["video_codec"], "h264")
+        self.assertEqual(response.get_json()["resolution"], "720p")
+        self.assertEqual(response.get_json()["quality"], "balanced")
         response = self.client.post(
             "/api/convert",
             json={
@@ -1310,6 +1478,27 @@ class EndpointTests(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 400)
+
+    # OpenAI-Codex_Source_Code: keep conversion presets strictly validated at HTTP boundary.
+    def test_convert_rejects_incompatible_codec_and_quality_presets(self):
+        cases = (
+            {"dst_fmt": "mp4", "video_codec": "vp9"},
+            {"dst_fmt": "flac", "quality": "high"},
+            {
+                "dst_fmt": "mp4",
+                "video_codec": "mpeg4",
+                "video_encoder": "h264_nvenc",
+            },
+        )
+        with patch.object(web_app, "_dispatch") as dispatch:
+            for fields in cases:
+                with self.subTest(fields=fields):
+                    response = self.client.post(
+                        "/api/convert",
+                        json={"operation_id": "op", "files": ["a.mkv"], **fields},
+                    )
+                    self.assertEqual(response.status_code, 400)
+            dispatch.assert_not_called()
 
     def test_overwrite_requires_explicit_confirmation_for_convert_and_queue(self):
         convert = {

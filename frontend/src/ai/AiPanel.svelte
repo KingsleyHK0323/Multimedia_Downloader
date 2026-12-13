@@ -5,13 +5,18 @@
     Download, RefreshCw, Clock, CheckCircle2, XCircle, SkipForward,
   } from "lucide-svelte";
   import { t, busy, activeOperation, eventReady } from "../store";
-  import { api, IS_MOCK, IS_TAURI, IS_WEB, type AiPlan, type AiTask, type EngineEvent, type QueueConversionPreview, type QueueResultTask } from "../api";
+  import { api, selectConvertFiles, selectOutputFolder, IS_MOCK, IS_TAURI, IS_WEB, type AiPlan, type AiTask, type EngineEvent, type QueueConversionPreview, type QueueResultTask } from "../api";
   import { toast } from "../lib/toast";
   import { operationOutcome, reconcileTaskStatuses, redactLog, isAbsoluteNativePath } from "../lib/operation";
   import { safeAiErrorText } from "../lib/operation"; // OpenAI-Codex_app_ui
   import { keyStorageView, loadAndClearLegacyKey } from "../lib/keyStorage";
-  import { QueuePreviewSession, queuePreviewInput } from "../lib/queuePreview";
+  import { QueuePreviewSession, queuePreviewInput, queuePreviewMatchesInputs } from "../lib/queuePreview";
   import { isValidQueueResult } from "../lib/queueResult";
+  import { diagnoseExecutionError } from "../lib/executionDiagnostics";
+  import {
+    clearAiQueueRecovery, clearAiQueueSummary, hasAiQueueRecovery, loadAiQueueRecovery,
+    publishAiQueueSummary, saveAiQueueRecovery, saveAiQueueSummary, safeQueueText,
+  } from "../lib/queueRecovery";
 
   const tr = $derived($t);
 
@@ -19,6 +24,16 @@
 
   // OpenAI-Codex_Fork_Source_Code: keep API keys in memory and remove the older plaintext entry.
   const SAVE_PATH_STORAGE = "mmdl_ai_save_path";
+
+  function getBrowserStorage(): Storage | null {
+    try { return typeof localStorage === "undefined" ? null : localStorage; }
+    catch { return null; }
+  }
+
+  const savedQueueExists = (() => {
+    const storage = getBrowserStorage();
+    return storage ? hasAiQueueRecovery(storage) : false;
+  })();
 
   function readStored(key: string): string {
     try { return localStorage.getItem(key) ?? ""; }
@@ -37,6 +52,20 @@
   let plan = $state<AiPlan | null>(null);
   let taskStatus = $state<Record<string, string>>({});
   let taskResults = $state<Record<string, QueueResultTask>>({});
+  let needsUrlInput = $state<Record<string, boolean>>({});
+  let urlDrafts = $state<Record<string, string>>({});
+  let recoveryEnabled = $state(false);
+  let recoveredFromStorage = $state(false);
+  let savedRecoveryAvailable = $state(savedQueueExists);
+  let recoverySaveFailed = $state(false);
+  let recoverySummaryFailed = $state(false);
+  let recoveryClearFailed = $state(false);
+  let localConvertSource = $state("");
+  let localConvertDestination = $state("");
+  let localConvertFolder = $state("");
+  let localPickerBusy = $state(false);
+  let localTaskError = $state("");
+  let runSelectionIds = $state<string[] | null>(null);
   let errorText = $state("");
   let stopping = $state(false);
   let queueStarted = $state(false);
@@ -51,12 +80,22 @@
     task.kind === "download" ? isAbsoluteNativePath(task.options.save_path) &&
       (!task.options.cookie_file || isAbsoluteNativePath(task.options.cookie_file)) :
       isAbsoluteNativePath(task.src_path) && isAbsoluteNativePath(task.dst_path)));
-  const hasConvertTasks = $derived(Boolean(plan?.tasks.some((task) => task.kind === "convert")));
-  const queuePreviewInputs = $derived(plan ? queuePreviewInput(plan.tasks) : []);
-  const queuePreviewKey = $derived(JSON.stringify(plan?.tasks.map((task) => task.kind === "convert"
+  const runTasks = $derived.by(() => {
+    const currentPlan = plan;
+    if (!currentPlan) return [];
+    const selectedIds = phase === "review" ? runSelectionIds : null;
+    return selectedIds
+      ? currentPlan.tasks.filter((task) => selectedIds.includes(task.task_id ?? ""))
+      : currentPlan.tasks;
+  });
+  const displayTasks = $derived(plan ? (phase === "review" && runSelectionIds ? runTasks : plan.tasks) : []);
+  const hasConvertTasks = $derived(runTasks.some((task) => task.kind === "convert"));
+  const queuePreviewInputs = $derived(queuePreviewInput(runTasks));
+  const canConfirmPlan = $derived(!hasConvertTasks || queuePreviewMatchesInputs(queuePreviewInputs, queuePreview));
+  const queuePreviewKey = $derived(JSON.stringify(runTasks.map((task) => task.kind === "convert"
     ? { kind: task.kind, task_id: task.task_id, src_path: task.src_path, dst_path: task.dst_path,
       conflict_policy: task.conflict_policy, label: task.label }
-    : { kind: task.kind, task_id: task.task_id }) ?? []));
+    : { kind: task.kind, task_id: task.task_id })));
   let disposed = false;
   let activeUnlisten: (() => void) | undefined;
   function clearSubscription() { const off = activeUnlisten; activeUnlisten = undefined; off?.(); }
@@ -70,13 +109,216 @@
   function reset() {
     invalidateQueuePreview();
     phase = "idle"; plan = null; taskStatus = {}; taskResults = {}; errorText = ""; prompt = "";
+    needsUrlInput = {}; urlDrafts = {}; recoveredFromStorage = false; recoverySaveFailed = false; recoverySummaryFailed = false; recoveryClearFailed = false;
+    runSelectionIds = null;
+    recoveryEnabled = false;
     queueResultsUnreliable = false;
+  }
+
+  function persistQueueState() {
+    if (!recoveryEnabled || !plan) return;
+    recoverySummaryFailed = false;
+    if (IS_WEB) { recoverySaveFailed = true; return; }
+    const storage = getBrowserStorage();
+    if (!storage) { recoverySaveFailed = true; return; }
+    const queueSaved = saveAiQueueRecovery(storage, plan, taskStatus, taskResults);
+    savedRecoveryAvailable = queueSaved || savedRecoveryAvailable || hasAiQueueRecovery(storage);
+    if (!queueSaved) { recoverySaveFailed = true; return; }
+    recoverySaveFailed = false;
+    const summary = saveAiQueueSummary(storage, taskStatus);
+    recoverySummaryFailed = summary === null;
+    if (summary) publishAiQueueSummary(summary);
+  }
+
+  function setRecoveryEnabled(event: Event) {
+    const checkbox = event.currentTarget as HTMLInputElement;
+    if (!plan) { checkbox.checked = false; return; }
+    if (IS_WEB && checkbox.checked) {
+      checkbox.checked = false;
+      recoveryEnabled = false;
+      return;
+    }
+    if (!checkbox.checked) {
+      recoveryEnabled = false;
+      return;
+    }
+    if (savedRecoveryAvailable && plan && !recoveredFromStorage &&
+        !window.confirm(tr("ai_recovery_replace_confirm"))) {
+      checkbox.checked = false;
+      return;
+    }
+    recoveryEnabled = true;
+    persistQueueState();
+  }
+
+  function restoreSavedQueue() {
+    if ($busy || phase === "planning" || phase === "running" || queuePreviewing) return;
+    const storage = getBrowserStorage();
+    const restored = storage ? loadAiQueueRecovery(storage) : null;
+    if (!restored) {
+      toast(tr("ai_recovery_invalid"), "err");
+      return;
+    }
+    plan = restored.plan;
+    taskStatus = restored.taskStatus;
+    taskResults = restored.taskResults;
+    needsUrlInput = restored.needsUrlInput;
+    urlDrafts = {};
+    runSelectionIds = null;
+    invalidateQueuePreview();
+    errorText = "";
+    phase = "done";
+    recoveredFromStorage = true;
+    recoveryEnabled = false;
+    queueResultsUnreliable = Object.values(taskStatus).includes("unknown");
+  }
+
+  function clearSavedQueue() {
+    const storage = getBrowserStorage();
+    if (!storage || !clearAiQueueSummary(storage)) {
+      recoveryClearFailed = true;
+      savedRecoveryAvailable = savedRecoveryAvailable || Boolean(storage && hasAiQueueRecovery(storage));
+      toast(tr("ai_recovery_clear_failed"), "err");
+      return;
+    }
+    if (!clearAiQueueRecovery(storage)) {
+      recoveryClearFailed = true;
+      savedRecoveryAvailable = savedRecoveryAvailable || hasAiQueueRecovery(storage);
+      toast(tr("ai_recovery_clear_failed"), "err");
+      return;
+    }
+    savedRecoveryAvailable = false;
+    recoveryEnabled = false;
+    recoveredFromStorage = false;
+    recoverySaveFailed = false;
+    recoverySummaryFailed = false;
+    recoveryClearFailed = false;
+    publishAiQueueSummary(null);
+  }
+
+  function updateRecoveryUrl(taskId: string, value: string) {
+    urlDrafts = { ...urlDrafts, [taskId]: value };
+    if (!plan) return;
+    plan = { ...plan, tasks: plan.tasks.map((task) =>
+      task.task_id === taskId && task.kind === "download" ? { ...task, url: value.trim() } : task,
+    ) };
+    needsUrlInput = { ...needsUrlInput, [taskId]: !isHttpUrl(value) };
+    persistQueueState();
+  }
+
+  function isHttpUrl(value: string): boolean {
+    try {
+      const url = new URL(value.trim());
+      return (url.protocol === "http:" || url.protocol === "https:") && Boolean(url.hostname) && !url.username && !url.password;
+    } catch { return false; }
+  }
+
+  function validLocalTaskPath(value: string): boolean {
+    const path = value.trim();
+    if (!path || path.includes("\0")) return false;
+    if (IS_TAURI) return isAbsoluteNativePath(path);
+    if (IS_WEB) {
+      const normalized = path.replace(/\\/g, "/");
+      return !normalized.startsWith("/") && !/^[A-Za-z]:/.test(normalized) && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(normalized) &&
+        normalized.split("/").every((part) => part !== ".." && part !== "");
+    }
+    return true;
+  }
+
+  async function pickLocalSources() {
+    if (!IS_TAURI || localPickerBusy) return;
+    localPickerBusy = true;
+    try {
+      const selected = await selectConvertFiles();
+      if (selected.length) localConvertSource = selected.join("\n");
+      localTaskError = "";
+    } catch (error) {
+      localTaskError = safeAiErrorText(() => redactLog(String(error instanceof Error ? error.message : error)));
+    } finally { localPickerBusy = false; }
+  }
+
+  async function pickLocalOutputFolder() {
+    if (!IS_TAURI || localPickerBusy) return;
+    localPickerBusy = true;
+    try {
+      const selected = await selectOutputFolder();
+      if (selected !== null) localConvertFolder = selected;
+      localTaskError = "";
+    } catch (error) {
+      localTaskError = safeAiErrorText(() => redactLog(String(error instanceof Error ? error.message : error)));
+    } finally { localPickerBusy = false; }
+  }
+
+  function joinLocalOutput(folder: string, name: string): string {
+    const separator = /\\/.test(folder) || /^[A-Za-z]:/.test(folder) ? "\\" : "/";
+    return `${folder.replace(/[\\/]+$/, "")}${separator}${name}`;
+  }
+
+  async function createLocalConversionTask() {
+    const sources = localConvertSource.split(/\r?\n/).map((path) => path.trim()).filter(Boolean);
+    const folder = localConvertFolder.trim();
+    const name = localConvertDestination.trim();
+    if (!sources.length || sources.length > 100 || new Set(sources.map((path) => path.toLowerCase())).size !== sources.length ||
+        sources.some((path) => !validLocalTaskPath(path)) ||
+        !validLocalTaskPath(folder) || !name || /[\\/\0]/.test(name) || name === "." || name === "..") {
+      localTaskError = tr("ai_local_queue_invalid_paths");
+      return;
+    }
+    const outputExt = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
+    try {
+      const formats = await api.getFormats();
+      if (![...formats.video, ...formats.audio].includes(outputExt)) {
+        localTaskError = tr("ai_local_queue_invalid_format");
+        return;
+      }
+    } catch {
+      localTaskError = tr("ai_local_queue_invalid_format");
+      return;
+    }
+    const tasks: AiTask[] = sources.map((src, index) => {
+      const sourceSegments = src.replace(/\\/g, "/").split("/");
+      const baseName = sourceSegments[sourceSegments.length - 1] ?? `source-${index + 1}`;
+      const sourceStem = baseName.includes(".") ? baseName.slice(0, baseName.lastIndexOf(".")) : baseName;
+      const outputName = sources.length === 1 ? name : `${sourceStem}.${outputExt}`;
+      return {
+        kind: "convert",
+        task_id: `local-${Date.now()}-${++nextPlan}-${index}`,
+        label: `Local conversion ${index + 1}`,
+        src_path: src,
+        dst_path: joinLocalOutput(folder, outputName),
+        conflict_policy: "rename",
+        video_encoder: "software",
+      };
+    });
+    const destinations = tasks.map((task) => task.kind === "convert" ? task.dst_path.toLowerCase() : "");
+    if (new Set(destinations).size !== destinations.length || tasks.some((task) => task.kind === "convert" && task.src_path.toLowerCase() === task.dst_path.toLowerCase())) {
+      localTaskError = tr("ai_local_queue_duplicate_paths");
+      return;
+    }
+    invalidateQueuePreview();
+    plan = { summary: tr("ai_local_conversion_summary", { n: tasks.length }), warnings: [], tasks };
+    taskStatus = Object.fromEntries(tasks.map((task) => [task.task_id!, "pending"]));
+    taskResults = {};
+    needsUrlInput = {};
+    urlDrafts = {};
+    recoveredFromStorage = false;
+    recoveryEnabled = false;
+    phase = "review";
+    localTaskError = "";
+    persistQueueState();
   }
 
   function removeTask(taskId: string) {
     if (plan && phase === "review") {
       invalidateQueuePreview();
       plan = { ...plan, tasks: plan.tasks.filter((task) => task.task_id !== taskId) };
+      const { [taskId]: _removedStatus, ...remainingStatuses } = taskStatus;
+      const { [taskId]: _removedResult, ...remainingResults } = taskResults;
+      const { [taskId]: _removedUrl, ...remainingUrls } = needsUrlInput;
+      taskStatus = remainingStatuses;
+      taskResults = remainingResults;
+      needsUrlInput = remainingUrls;
+      persistQueueState();
     }
   }
 
@@ -102,6 +344,7 @@
     }
     if (!prompt.trim() || $busy || !$eventReady) return;
     invalidateQueuePreview();
+    recoveryEnabled = false;
     phase = "planning"; errorText = "";
     busy.set(true); activeOperation.set("ai-plan");
     try {
@@ -110,7 +353,12 @@
       plan = { ...result, tasks: result.tasks.map((task, i) => ({ ...task, task_id: `${prefix}-${i}` })) };
       taskStatus = Object.fromEntries(plan.tasks.map((task) => [task.task_id!, "pending"]));
       taskResults = {};
+      needsUrlInput = {};
+      urlDrafts = {};
+      runSelectionIds = null;
+      recoveredFromStorage = false;
       phase = "review";
+      persistQueueState();
     } catch (e) {
       // OpenAI-Codex_app_ui: fall back safely if error redaction fails.
       try {
@@ -124,11 +372,11 @@
   }
 
   async function previewQueueConversions() {
-    if (phase !== "review" || !plan || !hasConvertTasks || !queuePreviewInputs || queuePreviewing || $busy || !planPathsValid) return;
+    if (phase !== "review" || !plan || !hasConvertTasks || !queuePreviewInputs || queuePreviewInputs.length === 0 || queuePreviewing || $busy || !planPathsValid) return;
     invalidateQueuePreview();
     queuePreviewing = true;
     const key = queuePreviewKey;
-    const result = await queuePreviewSession.request(plan.tasks, (tasks) => api.previewQueue(tasks));
+    const result = await queuePreviewSession.request(runTasks, (tasks) => api.previewQueue(tasks));
     if (disposed || !queuePreviewSession.isCurrent(result.generation) || result.kind === "stale") return;
     if (phase !== "review" || key !== queuePreviewKey) { invalidateQueuePreview(); return; }
     queuePreviewing = false;
@@ -141,24 +389,47 @@
   // OpenAI-Codex_engine_cli: terminal results supersede provisional event states.
   function markQueueResultUnreliable(tasks: readonly AiTask[]) {
     queueResultsUnreliable = true;
-    taskStatus = Object.fromEntries(tasks.map((task) => [task.task_id ?? "", "unknown"]));
-    taskResults = {};
+    taskStatus = { ...taskStatus, ...Object.fromEntries(tasks.filter((task) => task.task_id).map((task) => [task.task_id!, "unknown"])) };
+    const updatedResults = { ...taskResults };
+    for (const task of tasks) if (task.task_id) delete updatedResults[task.task_id];
+    taskResults = updatedResults;
+    persistQueueState();
     toast(tr("queue_result_unreliable"), "err", 9000);
   }
 
   async function confirmAndRun() {
     if (!plan || plan.tasks.length === 0 || $busy || !$eventReady || !planPathsValid) return;
-    const tasksToRun = plan.tasks;
-    const overwrite = plan.tasks.some((task) => task.kind === "convert" && task.conflict_policy === "overwrite");
+    if (hasConvertTasks && !canConfirmPlan) { toast(tr("ai_recovery_preview_required"), "err"); return; }
+    if (recoveredFromStorage && !recoveryEnabled) { toast(tr("ai_recovery_enable_before_run"), "err"); return; }
+    const candidates = runTasks;
+    const knownIds = new Set(plan.tasks.map((task) => task.task_id));
+    if (!candidates.length || candidates.some((task) => !task.task_id || !knownIds.has(task.task_id))) return;
+    const missingUrl = candidates.some((task) => task.kind === "download" &&
+      (needsUrlInput[task.task_id ?? ""] || !isHttpUrl(task.url)));
+    if (missingUrl) { toast(tr("ai_recovery_url_required"), "err"); return; }
+    const tasksToRun = candidates.map((task) => task.kind === "download" && urlDrafts[task.task_id ?? ""]
+      ? { ...task, url: urlDrafts[task.task_id ?? ""].trim() }
+      : task);
+    const overwrite = tasksToRun.some((task) => task.kind === "convert" && task.conflict_policy === "overwrite");
     if (overwrite && !window.confirm(tr("conflict_overwrite_confirm"))) return;
     invalidateQueuePreview();
     queueResultsUnreliable = false;
     phase = "running";
+    taskStatus = { ...taskStatus, ...Object.fromEntries(tasksToRun.map((task) => [task.task_id!, "running"])) };
+    persistQueueState();
     busy.set(true); activeOperation.set("ai-queue"); stopping = false; queueStarted = false;
     try {
       const off = await api.onEvent((e: EngineEvent) => {
         if (queueResultsUnreliable) return;
-        if (e.type === "task_update" && e.task_id) taskStatus = { ...taskStatus, [e.task_id]: e.status };
+        if (e.type === "task_update" && e.task_id) {
+          taskStatus = { ...taskStatus, [e.task_id]: e.status };
+          const task = plan?.tasks.find((entry) => entry.task_id === e.task_id);
+          taskResults = { ...taskResults, [e.task_id]: {
+            task_id: e.task_id, kind: e.kind, label: task?.label ?? e.label,
+            status: e.status, error: e.error ?? "",
+          } };
+          persistQueueState();
+        }
       });
       if (disposed || !$eventReady) {
         off();
@@ -179,8 +450,9 @@
         res.tasks.every((task) => ids.has(task.task_id));
       if (consistent) {
         taskStatus = { ...taskStatus, ...reconcileTaskStatuses(res.tasks) };
-        taskResults = Object.fromEntries(res.tasks.map((task) => [task.task_id, task]));
+        taskResults = { ...taskResults, ...Object.fromEntries(res.tasks.map((task) => [task.task_id, task])) };
       }
+      persistQueueState();
       const outcome = consistent ? operationOutcome(res?.summary) : "unknown";
       toast(tr(`operation_${outcome}`, res?.summary), outcome === "succeeded" ? "ok" : outcome === "cancelled" ? "info" : "err");
     } catch (e) {
@@ -193,9 +465,28 @@
       toast(errorText, "err");
     } finally {
       invalidateQueuePreview();
-      clearSubscription(); phase = "done"; stopping = false; queueStarted = false;
+      clearSubscription(); phase = "done"; stopping = false; queueStarted = false; runSelectionIds = null;
+      persistQueueState();
       busy.set(false); activeOperation.set(null);
     }
+  }
+
+  function resumePending() {
+    if (!plan || phase === "running") return;
+    const pending = plan.tasks.filter((task) => taskStatus[task.task_id ?? ""] === "pending");
+    if (!pending.length) return;
+    invalidateQueuePreview();
+    runSelectionIds = pending.map((task) => task.task_id!);
+    phase = "review";
+  }
+
+  function retryTask(task: AiTask) {
+    const status = taskStatus[task.task_id ?? ""];
+    if (status !== "error" && status !== "unknown") return;
+    if (status === "unknown" && !window.confirm(tr("ai_retry_unknown_confirm"))) return;
+    invalidateQueuePreview();
+    runSelectionIds = [task.task_id!];
+    phase = "review";
   }
 
   async function stopQueue() {
@@ -211,7 +502,9 @@
 
   function taskLine(task: AiTask): string {
     const actual = task.task_id ? taskResults[task.task_id]?.dst_path : undefined;
-    return task.kind === "download" ? task.url : `${task.src_path} → ${actual || task.dst_path}`;
+    return task.kind === "download"
+      ? safeQueueText(task.label) || tr("ai_protected_url_label")
+      : `${task.src_path} → ${actual || task.dst_path}`;
   }
 
   function downloadLink(value?: string): string | null {
@@ -289,6 +582,26 @@
       </p>
     {/if}
 
+    <section class="space-y-2 rounded-xl border border-zinc-200 p-3 text-xs dark:border-zinc-800" aria-label={tr("ai_recovery_title")}>
+      <label class="flex min-h-11 items-start gap-2">
+        <input class="mt-0.5 size-4 shrink-0" type="checkbox" checked={recoveryEnabled} onchange={setRecoveryEnabled}
+          disabled={!plan || IS_WEB || $busy || phase === "planning" || phase === "running" || queuePreviewing} />
+        <span class="font-medium">{tr("ai_recovery_enable")}</span>
+      </label>
+      <p class="text-zinc-600 dark:text-zinc-400">{tr(IS_WEB ? "ai_recovery_web_unavailable" : "ai_recovery_storage_scope")}</p>
+      {#if recoverySaveFailed}<p role="alert" class="text-amber-700 dark:text-amber-400">{tr("ai_recovery_save_failed")}</p>{/if}
+      {#if recoverySummaryFailed}<p role="status" class="text-amber-700 dark:text-amber-400">{tr("ai_recovery_summary_failed")}</p>{/if}
+      {#if recoveryClearFailed}<p role="alert" class="text-amber-700 dark:text-amber-400">{tr("ai_recovery_clear_failed")}</p>{/if}
+      {#if savedRecoveryAvailable}
+        <div class="flex flex-wrap gap-2">
+          <button type="button" class="min-h-10 rounded-lg border border-zinc-300 px-3 underline disabled:opacity-50 dark:border-zinc-700"
+            onclick={restoreSavedQueue} disabled={$busy || phase === "planning" || phase === "running" || queuePreviewing}>{tr("ai_recovery_restore")}</button>
+          <button type="button" class="min-h-10 rounded-lg border border-zinc-300 px-3 underline disabled:opacity-50 dark:border-zinc-700"
+            onclick={clearSavedQueue} disabled={$busy || phase === "planning" || phase === "running" || queuePreviewing}>{tr("ai_recovery_clear")}</button>
+        </div>
+      {/if}
+    </section>
+
     {#if showSettings}
       <div class="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-zinc-800 dark:bg-zinc-950">
         <label class="block">
@@ -326,6 +639,31 @@
 
       <textarea rows="4" aria-label={tr("ai_prompt_label")} class={inputCls + " resize-y"} bind:value={prompt} placeholder={tr("ai_prompt_placeholder")}></textarea>
 
+      <section class="space-y-2 rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" aria-label={tr("ai_local_queue_title")}>
+        <h3 class="text-xs font-semibold">{tr("ai_local_queue_title")}</h3>
+        <p class="text-xs text-zinc-600 dark:text-zinc-400">{tr("ai_local_queue_hint")}</p>
+        <label class="block">
+          <span class="mb-1 block text-xs">{tr("ai_local_source_path")}</span>
+          <textarea rows="3" class={inputCls + " resize-y"} bind:value={localConvertSource} autocomplete="off" placeholder={tr(IS_WEB ? "ai_web_input_placeholder" : "local_output_placeholder")}></textarea>
+        </label>
+        {#if IS_TAURI}<button type="button" class="min-h-10 rounded-lg border border-zinc-300 px-3 text-xs underline dark:border-zinc-700"
+          onclick={pickLocalSources} disabled={localPickerBusy || $busy}>{tr("ai_local_pick_sources")}</button>{/if}
+        <label class="block">
+          <span class="mb-1 block text-xs">{tr("ai_local_destination_folder")}</span>
+          <input class={inputCls} bind:value={localConvertFolder} autocomplete="off" placeholder={tr(IS_WEB ? "ai_web_output_placeholder" : "local_output_placeholder")} />
+        </label>
+        {#if IS_TAURI}<button type="button" class="min-h-10 rounded-lg border border-zinc-300 px-3 text-xs underline dark:border-zinc-700"
+          onclick={pickLocalOutputFolder} disabled={localPickerBusy || $busy}>{tr("ai_local_pick_destination")}</button>{/if}
+        <label class="block">
+          <span class="mb-1 block text-xs">{tr("ai_local_destination_name")}</span>
+          <input class={inputCls} bind:value={localConvertDestination} autocomplete="off" placeholder="converted.mp4" />
+          <span class="mt-1 block text-xs text-zinc-500">{tr("ai_local_destination_name_hint")}</span>
+        </label>
+        {#if localTaskError}<p role="alert" class="text-xs text-red-600 dark:text-red-400">{localTaskError}</p>{/if}
+        <button type="button" class="min-h-11 rounded-lg border border-zinc-300 px-3 text-xs underline dark:border-zinc-700"
+          onclick={createLocalConversionTask} disabled={$busy || !$eventReady}>{tr("ai_local_queue_create")}</button>
+      </section>
+
       {#if phase === "error"}
         <p class="text-xs text-red-500">{errorText}</p>
       {/if}
@@ -347,9 +685,11 @@
       </div>
 
     {:else if plan}
-      <p class="text-sm font-semibold">{plan.summary}</p>
+      <p class="text-sm font-semibold">{safeQueueText(plan.summary)}</p>
+      {#if recoveredFromStorage}<p role="status" class="text-xs text-amber-700 dark:text-amber-400">{tr("ai_recovery_auth_reset")}</p>{/if}
+      {#if recoverySaveFailed}<p role="status" class="text-xs text-amber-700 dark:text-amber-400">{tr("ai_recovery_save_failed")}</p>{/if}
 
-      {#if plan.tasks.length === 0}
+      {#if displayTasks.length === 0}
         <p class="text-xs text-zinc-500 dark:text-zinc-400">{tr("ai_no_tasks")}</p>
       {:else}
         <div>
@@ -357,9 +697,11 @@
             {tr("ai_tasks_title")}
           </p>
           <ul class="flex flex-col gap-1.5">
-            {#each plan.tasks as task, i}
+            {#each displayTasks as task, i}
               {@const s = statusIcons[taskStatus[task.task_id ?? ""] ?? "pending"] ?? statusIcons.pending}
               {@const snapshot = queuePreview?.jobs.find((job) => job.task_id === task.task_id)}
+              {@const taskError = task.task_id ? taskResults[task.task_id]?.error : undefined}
+              {@const taskGuidance = taskError ? diagnoseExecutionError(taskError) : null}
               <li class="flex items-center gap-2.5 rounded-lg bg-zinc-50 px-3 py-2.5 text-xs dark:bg-zinc-950">
                 <s.icon class="size-4 shrink-0 {s.cls}" aria-hidden="true" />
                 {#if task.kind === "download"}
@@ -378,6 +720,15 @@
                     <span class="block">{tr("ai_plan_mode")}: {task.options.mode} · {tr("ai_plan_format")}: {task.options.mode === "audio" ? task.options.audio_fmt : task.options.video_fmt} · {tr("lbl_quality")} {task.options.quality} · {tr("ai_plan_browser")}: {task.options.browser}</span>
                     {#if task.options.mode === "audio"}<span class="block">{tr("ai_plan_bitrate")}: {task.options.bitrate ?? "192"} kbps</span>{/if}
                     {#if task.options.cookie_file}<span class="block break-all">{tr("ai_plan_cookie_file")}: {task.options.cookie_file}</span>{/if}
+                    {#if needsUrlInput[task.task_id ?? ""] || (recoveredFromStorage && !["done", "skipped"].includes(taskStatus[task.task_id ?? ""]))}
+                      <label class="mt-2 block">
+                        <span class="mb-1 block">{tr("ai_recovery_url_label")}</span>
+                        <input type="url" class={inputCls} value={urlDrafts[task.task_id ?? ""] ?? ""}
+                          oninput={(event) => updateRecoveryUrl(task.task_id ?? "", event.currentTarget.value)}
+                          autocomplete="off" aria-describedby={`ai-recovery-url-hint-${i}`} />
+                        <span id={`ai-recovery-url-hint-${i}`} class="mt-1 block text-zinc-500">{tr("ai_recovery_url_hint")}</span>
+                      </label>
+                    {/if}
                   {:else}
                     <span class="block">{tr("conflict_label")}: {tr(`conflict_${task.conflict_policy ?? "rename"}`)}</span>
                     {#if phase === "review" && snapshot}
@@ -387,10 +738,18 @@
                       {#if snapshot.batch_duplicate}<span class="block text-amber-700 dark:text-amber-400">{tr("preview_batch_duplicate")}</span>{/if}
                     {/if}
                   {/if}
-                  {#if task.task_id && taskResults[task.task_id]?.error}<span class="block break-all text-red-600 dark:text-red-400">{redactLog(taskResults[task.task_id].error)}</span>{/if}
+                  {#if taskError}
+                    <span class="block break-all text-red-600 dark:text-red-400">{safeQueueText(taskError)}</span>
+                    {#if taskGuidance}<span class="block text-amber-700 dark:text-amber-400">{tr(taskGuidance.causeKey)} — {tr(taskGuidance.actionKey)}</span>{/if}
+                  {/if}
                   {#if task.task_id && downloadLink(taskResults[task.task_id]?.download_url)}<a class="underline" href={downloadLink(taskResults[task.task_id]?.download_url) ?? undefined}>{tr("download_output")}</a>{/if}
+                  {#if phase === "done" && task.task_id && (taskStatus[task.task_id] === "error" || taskStatus[task.task_id] === "unknown")}
+                    <button class="mt-1 min-h-10 rounded-lg border border-amber-500 px-3 text-xs text-amber-700 disabled:opacity-50 dark:text-amber-300"
+                      aria-label={tr("ai_retry_task_number", { n: i + 1 })}
+                      onclick={() => retryTask(task)} disabled={$busy || !$eventReady || (recoveredFromStorage && !recoveryEnabled)}>{tr("ai_retry_task_number", { n: i + 1 })}</button>
+                  {/if}
                 </div>
-                {#if phase === "review"}<button class="min-h-11 px-2 underline" onclick={() => removeTask(task.task_id ?? "")}>{tr("btn_remove_selected")}</button>{/if}
+                {#if phase === "review" && !runSelectionIds}<button class="min-h-11 px-2 underline" onclick={() => removeTask(task.task_id ?? "")}>{tr("btn_remove_selected")}</button>{/if}
               </li>
             {/each}
           </ul>
@@ -401,7 +760,7 @@
         <div>
           <p class="mb-1.5 text-[11px] font-semibold tracking-wide text-amber-500 uppercase">{tr("ai_warnings_title")}</p>
           <ul class="space-y-1 text-[11px] text-amber-600 dark:text-amber-400">
-            {#each plan.warnings as w}<li>• {w}</li>{/each}
+            {#each plan.warnings as w}<li>• {safeQueueText(w)}</li>{/each}
           </ul>
         </div>
       {/if}
@@ -411,7 +770,7 @@
         {#if hasConvertTasks}
           {#if !queuePreviewInputs}<p role="alert" class="text-xs text-red-600 dark:text-red-400">{tr("preview_failed")}</p>{/if}
           <button type="button" class="min-h-11 rounded-xl border border-zinc-300 px-4 text-xs disabled:opacity-50 dark:border-zinc-700"
-                  onclick={previewQueueConversions} disabled={queuePreviewing || $busy || !planPathsValid || !queuePreviewInputs}>{tr("preview_button")}</button>
+                  onclick={previewQueueConversions} disabled={queuePreviewing || $busy || !planPathsValid || !queuePreviewInputs || queuePreviewInputs.length === 0}>{tr("preview_button")}</button>
           {#if queuePreview}<p role="status" class="text-xs text-zinc-600 dark:text-zinc-400">{tr("ai_preview_snapshot_hint")}</p>{/if}
         {/if}
         <!-- Safety gate (D4): nothing has run yet; execution needs this click. -->
@@ -424,8 +783,8 @@
             class="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600
                    text-sm font-bold text-white shadow-sm transition hover:bg-emerald-500
                    active:scale-[0.99] disabled:opacity-50"
-            onclick={confirmAndRun}
-            disabled={plan.tasks.length === 0 || $busy || !$eventReady || !planPathsValid}
+            onclick={() => confirmAndRun()}
+            disabled={runTasks.length === 0 || $busy || !$eventReady || !planPathsValid || !canConfirmPlan || (recoveredFromStorage && !recoveryEnabled)}
           >
             <CheckCircle2 class="size-4.5" aria-hidden="true" />{tr("btn_confirm")}
           </button>
@@ -451,6 +810,11 @@
       {:else if phase === "done"}
         {#if queueResultsUnreliable}<p role="alert" class="text-xs text-amber-700 dark:text-amber-400">{tr("queue_result_unreliable")}</p>{/if}
         {#if errorText}<p class="text-xs text-red-500">{errorText}</p>{/if}
+        {#if recoveredFromStorage && !recoveryEnabled}<p role="status" class="text-xs text-zinc-600 dark:text-zinc-400">{tr("ai_recovery_enable_before_run")}</p>{/if}
+        {#if plan.tasks.some((task) => taskStatus[task.task_id ?? ""] === "pending")}
+          <button class="min-h-11 w-full rounded-xl bg-emerald-600 px-4 text-sm font-semibold text-white disabled:opacity-50"
+            onclick={resumePending} disabled={$busy || !$eventReady || (recoveredFromStorage && !recoveryEnabled)}>{tr("ai_resume_pending")}</button>
+        {/if}
         <div class="flex gap-2">
           <button
             class="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-500

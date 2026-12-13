@@ -37,6 +37,18 @@ VIDEO_ENCODERS: list[str] = [
     "h264_videotoolbox",
 ]
 HARDWARE_VIDEO_FORMATS: list[str] = ["mp4", "mkv", "mov"]
+VIDEO_CODECS: list[str] = ["auto", "h264", "mpeg4", "vp9"]
+VIDEO_CODEC_FORMATS = {
+    "auto": VIDEO_FORMATS,
+    "h264": ["mp4", "mkv", "mov", "avi", "flv", "ts", "m4v", "3gp"],
+    "mpeg4": ["mp4", "mkv", "mov", "avi", "m4v", "3gp"],
+    "vp9": ["webm", "mkv"],
+}
+SOFTWARE_VIDEO_CODEC_ARGS = {
+    "h264": "libx264",
+    "mpeg4": "mpeg4",
+    "vp9": "libvpx-vp9",
+}
 
 AUDIO_FORMATS: list[str] = [
     "mp3",
@@ -50,6 +62,24 @@ AUDIO_FORMATS: list[str] = [
 ]
 
 QUALITY_PRESETS: list[str] = ["best", "1080p", "720p", "480p", "360p", "worst"]
+
+# OpenAI-Codex: conversion presets are explicit, bounded values sent as argv.
+CONVERSION_RESOLUTIONS: list[str] = [
+    "source",
+    "2160p",
+    "1440p",
+    "1080p",
+    "720p",
+    "480p",
+    "360p",
+]
+CONVERSION_QUALITIES: list[str] = ["source", "high", "balanced", "compact"]
+CONVERSION_VIDEO_BITRATES = {"high": "8M", "balanced": "5M", "compact": "2500k"}
+CONVERSION_AUDIO_BITRATES = {"high": "320k", "balanced": "192k", "compact": "128k"}
+LOSSLESS_AUDIO_FORMATS = frozenset({"flac", "wav"})
+_RESOLUTION_HEIGHTS = {
+    value: int(value[:-1]) for value in CONVERSION_RESOLUTIONS if value != "source"
+}
 
 BROWSERS: list[str] = [
     "none",
@@ -120,6 +150,55 @@ def ensure_known(value: str, allowed: list[str], field: str) -> str:
             f"unknown {field} {value!r}: expected one of {', '.join(allowed)}"
         )
     return value
+
+
+def build_conversion_preset_args(
+    dst_fmt: str, resolution: str, quality: str
+) -> list[str]:
+    """Build bounded FFmpeg argv options for a conversion preset."""
+    resolution = ensure_known(resolution, CONVERSION_RESOLUTIONS, "resolution")
+    quality = ensure_known(quality, CONVERSION_QUALITIES, "conversion quality")
+    if not isinstance(dst_fmt, str):
+        raise ValueError("unsupported conversion format")
+    fmt = dst_fmt.lower()
+    if fmt not in VIDEO_FORMATS and fmt not in AUDIO_FORMATS:
+        raise ValueError(f"unsupported conversion format {dst_fmt!r}")
+    if fmt not in VIDEO_FORMATS and resolution != "source":
+        raise ValueError("resolution is only available for video output")
+    if fmt in LOSSLESS_AUDIO_FORMATS and quality != "source":
+        raise ValueError("quality bitrate is not available for lossless audio output")
+
+    args: list[str] = []
+    if fmt in VIDEO_FORMATS:
+        if resolution != "source":
+            height = _RESOLUTION_HEIGHTS[resolution]
+            # Escape the expression comma for FFmpeg's filter option parser.
+            args.extend(["-vf", f"scale=-2:min(ih\\,{height})"])
+        bitrate = CONVERSION_VIDEO_BITRATES.get(quality)
+        if bitrate:
+            args.extend(["-b:v", bitrate])
+    else:
+        bitrate = CONVERSION_AUDIO_BITRATES.get(quality)
+        if bitrate:
+            args.extend(["-b:a", bitrate])
+    return args
+
+
+def build_conversion_codec_args(dst_fmt: str, video_codec: str) -> list[str]:
+    """Build a container-checked software codec selection."""
+    video_codec = ensure_known(video_codec, VIDEO_CODECS, "video codec")
+    if not isinstance(dst_fmt, str):
+        raise ValueError("unsupported conversion format")
+    fmt = dst_fmt.lower()
+    if fmt not in VIDEO_FORMATS and fmt not in AUDIO_FORMATS:
+        raise ValueError(f"unsupported conversion format {dst_fmt!r}")
+    if fmt not in VIDEO_FORMATS and video_codec != "auto":
+        raise ValueError("video codec is only available for video output")
+    if video_codec != "auto" and fmt not in VIDEO_CODEC_FORMATS[video_codec]:
+        raise ValueError(f"{video_codec} is not supported for {fmt} output")
+    if video_codec == "auto":
+        return []
+    return ["-c:v", SOFTWARE_VIDEO_CODEC_ARGS[video_codec]]
 
 
 def is_douyin(url: str) -> bool:

@@ -16,9 +16,10 @@ function equal(actual, expected, message) { assert.deepEqual(actual, expected, m
 function ok(value, message) { assert.ok(value, message); checks++; }
 function harness({ run, scrub = redactLog, initialUnreliable = false, initialError = "", pickingSaveFolder = false }) {
   const factory = new Function("api", "redactLog", "safeAiErrorText", "operationOutcome", "isValidConversionResult", "settings", [
-    'let uploading=false, pickingSaveFolder=settings.pickingSaveFolder, entries=[{path:"/synthetic/a.mkv"}], $busy=false, $eventReady=true, formats={}, validSavePath=true;',
-    'let conflictPolicy="rename", dstFmt="mp4", savePath="/synthetic/out", stopping=false, jobs=[];',
+    'let uploading=false, pickingSaveFolder=settings.pickingSaveFolder, entries=[{path:"/synthetic/a.mkv"}], $busy=false, $eventReady=true, formats={}, validSavePath=true, encoderFormatSupported=true;',
+    'let conflictPolicy="rename", dstFmt="mp4", savePath="/synthetic/out", videoEncoder="software", videoCodec="auto", resolution="source", quality="source", stopping=false, jobs=[];',
     'let conversionResultUnreliable=settings.initialUnreliable, conversionError=settings.initialError, currentOperation=null;',
+    'let preview={jobs:[{src:"display-only",dst:"display-output",source_index:0,included:true}]},previewKey="fresh",previewSnapshotKey="fresh",previewSourcesSnapshot=["/synthetic/a.mkv"];',
     'const messages=[], busy={set(v){$busy=v;}}, activeOperation={set(v){currentOperation=v;}};',
     'const IS_WEB=false, tr=(key)=>key, toast=(text,kind)=>messages.push({text,kind});',
     'function invalidatePreview(){}',

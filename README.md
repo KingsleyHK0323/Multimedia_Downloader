@@ -41,6 +41,9 @@ built with [Tauri](https://tauri.app), and as a deployable web app.
 - **AI Assistant** — describe what you want in plain language ("convert every
   .mkv in this folder to mp4"); the assistant drafts a batch plan and **only
   runs it after you confirm** — nothing executes without your approval.
+  The same panel also offers a local multi-file conversion queue that does not
+  require an AI account or API key. Review its conversion preview before
+  starting. (OpenAI-Codex_Source_Code)
 - **500+ sites** — YouTube, Facebook, Instagram, TikTok, BiliBili, Twitter,
   SoundCloud, Twitch, Vimeo, and every other site yt-dlp supports.
 - **BiliBili CDN requests** — media transfers use bounded 10 MiB HTTP chunks
@@ -53,6 +56,20 @@ built with [Tauri](https://tauri.app), and as a deployable web app.
   Chinese; switchable at runtime.
 - **Form state** — download and conversion inputs remain when switching tabs;
   refreshing or closing the app resets unsaved form state.
+- **Download preview** — inspect up to 20 URLs without downloading, import a
+  local `.txt` URL list, review available formats, choose playlist entries or
+  ranges, and enable metadata options only when the inspected media reports
+  support. Flat playlist entries remain unconfirmed until one matching media
+  item is inspected. The preview lists up to 256 common subtitle languages and
+  limits each download to 32 selected languages. Only compatible video and
+  audio containers offer subtitle or cover embedding.
+  Sources that fail metadata preview are reported by input number and excluded;
+  only successfully previewed, selected entries can be downloaded.
+  Unavailable playlist entries are counted separately; the truncation notice
+  appears only when a preview limit omits entries.
+  Changing download settings requires a fresh preview or an explicit preview
+  clear before downloading.
+  <!-- OpenAI-Codex_Source_Code -->
   <!-- OpenAI-Codex_Fork_GitHub_REPO -->
 - **Cookie support** — read from an installed browser, or supply a
   `cookies.txt` for Douyin / Instagram / login-gated platforms.
@@ -111,6 +128,23 @@ the app.
 4. Review the generated plan, including any requested audio bitrate — **nothing runs yet**.
    <!-- OpenAI-Codex_Fork_GitHub_REPO -->
 5. Click **Confirm** to execute, or **Cancel** / **Regenerate**.
+
+To convert files without an AI account, use **Create a local conversion queue**
+in the same panel. Choose or enter one or more source paths, select an output
+folder, set the destination filename, create the plan, and inspect its preview
+before confirming. Desktop mode provides native file and folder pickers; Web
+mode accepts only server-relative paths allowed by the server configuration.
+<!-- OpenAI-Codex_Source_Code -->
+
+Queue recovery is opt-in for each queue and available only in the desktop app.
+It stores local absolute paths, allow-listed download settings, task states,
+safe result paths, aggregate counts, and timestamps. It does not store URLs,
+API keys, cookie paths, browser sign-in choices, or free-form errors. Restored
+queues never run automatically: interrupted work is marked unknown, downloads
+require their URLs to be entered again, and retries target one failed task.
+Overwrite approval is never restored. The Run Log shows the latest saved queue
+summary, installed dependency versions, and actionable guidance for recognized
+errors. (OpenAI-Codex_Source_Code)
 
 ## Requirements
 
@@ -356,8 +390,16 @@ This software is for personal, lawful use only. Respect each platform's terms
 of service and the copyright of content owners.
 ## Operation safety and privacy
 
-Desktop conversion supports selecting multiple native files. Review planned outputs before starting a batch. The default rename policy preserves existing files. Overwrite requires explicit confirmation. Active operations report completed, failed and skipped items separately.
+Desktop conversion supports selecting multiple native files or scanning up to 1,000 direct regular files from a chosen folder; folder scans do not recurse into subfolders or follow file symlinks. Review the destination and conflict status, then select the exact jobs in the conversion plan before starting. Confirmation is disabled if conversion preview inputs are invalid, empty, or do not match the preview. The default rename policy preserves existing files. Overwrite requires explicit confirmation. Active operations report completed, failed and skipped items separately.
+
+Conversion presets can keep the source resolution or cap video height at 2160p, 1440p, 1080p, 720p, 480p or 360p. Quality presets use approximate video target bitrates of 8, 5 or 2.5 Mbit/s, and lossy-audio target bitrates of 320, 192 or 128 kbit/s; the FFmpeg default leaves those values unchanged. Lossless FLAC/WAV output does not accept a bitrate preset. Video codec selection is separate from hardware acceleration: container-default encoding preserves FFmpeg's format choice, H.264 and MPEG-4 Part 2 are available for compatible containers, and VP9 is available for WebM/MKV. Hardware encoders produce H.264 and are limited to MP4, MKV and MOV. If hardware encoding returns an error, the same conversion job is retried to a fresh temporary file with software H.264 (`libx264`) so the selected codec target is preserved; the fallback is recorded in the log. Preset values are targets and do not guarantee a particular file size or quality.
 
 The Web server restricts paths and request hosts by default. Host and Origin checks do not authenticate users. Keep the server on loopback or protect it with an authenticated reverse proxy. Browser uploads require administrator-configured storage capacity. AI plan review happens before execution. Exported logs redact sensitive URL fields, and the update banner accepts stable releases from this repository.
+
+Desktop queue recovery is disabled in the shared Web app to avoid persisting
+server paths in a browser profile. Only a queue that the user explicitly opts
+into is stored; disabling recovery prevents further writes but does not erase a
+previous saved queue. Use **Clear saved queue and summary** to remove it.
+<!-- OpenAI-Codex_Source_Code -->
 
 <!-- OpenAI-Codex -->

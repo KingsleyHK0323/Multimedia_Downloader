@@ -28,13 +28,14 @@ export async function runAiErrorChecks(overrideSource) {
   function harness(scrub, failures = {}, failToast = false) {
     const body = [
       'let IS_MOCK=false, apiKey="synthetic-key", prompt="synthetic", defaultSavePath="/synthetic", phase="review", errorText="", showSettings=false;',
-      'let plan={tasks:[{task_id:"one",kind:"download",label:"synthetic",url:"synthetic",options:{save_path:"/synthetic"}}]}, taskStatus={}, taskResults={};',
+      'let plan={tasks:[{task_id:"one",kind:"download",label:"synthetic",url:"https://example.invalid/source",options:{save_path:"/synthetic"}}]}, taskStatus={}, taskResults={},needsUrlInput={},urlDrafts={},recoveryEnabled=false,recoveredFromStorage=false,hasConvertTasks=false,canConfirmPlan=true;',
+      'let runTasks=plan.tasks; const isHttpUrl=(value)=>{try{const url=new URL(value);return (url.protocol==="http:"||url.protocol==="https:")&&Boolean(url.hostname)&&!url.username&&!url.password;}catch{return false;}}; function persistQueueState(){runTasks=plan?.tasks??[];hasConvertTasks=runTasks.some((task)=>task.kind==="convert");}',
       'let $busy=false, $eventReady=true, planPathsValid=true, disposed=false, stopping=false, queueStarted=false, queueResultsUnreliable=false, activeUnlisten, nextPlan=0;',
       'let busyValue=false, activeValue=null, unsubs=0; const messages=[];',
       'const busy={set:(v)=>{busyValue=v;}}, activeOperation={set:(v)=>{activeValue=v;}};',
       'const tr=(key)=>key, toast=(value,kind)=>{messages.push({value,kind}); if(failToast && value==="ordinary diagnostic") throw Error("synthetic toast failure");};',
       'const invalidateQueuePreview=()=>{}, clearSubscription=()=>{const off=activeUnlisten;activeUnlisten=undefined;off?.();};',
-      'const api={aiPlan:async()=>{if(failures.plan)throw failures.plan;return {tasks:[{kind:"download",label:"synthetic",url:"synthetic",options:{save_path:"/synthetic"}}]};},',
+      'const api={aiPlan:async()=>{if(failures.plan)throw failures.plan;return {tasks:[{kind:"download",label:"synthetic",url:"https://example.invalid/source",options:{save_path:"/synthetic"}}]};},',
       'onEvent:()=>()=>{unsubs++;},runQueue:async()=>{if(failures.queue)throw failures.queue;return {tasks:[{task_id:"one",kind:"download",label:"synthetic",status:"done",error:""}],summary:{total:1,succeeded:1,failed:0,skipped:0,cancelled:false}};}};',
       mark, getPlan, confirmAndRun,
       'return {getPlan,confirmAndRun,state:()=>({phase,errorText,messages,busyValue,activeValue,unsubs})};',

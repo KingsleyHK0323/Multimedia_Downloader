@@ -418,6 +418,13 @@ async fn get_formats(app: tauri::AppHandle) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn get_diagnostics(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || one_shot(&app, "diagnostics", json!({})))
+        .await
+        .map_err(|e| format!("background task failed: {e}"))?
+}
+
+#[tauri::command]
 async fn get_locales(app: tauri::AppHandle) -> Result<Value, String> {
     // Frontend expects the {code: name} map directly.
     tauri::async_runtime::spawn_blocking(move || {
@@ -437,6 +444,10 @@ async fn preview_convert(app: tauri::AppHandle, args: Value) -> Result<Value, St
             "files": args.get("files"),
             "dst_fmt": args.get("dst_fmt"),
             "save_path": args.get("save_path"),
+            "video_encoder": args.get("video_encoder").cloned().unwrap_or_else(|| json!("software")),
+            "video_codec": args.get("video_codec").cloned().unwrap_or_else(|| json!("auto")),
+            "resolution": args.get("resolution").cloned().unwrap_or_else(|| json!("source")),
+            "quality": args.get("quality").cloned().unwrap_or_else(|| json!("source")),
             "require_absolute_paths": true,
         }))
     })
@@ -463,6 +474,7 @@ async fn preview_playlist(app: tauri::AppHandle, args: Value) -> Result<Value, S
     tauri::async_runtime::spawn_blocking(move || {
         one_shot(&app, "preview_playlist", json!({
             "url": args.get("url"),
+            "urls": args.get("urls"),
             "options": {
                 "save_path": "",
                 "mode": args.get("mode").cloned().unwrap_or_else(|| json!("video")),
@@ -498,6 +510,12 @@ async fn start_download(app: tauri::AppHandle, args: Value) -> Result<Value, Str
             "bitrate": args.get("bitrate").and_then(Value::as_str).unwrap_or("192"),
             // OpenAI-Codex_Fork_Source_Code: selected playlist entries stay individual.
             "noplaylist": args.get("noplaylist").cloned().unwrap_or(Value::Bool(false)),
+            "write_subtitles": args.get("write_subtitles").cloned().unwrap_or(Value::Bool(false)),
+            "embed_subtitles": args.get("embed_subtitles").cloned().unwrap_or(Value::Bool(false)),
+            "subtitle_languages": args.get("subtitle_languages").cloned().unwrap_or_else(|| json!([])),
+            "embed_chapters": args.get("embed_chapters").cloned().unwrap_or(Value::Bool(false)),
+            "embed_thumbnail": args.get("embed_thumbnail").cloned().unwrap_or(Value::Bool(false)),
+            "embed_metadata": args.get("embed_metadata").cloned().unwrap_or(Value::Bool(false)),
         });
         streaming(&app, &engine, "download",
             json!({ "urls": args.get("urls"), "options": options, "require_absolute_paths": true }),
@@ -524,6 +542,9 @@ async fn start_convert(app: tauri::AppHandle, args: Value) -> Result<Value, Stri
             "conflict_policy": policy,
             // OpenAI-Codex_Fork_Source_Code: retain raw enum validation in the sidecar.
             "video_encoder": args.get("video_encoder").cloned().unwrap_or_else(|| json!("software")),
+            "video_codec": args.get("video_codec").cloned().unwrap_or_else(|| json!("auto")),
+            "resolution": args.get("resolution").cloned().unwrap_or_else(|| json!("source")),
+            "quality": args.get("quality").cloned().unwrap_or_else(|| json!("source")),
             // OpenAI-Codex_app_ui: forward only a strict boolean confirmation.
             "overwrite_confirmed": args.get("overwrite_confirmed").and_then(Value::as_bool) == Some(true),
             "require_absolute_paths": true,
@@ -766,6 +787,29 @@ async fn select_convert_files(app: tauri::AppHandle) -> Result<Vec<String>, Stri
     }).await.map_err(|e| format!("file selection failed: {e}"))?
 }
 
+// OpenAI-Codex: let desktop users choose a folder before reviewing its file plan.
+#[tauri::command]
+async fn select_convert_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().blocking_pick_folder()
+            .map(|entry| entry.into_path().map_err(|e| e.to_string())
+                .and_then(|path| path.into_os_string().into_string()
+                    .map_err(|_| "A selected path is not valid Unicode".to_string())))
+            .transpose()
+    }).await.map_err(|e| format!("folder selection failed: {e}"))?
+}
+
+// OpenAI-Codex: scan only after the native folder chooser returns a user selection.
+#[tauri::command]
+async fn scan_convert_folder(app: tauri::AppHandle, folder: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || one_shot(&app, "scan_convert_folder", json!({
+        "folder": folder,
+        "require_absolute_paths": true,
+    })))
+    .await
+    .map_err(|e| format!("background task failed: {e}"))?
+}
+
 // OpenAI-Codex_Source_Code: expose the native single-folder chooser to desktop output controls.
 #[tauri::command]
 async fn select_output_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
@@ -785,7 +829,10 @@ fn main() {
         .manage(Engine::default())
         .invoke_handler(tauri::generate_handler![
             get_formats,
+            get_diagnostics,
             select_convert_files,
+            select_convert_folder,
+            scan_convert_folder,
             select_output_folder,
             get_locales,
             preview_convert,

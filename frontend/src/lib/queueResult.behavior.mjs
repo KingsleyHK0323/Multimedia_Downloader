@@ -19,6 +19,10 @@ const markCode = markStart < 0 ? "" : stripTypeScriptTypes(source.slice(markStar
 const exercise = new Function("api", "operationOutcome", "reconcileTaskStatuses", "redactLog", "isValidQueueResult", "tasks", `
   let plan = { tasks }, phase = "review", taskStatus = {one:"pending"};
   let taskResults = {one:{task_id:"one",status:"done",error:""}}, errorText = "";
+  let runTasks = tasks, needsUrlInput = {}, urlDrafts = {}, recoveryEnabled = false, recoveredFromStorage = false;
+  let hasConvertTasks = tasks.some((task) => task.kind === "convert"), canConfirmPlan = true;
+  const isHttpUrl = (value) => { try { const url = new URL(value); return (url.protocol === "http:" || url.protocol === "https:") && Boolean(url.hostname) && !url.username && !url.password; } catch { return false; } };
+  const persistQueueState = () => {};
   let stopping = false, queueStarted = false, queueResultsUnreliable = false;
   let disposed = false, activeUnlisten, $busy = false, $eventReady = true, planPathsValid = true;
   const messages = [], busy = {set(){}}, activeOperation = {set(){}}, tr = (key) => key;
@@ -104,7 +108,8 @@ const eventEnd = source.indexOf("      });", eventStart);
 assert.ok(eventStart >= 0 && eventEnd > eventStart);
 const eventBody = source.slice(eventStart + "      const off = await api.onEvent((e: EngineEvent) => {".length, eventEnd);
 const handleEvent = new Function("e", "queueResultsUnreliable", `
-  let taskStatus = {one:"unknown"};
+  let taskStatus = {one:"unknown"}, taskResults = {}, plan = {tasks:[{task_id:"one",label:"synthetic"}]};
+  function persistQueueState() {}
   (() => { ${eventBody} })();
   return taskStatus;
 `);

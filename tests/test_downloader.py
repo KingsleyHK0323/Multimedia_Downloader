@@ -1,6 +1,10 @@
 # OpenAI-Codex_engine_cli
 import io
+import importlib
+import importlib.util
+import json
 import os
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -15,7 +19,9 @@ from engine import (
     Downloader,
 )
 from engine.log_safety import redact_sensitive_urls
-from engine.downloader import _bilibili_url
+from engine.downloader import _bilibili_url, yt_dlp
+from engine.options import SUBTITLE_EMBED_VIDEO_FORMATS
+from yt_dlp.postprocessor.ffmpeg import FFmpegEmbedSubtitlePP
 
 
 def _make_downloader(**cbs) -> Downloader:
@@ -215,6 +221,637 @@ class BilibiliChunkDownloadTests(unittest.TestCase):
             [options["http_chunk_size"] for _, options in attempts],
             [10 * 1024 * 1024, 10 * 1024 * 1024],
         )
+
+
+# OpenAI-Codex_Source_Code: validate bounded previews and real yt-dlp post-processors.
+
+
+class DownloadPreviewTests(unittest.TestCase):
+    def test_single_media_preview_exposes_safe_format_and_feature_availability(self):
+        info = {
+            "id": "synthetic-video",
+            "title": "Synthetic video",
+            "url": "https://cdn.example/stream?token=private-page-token",
+            "extractor_key": "ExampleVideo",
+            "uploader": "Example creator",
+            "upload_date": "20261213",
+            "duration": 12.5,
+            "view_count": 42,
+            "formats": [
+                {
+                    "format_id": "18",
+                    "ext": "mp4",
+                    "width": 640,
+                    "height": 360,
+                    "vcodec": "avc1.42001E",
+                    "acodec": "mp4a.40.2",
+                    "filesize": 123456,
+                    "url": "https://cdn.example/media?token=private-format-token",
+                }
+            ],
+            "subtitles": {"en": [{"ext": "vtt"}]},
+            "automatic_captions": {},
+            "chapters": [{"start_time": 0, "end_time": 12.5, "title": "Start"}],
+            "thumbnails": [
+                {"url": "https://cdn.example/cover?token=private-cover-token"}
+            ],
+        }
+
+        class FakeYoutubeDL:
+            def __init__(self, options):
+                self.options = options
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, _url, download):
+                self.download = download
+                return info
+
+        target = "https://video.example/watch?id=synthetic-video"
+        with patch("engine.downloader.yt_dlp.YoutubeDL", FakeYoutubeDL):
+            result = _make_downloader().preview_playlist(target)
+        self.assertEqual(result["kind"], "media")
+        self.assertEqual(len(result["entries"]), 1)
+        entry = result["entries"][0]
+        self.assertEqual(entry["title"], "Synthetic video")
+        self.assertEqual(entry["url"], target)
+        self.assertEqual(entry["media_id"], "synthetic-video")
+        self.assertEqual(entry["duration_seconds"], 12.5)
+        self.assertEqual(entry["extractor"], "ExampleVideo")
+        self.assertEqual(entry["formats"][0]["format_id"], "18")
+        self.assertNotIn("url", entry["formats"][0])
+        self.assertEqual(entry["capabilities"]["subtitles"]["status"], "supported")
+        self.assertEqual(entry["capabilities"]["subtitles"]["languages"], ["en"])
+        self.assertEqual(entry["capabilities"]["chapters"]["status"], "supported")
+        self.assertEqual(entry["capabilities"]["thumbnail"]["status"], "supported")
+        self.assertEqual(entry["capabilities"]["metadata"]["status"], "supported")
+        serialized = json.dumps(result)
+        self.assertNotIn("private-format-token", serialized)
+        self.assertNotIn("private-cover-token", serialized)
+        self.assertNotIn("private-page-token", serialized)
+
+    def test_playlist_flat_entries_mark_unconfirmed_features_unknown(self):
+        info = {
+            "_type": "playlist",
+            "title": "Synthetic list",
+            "playlist_count": 1,
+            "entries": [
+                {
+                    "id": "entry-1",
+                    "title": "Entry one",
+                    "url": "https://video.example/watch?id=entry-1",
+                    "webpage_url": "https://video.example/watch?id=entry-1",
+                    "playlist_index": 1,
+                }
+            ],
+        }
+
+        class FakeYoutubeDL:
+            def __init__(self, options):
+                self.options = options
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, _url, download):
+                self.download = download
+                return info
+
+        with patch("engine.downloader.yt_dlp.YoutubeDL", FakeYoutubeDL):
+            result = _make_downloader().preview_playlist(
+                "https://video.example/playlist?id=synthetic-list"
+            )
+        self.assertEqual(result["kind"], "playlist")
+        entry = result["entries"][0]
+        self.assertEqual(entry["detail_status"], "unknown")
+        self.assertEqual(entry["formats"], [])
+        self.assertEqual(entry["capabilities"]["subtitles"]["status"], "unknown")
+        self.assertEqual(entry["capabilities"]["chapters"]["status"], "unknown")
+        self.assertEqual(entry["capabilities"]["thumbnail"]["status"], "unknown")
+
+    def test_single_media_preview_bounds_available_subtitle_language_options(self):
+        info = {
+            "id": "language-cap-test",
+            "title": "Language cap test",
+            "formats": [],
+            "subtitles": {
+                **{f"lang-{index:02d}": [{"ext": "vtt"}] for index in range(40)},
+                "zh-Hant": [{"ext": "vtt"}],
+            },
+            "automatic_captions": {},
+        }
+
+        class FakeYoutubeDL:
+            def __init__(self, options):
+                self.options = options
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def extract_info(self, _url, download):
+                return info
+
+        with patch("engine.downloader.yt_dlp.YoutubeDL", FakeYoutubeDL):
+            result = _make_downloader().preview_playlist(
+                "https://video.example/watch?id=language-cap-test"
+            )
+        languages = result["entries"][0]["capabilities"]["subtitles"]["languages"]
+        self.assertEqual(len(languages), 41)
+        self.assertIn("zh-Hant", languages)
+
+    def test_preview_downloads_combines_urls_in_display_order_and_caps_inputs(self):
+        previews = [
+            {
+                "kind": "media",
+                "title": "One",
+                "entries": [
+                    {
+                        "entry_id": "media:one",
+                        "index": 1,
+                        "title": "One",
+                        "url": "https://a.example/1",
+                    }
+                ],
+                "total_entries": 1,
+                "unavailable_entries": 0,
+                "truncated": False,
+                "preview_limit": 500,
+            },
+            {
+                "kind": "playlist",
+                "title": "Two",
+                "entries": [
+                    {
+                        "entry_id": "1:1:two-a",
+                        "index": 1,
+                        "title": "Two A",
+                        "url": "https://b.example/a",
+                    },
+                    {
+                        "entry_id": "2:2:two-b",
+                        "index": 2,
+                        "title": "Two B",
+                        "url": "https://b.example/b",
+                    },
+                ],
+                "total_entries": 2,
+                "unavailable_entries": 0,
+                "truncated": False,
+                "preview_limit": 500,
+            },
+        ]
+        downloader = _make_downloader()
+        with patch.object(downloader, "_preview_url", side_effect=previews) as preview:
+            result = downloader.preview_downloads(
+                ["https://a.example/1", "https://b.example/playlist"]
+            )
+        self.assertEqual(preview.call_count, 2)
+        self.assertEqual(
+            [entry["selection_index"] for entry in result["entries"]], [1, 2, 3]
+        )
+        self.assertEqual(
+            [entry["input_index"] for entry in result["entries"]], [1, 2, 2]
+        )
+        self.assertEqual(result["total_entries"], 3)
+        self.assertEqual(result["entries"][0]["entry_id"], "1:media:one")
+        self.assertEqual(result["entries"][2]["entry_id"], "2:2:2:two-b")
+
+        with patch.object(downloader, "_preview_url") as preview:
+            with self.assertRaises(ValueError):
+                downloader.preview_downloads(
+                    [
+                        "https://video.example/valid",
+                        "https://user:password@video.example/watch",
+                    ]
+                )
+        preview.assert_not_called()
+
+        with patch.object(downloader, "_preview_url") as preview:
+            with self.assertRaises(ValueError):
+                downloader.preview_downloads(
+                    [f"https://video.example/{index}" for index in range(21)]
+                )
+        preview.assert_not_called()
+
+    def test_preview_downloads_reports_failed_sources_and_keeps_success_indices(self):
+        urls = [f"https://video.example/source-{index}" for index in range(1, 4)]
+
+        for failed_index in (1, 2, 3):
+            with self.subTest(failed_index=failed_index):
+                call_index = 0
+
+                def preview(url):
+                    nonlocal call_index
+                    call_index += 1
+                    if call_index == failed_index:
+                        raise ValueError(
+                            "extractor failure at https://secret.example/?token=private-token"
+                        )
+                    source_index = urls.index(url) + 1
+                    return {
+                        "kind": "media",
+                        "title": f"Source {source_index}",
+                        "entries": [
+                            {
+                                "entry_id": f"{source_index}:item",
+                                "index": 1,
+                                "title": f"Item {source_index}",
+                                "url": f"https://media.example/{source_index}",
+                            }
+                        ],
+                        "total_entries": 1,
+                        "unavailable_entries": 0,
+                        "truncated": False,
+                        "preview_limit": 500,
+                    }
+
+                downloader = _make_downloader()
+                with patch.object(downloader, "_preview_url", side_effect=preview):
+                    result = downloader.preview_downloads(urls)
+
+                expected_inputs = [
+                    index for index in range(1, 4) if index != failed_index
+                ]
+                self.assertEqual(result["failed_input_indices"], [failed_index])
+                self.assertEqual(
+                    [entry["input_index"] for entry in result["entries"]],
+                    expected_inputs,
+                )
+                self.assertEqual(
+                    [entry["selection_index"] for entry in result["entries"]], [1, 2]
+                )
+                serialized = json.dumps(result)
+                self.assertNotIn("secret.example", serialized)
+                self.assertNotIn("private-token", serialized)
+                self.assertNotIn("extractor failure", serialized)
+
+    def test_preview_downloads_all_failed_sources_and_does_not_swallow_programmer_errors(
+        self,
+    ):
+        urls = ["https://video.example/a", "https://video.example/b"]
+        downloader = _make_downloader()
+        with patch.object(
+            downloader, "_preview_url", side_effect=ValueError("source unavailable")
+        ):
+            result = downloader.preview_downloads(urls)
+        self.assertEqual(result["entries"], [])
+        self.assertEqual(result["total_entries"], 0)
+        self.assertEqual(result["input_count"], 2)
+        self.assertEqual(result["failed_input_indices"], [1, 2])
+
+        with patch.object(downloader, "_preview_url", side_effect=TypeError("bug")):
+            with self.assertRaisesRegex(TypeError, "bug"):
+                downloader.preview_downloads(urls)
+
+    def test_preview_downloads_keeps_unavailable_and_failed_sources_separate_from_truncation(
+        self,
+    ):
+        def preview(title, entries, total_entries, unavailable=0, truncated=False):
+            return {
+                "kind": "playlist",
+                "title": title,
+                "entries": entries,
+                "total_entries": total_entries,
+                "unavailable_entries": unavailable,
+                "truncated": truncated,
+                "preview_limit": 500,
+            }
+
+        playlist_entries = [
+            {
+                "entry_id": f"playlist:{index}",
+                "index": index,
+                "title": f"Playlist item {index}",
+                "url": f"https://media.example/playlist-{index}",
+            }
+            for index in range(1, 5)
+        ]
+        final_entry = {
+            "entry_id": "media:final",
+            "index": 1,
+            "title": "Final source item",
+            "url": "https://media.example/final",
+        }
+        downloader = _make_downloader()
+        with patch.object(
+            downloader,
+            "_preview_url",
+            side_effect=[
+                preview("Playlist", playlist_entries, 5, unavailable=1),
+                ValueError("source unavailable"),
+                preview("Final", [final_entry], 1),
+            ],
+        ):
+            result = downloader.preview_downloads(
+                [
+                    "https://video.example/playlist",
+                    "https://video.example/unavailable-source",
+                    "https://video.example/final",
+                ]
+            )
+
+        self.assertEqual(len(result["entries"]), 5)
+        self.assertEqual(result["total_entries"], 6)
+        self.assertEqual(result["unavailable_entries"], 1)
+        self.assertEqual(result["failed_input_indices"], [2])
+        self.assertFalse(result["truncated"])
+
+    def test_preview_downloads_reports_only_real_source_or_batch_limit_truncation(self):
+        def preview(entries, total_entries, truncated=False):
+            return {
+                "kind": "playlist",
+                "title": "Bounded preview",
+                "entries": entries,
+                "total_entries": total_entries,
+                "unavailable_entries": 0,
+                "truncated": truncated,
+                "preview_limit": 500,
+            }
+
+        entries = [
+            {
+                "entry_id": f"item:{index}",
+                "index": index,
+                "title": f"Item {index}",
+                "url": f"https://media.example/item-{index}",
+            }
+            for index in range(1, 4)
+        ]
+        downloader = _make_downloader()
+        with (
+            patch("engine.downloader._DOWNLOAD_PREVIEW_TOTAL_LIMIT", 3),
+            patch.object(
+                downloader,
+                "_preview_url",
+                side_effect=[preview(entries, 3), preview(entries[:1], 1)],
+            ) as preview_call,
+        ):
+            total_limited = downloader.preview_downloads(
+                ["https://video.example/first", "https://video.example/second"]
+            )
+        self.assertTrue(total_limited["truncated"])
+        self.assertEqual(len(total_limited["entries"]), 3)
+        self.assertEqual(preview_call.call_count, 1)
+
+        with patch.object(
+            downloader,
+            "_preview_url",
+            return_value=preview(entries[:1], 5, truncated=True),
+        ):
+            source_limited = downloader.preview_downloads(
+                ["https://video.example/truncated-playlist"]
+            )
+        self.assertTrue(source_limited["truncated"])
+        self.assertEqual(source_limited["preview_limit"], 500)
+
+    def test_download_metadata_options_map_to_yt_dlp_and_reject_invalid_values(self):
+        options = DownloadOptions(
+            save_path=".",
+            write_subtitles=True,
+            embed_subtitles=True,
+            subtitle_languages=["en", "zh-Hant"],
+            embed_chapters=True,
+            embed_metadata=True,
+        )
+        ydl_options = Downloader(options)._build_ydl_opts(
+            "https://video.example/watch?id=1"
+        )
+        self.assertTrue(ydl_options["writesubtitles"])
+        self.assertTrue(ydl_options["writeautomaticsub"])
+        self.assertEqual(ydl_options["subtitleslangs"], ["en", "zh-Hant"])
+        self.assertEqual(
+            [processor["key"] for processor in ydl_options["postprocessors"]],
+            ["FFmpegEmbedSubtitle", "FFmpegMetadata"],
+        )
+
+        audio_options = Downloader(
+            DownloadOptions(
+                save_path=".",
+                mode="audio",
+                write_subtitles=True,
+                subtitle_languages=["en"],
+                embed_thumbnail=True,
+            )
+        )._build_ydl_opts("https://video.example/watch?id=1")
+        self.assertEqual(
+            [processor["key"] for processor in audio_options["postprocessors"]],
+            ["FFmpegExtractAudio", "EmbedThumbnail"],
+        )
+        self.assertTrue(audio_options["writethumbnail"])
+        self.assertTrue(audio_options["writesubtitles"])
+        self.assertEqual(audio_options["subtitleslangs"], ["en"])
+
+        invalid = DownloadOptions(
+            save_path=".", write_subtitles=True, subtitle_languages=["en/../../private"]
+        )
+        with self.assertRaises(ValueError):
+            Downloader(invalid)._build_ydl_opts("https://video.example/watch?id=1")
+        with self.assertRaises(ValueError):
+            Downloader(
+                DownloadOptions(save_path=".", write_subtitles=True)
+            )._build_ydl_opts("https://video.example/watch?id=1")
+        for invalid_options in (
+            DownloadOptions(
+                save_path=".",
+                mode="audio",
+                write_subtitles=True,
+                embed_subtitles=True,
+                subtitle_languages=["en"],
+            ),
+            DownloadOptions(
+                save_path=".",
+                video_fmt="avi",
+                write_subtitles=True,
+                embed_subtitles=True,
+                subtitle_languages=["en"],
+            ),
+            DownloadOptions(
+                save_path=".", mode="audio", audio_fmt="wav", embed_thumbnail=True
+            ),
+            DownloadOptions(
+                save_path=".",
+                write_subtitles=True,
+                subtitle_languages=[f"lang-{i}" for i in range(33)],
+            ),
+        ):
+            with self.assertRaises(ValueError):
+                Downloader(invalid_options)._build_ydl_opts(
+                    "https://video.example/watch?id=1"
+                )
+
+    def test_real_ytdlp_api_registers_metadata_postprocessors(self):
+        self.assertTrue(
+            SUBTITLE_EMBED_VIDEO_FORMATS.issubset(
+                set(FFmpegEmbedSubtitlePP.SUPPORTED_EXTS)
+            )
+        )
+        video_options = Downloader(
+            DownloadOptions(
+                save_path=".",
+                write_subtitles=True,
+                embed_subtitles=True,
+                subtitle_languages=["en"],
+                embed_chapters=True,
+                embed_metadata=True,
+            )
+        )._build_ydl_opts("https://video.example/watch?id=synthetic")
+        with yt_dlp.YoutubeDL(video_options) as ydl:
+            self.assertEqual(
+                [type(pp).__name__ for pp in ydl._pps["post_process"]],
+                ["FFmpegEmbedSubtitlePP", "FFmpegMetadataPP"],
+            )
+        audio_options = Downloader(
+            DownloadOptions(save_path=".", mode="audio", embed_thumbnail=True)
+        )._build_ydl_opts("https://video.example/watch?id=synthetic")
+        with yt_dlp.YoutubeDL(audio_options) as ydl:
+            self.assertEqual(
+                [type(pp).__name__ for pp in ydl._pps["post_process"]],
+                ["FFmpegExtractAudioPP", "EmbedThumbnailPP"],
+            )
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("imageio_ffmpeg"),
+        "isolated imageio-ffmpeg dependency is required for synthetic media validation",
+    )
+    def test_real_ytdlp_runs_synthetic_metadata_postprocessors(self):
+        imageio_ffmpeg = importlib.import_module("imageio_ffmpeg")
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+
+        def run_ffmpeg(*args):
+            # The binary and arguments are fixed by this synthetic test, never by a URL.
+
+            result = subprocess.run(  # noqa: S603
+                [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *args],
+                capture_output=True,
+                text=True,
+                timeout=45,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            media_path = os.path.join(temp_dir, "synthetic.mkv")
+            subtitle_path = os.path.join(temp_dir, "synthetic.srt")
+            run_ffmpeg(
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=64x64:r=10:d=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-t",
+                "1",
+                "-c:v",
+                "mpeg4",
+                "-c:a",
+                "pcm_s16le",
+                "-shortest",
+                media_path,
+            )
+            with open(subtitle_path, "w", encoding="utf-8", newline="\n") as subtitles:
+                subtitles.write("1\n00:00:00,000 --> 00:00:00,500\nSynthetic caption\n")
+            options = DownloadOptions(
+                save_path=temp_dir,
+                write_subtitles=True,
+                embed_subtitles=True,
+                subtitle_languages=["en"],
+                embed_chapters=True,
+                embed_metadata=True,
+            )
+            ydl_options = Downloader(options)._build_ydl_opts(
+                "https://video.example/watch?id=synthetic"
+            )
+            ydl_options["ffmpeg_location"] = ffmpeg
+            with yt_dlp.YoutubeDL(ydl_options) as ydl:
+                registered = [type(pp).__name__ for pp in ydl._pps["post_process"]]
+                self.assertEqual(
+                    registered,
+                    ["FFmpegEmbedSubtitlePP", "FFmpegMetadataPP"],
+                )
+                info = {
+                    "filepath": media_path,
+                    "ext": "mkv",
+                    "title": "Synthetic title",
+                    "uploader": "Synthetic creator",
+                    "webpage_url": "https://video.example/watch?id=synthetic",
+                    "duration": 1.0,
+                    "requested_subtitles": {
+                        "en": {
+                            "filepath": subtitle_path,
+                            "ext": "srt",
+                            "name": "English",
+                        }
+                    },
+                    "chapters": [
+                        {
+                            "start_time": 0.0,
+                            "end_time": 0.5,
+                            "title": "Synthetic chapter",
+                        }
+                    ],
+                }
+                ydl.run_all_pps("post_process", info)
+            probe = run_ffmpeg("-i", media_path, "-f", "ffmetadata", "-")
+            self.assertIn("Synthetic title", probe.stdout)
+            self.assertIn("Synthetic chapter", probe.stdout)
+            subtitles = run_ffmpeg("-i", media_path, "-map", "0:s", "-f", "srt", "-")
+            self.assertIn("Synthetic caption", subtitles.stdout)
+            self.assertGreater(os.path.getsize(media_path), 0)
+
+            audio_path = os.path.join(temp_dir, "synthetic.mp3")
+            cover_path = os.path.join(temp_dir, "synthetic.jpg")
+            run_ffmpeg(
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "libmp3lame",
+                "-q:a",
+                "5",
+                audio_path,
+            )
+            run_ffmpeg(
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=32x32:d=1",
+                "-frames:v",
+                "1",
+                cover_path,
+            )
+            audio_options = Downloader(
+                DownloadOptions(save_path=temp_dir, mode="audio", embed_thumbnail=True)
+            )._build_ydl_opts("https://video.example/watch?id=synthetic")
+            audio_options["ffmpeg_location"] = ffmpeg
+            with yt_dlp.YoutubeDL(audio_options) as ydl:
+                self.assertEqual(
+                    [type(pp).__name__ for pp in ydl._pps["post_process"]],
+                    ["FFmpegExtractAudioPP", "EmbedThumbnailPP"],
+                )
+                thumbnail_pp = ydl._pps["post_process"][-1]
+                info = {
+                    "filepath": audio_path,
+                    "ext": "mp3",
+                    "thumbnails": [{"filepath": cover_path, "width": 32, "height": 32}],
+                }
+                ydl.run_pp(thumbnail_pp, info)
+            from mutagen.id3 import ID3
+
+            self.assertEqual(len(ID3(audio_path).getall("APIC")), 1)
 
 
 class BatchSummaryTests(unittest.TestCase):

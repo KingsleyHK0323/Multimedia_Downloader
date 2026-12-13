@@ -1,6 +1,7 @@
 // OpenAI-Codex_app_ui: in-memory AI conversion preview contract checks.
+// OpenAI-Codex_Source_Code: invalid or empty inputs never satisfy confirmation.
 import assert from "node:assert/strict";
-import { QueuePreviewSession, queuePreviewInput } from "./queuePreview.ts";
+import { QueuePreviewSession, queuePreviewInput, queuePreviewMatchesInputs } from "./queuePreview.ts";
 
 function deferred() { let resolve, reject; const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; }); return { promise, resolve, reject }; }
 const tasks = [
@@ -17,6 +18,11 @@ const good = { jobs: [
   { task_id: "b", src: "server/b.mkv", dst: "server/b.mp4", existing: "unknown", batch_duplicate: false, source_matches: "no" },
   { task_id: "a", src: "server/a.mkv", dst: "server/a.mp4", existing: "exists", batch_duplicate: true, source_matches: "yes" },
 ] };
+assert.equal(queuePreviewMatchesInputs(null, good), false, "invalid preview inputs block confirmation");
+assert.equal(queuePreviewMatchesInputs([], { jobs: [] }), false, "an empty conversion preview cannot confirm a plan");
+assert.equal(queuePreviewMatchesInputs(inputs, good), true, "a complete matching preview enables confirmation");
+assert.equal(queuePreviewMatchesInputs(inputs, { jobs: [good.jobs[0]] }), false, "an incomplete preview blocks confirmation");
+assert.equal(queuePreviewMatchesInputs(inputs, null), false, "a missing preview blocks confirmation");
 for (const bad of [
   { jobs: [good.jobs[0]] },
   { jobs: [good.jobs[0], good.jobs[0]] },

@@ -1,6 +1,15 @@
 // OpenAI-Codex_app_ui: validate queue preview identities and discard stale responses.
 import type { AiTask, QueueConversionPreview, QueuePreviewTask } from "../api";
 
+// OpenAI-Codex_Source_Code: fail closed when reviewed conversion inputs are invalid or empty.
+export function queuePreviewMatchesInputs(
+  inputs: QueuePreviewTask[] | null,
+  preview: QueueConversionPreview | null,
+): boolean {
+  return inputs !== null && inputs.length > 0 && preview !== null &&
+    preview.jobs.length === inputs.length;
+}
+
 export function queuePreviewInput(tasks: AiTask[]): QueuePreviewTask[] | null {
   const result: QueuePreviewTask[] = [];
   const ids = new Set<string>();

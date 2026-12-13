@@ -12,6 +12,14 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 
+# OpenAI-Codex_Source_Code: mirror yt-dlp's supported media embedding targets.
+
+SUBTITLE_EMBED_VIDEO_FORMATS = frozenset({"mp4", "mov", "webm", "mkv"})
+THUMBNAIL_EMBED_AUDIO_FORMATS = frozenset({"mp3", "flac", "ogg", "m4a", "opus"})
+SUBTITLE_LANGUAGE_SELECTION_LIMIT = 32
+SUBTITLE_LANGUAGE_OPTION_LIMIT = 256
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  DownloadOptions — the settings for one download (or download batch)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -54,6 +62,14 @@ class DownloadOptions:
     bitrate: str = "192"
     # OpenAI-Codex_Fork_Source_Code: selected playlist entries download singly.
     noplaylist: bool = False
+    # OpenAI-Codex: media metadata choices selected from the reviewed preview.
+
+    write_subtitles: bool = False
+    embed_subtitles: bool = False
+    subtitle_languages: Optional[list[str]] = None
+    embed_chapters: bool = False
+    embed_thumbnail: bool = False
+    embed_metadata: bool = False
 
 
 # ─────────────────────────────────────────────────────────────────────────────

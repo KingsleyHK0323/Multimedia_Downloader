@@ -31,10 +31,17 @@ export type Formats = {
   browsers: string[];
   // OpenAI-Codex_Fork_Source_Code: encoder choices do not imply GPU availability.
   video_encoders: VideoEncoder[];
+  video_codecs: VideoCodec[];
+  video_codec_formats: Record<VideoCodec, string[]>;
   hardware_video_formats: string[];
+  conversion_resolutions: ConversionResolution[];
+  conversion_qualities: ConversionQuality[];
 };
 
 export type VideoEncoder = "software" | "h264_nvenc" | "h264_qsv" | "h264_amf" | "h264_videotoolbox";
+export type VideoCodec = "auto" | "h264" | "mpeg4" | "vp9";
+export type ConversionResolution = "source" | "2160p" | "1440p" | "1080p" | "720p" | "480p" | "360p";
+export type ConversionQuality = "source" | "high" | "balanced" | "compact";
 
 export type EngineEvent = (
   | { type: "log"; level: string; key: string; fmt?: Record<string, unknown> }
@@ -55,6 +62,12 @@ export type DownloadArgs = {
   bitrate?: string;
   /** Selected playlist entries must be downloaded as individual videos. */
   noplaylist?: boolean;
+  write_subtitles?: boolean;
+  embed_subtitles?: boolean;
+  subtitle_languages?: string[];
+  embed_chapters?: boolean;
+  embed_thumbnail?: boolean;
+  embed_metadata?: boolean;
 };
 
 export type PlaylistPreviewArgs = {
@@ -68,21 +81,60 @@ export type PlaylistPreviewArgs = {
   bitrate?: string;
 };
 
+// OpenAI-Codex_Source_Code: the metadata-only preview accepts bounded URL batches.
+export type DownloadPreviewArgs = Omit<PlaylistPreviewArgs, "url"> & { urls: string[] };
+
+export type Availability = "supported" | "unsupported" | "unknown";
+export type PreviewCapability = { status: Availability; languages?: string[] };
+export type PreviewFormat = {
+  format_id: string;
+  ext: string | null;
+  resolution: string | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  vcodec: string | null;
+  acodec: string | null;
+  filesize: number | null;
+};
+
 export type PlaylistPreviewEntry = {
   entry_id: string;
+  media_id?: string | null;
   index: number;
   url: string;
   title: string;
   duration_seconds: number | null;
+  input_index?: number;
+  selection_index?: number;
+  detail_status?: "complete" | "unknown";
+  extractor?: string | null;
+  uploader?: string | null;
+  upload_date?: string | null;
+  view_count?: number | null;
+  width?: number | null;
+  height?: number | null;
+  formats_status?: Availability;
+  formats?: PreviewFormat[];
+  capabilities?: {
+    subtitles: PreviewCapability;
+    chapters: PreviewCapability;
+    thumbnail: PreviewCapability;
+    metadata: PreviewCapability;
+  };
 };
 
 export type PlaylistPreview = {
+  kind?: "media" | "playlist" | "batch";
   title: string;
   entries: PlaylistPreviewEntry[];
   total_entries: number;
   unavailable_entries: number;
   truncated: boolean;
   preview_limit: number;
+  input_count?: number;
+  failed_input_indices?: number[];
+  ffmpeg_available?: boolean;
 };
 
 export type ConvertArgs = {
@@ -92,6 +144,9 @@ export type ConvertArgs = {
   conflict_policy?: "rename" | "skip" | "overwrite";
   overwrite_confirmed?: boolean;
   video_encoder?: VideoEncoder;
+  video_codec?: VideoCodec;
+  resolution?: ConversionResolution;
+  quality?: ConversionQuality;
 };
 
 export type DownloadResult = { results: Array<[string, boolean, string]>; summary: OperationSummary };
@@ -100,6 +155,7 @@ export type ConvertResult = { jobs: ConvertJob[]; summary: OperationSummary };
 export type ConversionPreview = { jobs: Array<{
   src: string; dst: string; existing: "exists" | "missing" | "unknown";
   batch_duplicate: boolean; source_matches: "yes" | "no" | "unknown";
+  source_index: number;
 }> };
 
 // ── AI assistant types (Phase 5) ─────────────────────────────────────────────
@@ -134,7 +190,7 @@ export type AiTask = AiDownloadTask | AiConvertTask;
 // OpenAI-Codex_Fork_Source_Code: preserve each queue task's explicit destination.
 export type QueuePreviewTask = AiConvertTask & { task_id: string };
 export type QueueConversionPreview = {
-  jobs: Array<ConversionPreview["jobs"][number] & { task_id: string }>;
+  jobs: Array<Omit<ConversionPreview["jobs"][number], "source_index"> & { task_id: string }>;
 };
 
 export type AiPlan = {
@@ -148,13 +204,22 @@ export type AiContext = { save_path: string; browser: string };
 export type QueueResultTask = { task_id: string; kind: string; label: string; status: string; error: string; dst_path?: string; download_url?: string };
 export type QueueResult = { tasks: QueueResultTask[]; summary: OperationSummary };
 export type StopResult = { stopping: boolean };
+export type DependencyDiagnostic = { available: boolean; version: string | null };
+export type EngineDiagnostics = {
+  app_version: string;
+  python_version: string;
+  yt_dlp: DependencyDiagnostic;
+  ffmpeg: DependencyDiagnostic;
+};
 export type OperationNotice = "uncertain" | "result_lost" | "not_started" | "result_unknown" | "response_error";
 
 export interface Api {
   getFormats(): Promise<Formats>;
+  getDiagnostics(): Promise<EngineDiagnostics>;
   getLocales(): Promise<Record<string, string>>;
   startDownload(args: DownloadArgs): Promise<DownloadResult>;
   previewPlaylist(args: PlaylistPreviewArgs): Promise<PlaylistPreview>;
+  previewDownloads(args: DownloadPreviewArgs): Promise<PlaylistPreview>;
   startConvert(args: ConvertArgs): Promise<ConvertResult>;
   previewConvert(args: ConvertArgs): Promise<ConversionPreview>;
   previewQueue(tasks: QueuePreviewTask[]): Promise<QueueConversionPreview>;
@@ -171,9 +236,11 @@ type DownloadRequest = DownloadArgs & { operation_id: string };
 type ConvertRequest = ConvertArgs & { operation_id: string };
 interface Transport extends ReservationTransport {
   getFormats(): Promise<Formats>;
+  getDiagnostics(): Promise<EngineDiagnostics>;
   getLocales(): Promise<Record<string, string>>;
   startDownload(args: DownloadRequest): Promise<DownloadResult>;
   previewPlaylist(args: PlaylistPreviewArgs): Promise<PlaylistPreview>;
+  previewDownloads(args: DownloadPreviewArgs): Promise<PlaylistPreview>;
   startConvert(args: ConvertRequest): Promise<ConvertResult>;
   previewConvert(args: ConvertArgs): Promise<ConversionPreview>;
   previewQueue(tasks: QueuePreviewTask[]): Promise<QueueConversionPreview>;
@@ -201,12 +268,14 @@ class TauriApi implements Transport {
     return invoke<T>(cmd, args);
   }
   getFormats() { return this.invoke<Formats>("get_formats"); }
+  getDiagnostics() { return this.invoke<EngineDiagnostics>("get_diagnostics"); }
   getLocales() { return this.invoke<Record<string, string>>("get_locales"); }
   prepare(command: OperationCommand) { return this.invoke<Reservation>("prepare_operation", { args: { command } }); }
   release(operationId: string) { return this.invoke<{ released: boolean }>("release_operation", { args: { operation_id: operationId } }); }
   status(operationId: string) { return this.invoke<OperationStatus>("operation_status", { args: { operation_id: operationId } }); }
   startDownload(args: DownloadRequest) { return this.invoke<DownloadResult>("start_download", { args }); }
   previewPlaylist(args: PlaylistPreviewArgs) { return this.invoke<PlaylistPreview>("preview_playlist", { args }); }
+  previewDownloads(args: DownloadPreviewArgs) { return this.invoke<PlaylistPreview>("preview_playlist", { args }); }
   startConvert(args: ConvertRequest) { return this.invoke<ConvertResult>("start_convert", { args }); }
   previewConvert(args: ConvertArgs) { return this.invoke<ConversionPreview>("preview_convert", { args }); }
   previewQueue(tasks: QueuePreviewTask[]) { return this.invoke<QueueConversionPreview>("preview_queue", { args: { tasks } }); }
@@ -298,12 +367,14 @@ class WebApi implements Transport {
   }
 
   getFormats() { return this.get<Formats>("/api/formats"); }
+  getDiagnostics() { return this.get<EngineDiagnostics>("/api/diagnostics"); }
   getLocales() { return this.get<Record<string, string>>("/api/locales"); }
   prepare(command: OperationCommand) { return this.post<Reservation>("/api/operations", { command }); }
   release(operationId: string) { return this.post<{ released: boolean }>("/api/operations/release", { operation_id: operationId }); }
   status(operationId: string) { return this.post<OperationStatus>("/api/operations/status", { operation_id: operationId }); }
   startDownload(args: DownloadRequest) { return this.post<DownloadResult>("/api/download", args); }
   previewPlaylist(args: PlaylistPreviewArgs) { return this.post<PlaylistPreview>("/api/preview_playlist", args); }
+  previewDownloads(args: DownloadPreviewArgs) { return this.post<PlaylistPreview>("/api/preview_playlist", args); }
   startConvert(args: ConvertRequest) { return this.post<ConvertResult>("/api/convert", args); }
   previewConvert(args: ConvertArgs) { return this.post<ConversionPreview>("/api/preview_convert", args); }
   previewQueue(tasks: QueuePreviewTask[]) { return this.post<QueueConversionPreview>("/api/preview_queue", { tasks }); }
@@ -330,7 +401,16 @@ const FORMATS: Formats = {
   browsers: ["none", "chrome", "firefox", "edge", "safari", "brave", "opera", "chromium"],
   // The browser mock cannot verify or perform hardware encoding.
   video_encoders: ["software"],
+  video_codecs: ["auto", "h264", "mpeg4", "vp9"],
+  video_codec_formats: {
+    auto: ["mp4", "mkv", "mov", "avi", "webm", "flv", "wmv", "ts", "m4v", "3gp"],
+    h264: ["mp4", "mkv", "mov", "avi", "flv", "ts", "m4v", "3gp"],
+    mpeg4: ["mp4", "mkv", "mov", "avi", "m4v", "3gp"],
+    vp9: ["webm", "mkv"],
+  },
   hardware_video_formats: [],
+  conversion_resolutions: ["source", "2160p", "1440p", "1080p", "720p", "480p", "360p"],
+  conversion_qualities: ["source", "high", "balanced", "compact"],
 };
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -392,6 +472,14 @@ class MockApi implements Transport {
   }
 
   getFormats() { return Promise.resolve(FORMATS); }
+  getDiagnostics() {
+    return Promise.resolve<EngineDiagnostics>({
+      app_version: "mock",
+      python_version: "unavailable",
+      yt_dlp: { available: false, version: null },
+      ffmpeg: { available: false, version: null },
+    });
+  }
   getLocales() {
     return Promise.resolve({ en: "English", zh_tw: "繁體中文", zh_cn: "简体中文" });
   }
@@ -428,6 +516,9 @@ class MockApi implements Transport {
 
   previewPlaylist(_args: PlaylistPreviewArgs): Promise<PlaylistPreview> {
     return Promise.reject(new Error("Playlist metadata preview is unavailable in the browser mock."));
+  }
+  previewDownloads(_args: DownloadPreviewArgs): Promise<PlaylistPreview> {
+    return Promise.reject(new Error("Download metadata preview is unavailable in the browser mock."));
   }
 
   async startConvert(args: ConvertRequest): Promise<ConvertResult> {
@@ -466,10 +557,10 @@ class MockApi implements Transport {
   previewConvert(args: ConvertArgs): Promise<ConversionPreview> {
     const separator = args.save_path.includes("\\") && !args.save_path.includes("/") ? "\\" : "/";
     const root = args.save_path;
-    const jobs = args.files.map((src) => {
+    const jobs = args.files.map((src, source_index) => {
       const name = src.split(/[\\/]/).pop() ?? src;
       const output = name.replace(/\.[^.]+$/, "") + "." + args.dst_fmt;
-      return { src, dst: root ? root + (/[\\/]$/.test(root) ? "" : separator) + output : output };
+      return { src, source_index, dst: root ? root + (/[\\/]$/.test(root) ? "" : separator) + output : output };
     });
     return Promise.resolve({ jobs: jobs.map((job) => ({
       ...job, existing: "unknown" as const, source_matches: "unknown" as const,
@@ -612,11 +703,13 @@ class CoordinatedApi implements Api {
     });
   }
   getFormats() { return this.transport.getFormats(); }
+  getDiagnostics() { return this.transport.getDiagnostics(); }
   getLocales() { return this.transport.getLocales(); }
   startDownload(args: DownloadArgs) {
     return this.operations.run("download", (operation_id) => this.transport.startDownload({ ...args, operation_id }));
   }
   previewPlaylist(args: PlaylistPreviewArgs) { return this.transport.previewPlaylist(args); }
+  previewDownloads(args: DownloadPreviewArgs) { return this.transport.previewDownloads(args); }
   startConvert(args: ConvertArgs) {
     return this.operations.run("convert", (operation_id) => this.transport.startConvert({ ...args, operation_id }));
   }
@@ -660,6 +753,34 @@ export async function selectOutputFolder(): Promise<string | null> {
   if (!isTauri) throw new Error("Native folder selection is only available in the desktop app.");
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<string | null>("select_output_folder");
+}
+
+// OpenAI-Codex: reuse the registered native multi-file picker for manual queues.
+export async function selectConvertFiles(): Promise<string[]> {
+  if (!isTauri) throw new Error("Native file selection is only available in the desktop app.");
+  const { invoke } = await import("@tauri-apps/api/core");
+  const result = await invoke<unknown>("select_convert_files");
+  if (!Array.isArray(result) || !result.every((path) => typeof path === "string")) {
+    throw new Error("The conversion file picker returned an invalid result.");
+  }
+  return result;
+}
+
+// OpenAI-Codex: keep folder batch scanning behind the native picker and sidecar.
+export async function selectConvertFolder(): Promise<string | null> {
+  if (!isTauri) throw new Error("Native folder selection is only available in the desktop app.");
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string | null>("select_convert_folder");
+}
+
+export async function scanConvertFolder(folder: string): Promise<string[]> {
+  if (!isTauri) throw new Error("Native folder scanning is only available in the desktop app.");
+  const { invoke } = await import("@tauri-apps/api/core");
+  const result = await invoke<{ files?: unknown }>("scan_convert_folder", { folder });
+  if (!Array.isArray(result?.files) || !result.files.every((path) => typeof path === "string")) {
+    throw new Error("The conversion folder scan returned an invalid result.");
+  }
+  return result.files;
 }
 
 /**
