@@ -432,3 +432,14 @@ test('release artifact staging selects only the product AppImage', () => {
   ];
   for (const [file, expected] of examples) assert.equal(posix.matchesGlob(file, pattern), expected, file);
 });
+
+
+test('workflow_dispatch skips Rust cache restore and save for manually selected sources', () => {
+  const workflow = readFileSync(new URL('../workflows/release-build.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const step = workflow.split('      - name: Cache Rust build\n')[1]?.split('\n      - name:')[0];
+  assert.ok(step);
+  const firstLine = step.split('\n')[0];
+  assert.ok(firstLine.trimStart().startsWith('if:'));
+  assert.ok(firstLine.includes("github.event_name != 'workflow_dispatch'"));
+  assert.doesNotMatch(step, /save-if:/);
+});

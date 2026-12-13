@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Verify exact source ref
+        id: verify-source
         env:
           ACTUAL_REF: ${{ github.ref }}
           WORKFLOW_SHA: ${{ job.workflow_sha }}
@@ -36,8 +37,14 @@ jobs:
           [[ "$ACTUAL_REF" == 'refs/heads/Source_Code' && "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] ||
             { echo '::error::Unexpected source ref or workflow revision.'; exit 1; }
           tip="$(gh api repos/KingsleyHK0323/Multimedia_Downloader/git/ref/heads/Source_Code --jq '.object.sha')"
-          [[ "$tip" == "$WORKFLOW_SHA" ]] || { echo '::error::Source_Code changed before token creation.'; exit 1; }
+          if [[ "$tip" == "$WORKFLOW_SHA" ]]; then
+            printf 'current=true\n' >> "$GITHUB_OUTPUT"
+          else
+            printf 'current=false\n' >> "$GITHUB_OUTPUT"
+            echo '::notice::Source_Code advanced after this run was queued; skipping the stale health report.'
+          fi
       - name: Create a repository-scoped App token
+        if: ${{ steps.verify-source.outputs.current == 'true' }}
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
@@ -46,6 +53,7 @@ jobs:
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
       - name: Verify and update the exact Source_Code ref
+        if: ${{ steps.verify-source.outputs.current == 'true' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}

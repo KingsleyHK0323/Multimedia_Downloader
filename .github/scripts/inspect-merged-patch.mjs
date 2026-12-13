@@ -139,12 +139,11 @@ export async function inspectMergedPatch({ github, context, workflowSha, anchorP
   const files = await getFiles(baseTree);
   const candidate = validatePatchCandidate({ source, versionPr, base: B, headCommit,
     signedCommit: signed.data, baseTree, headTree, files, changedFiles, phase: 'merged' });
-  // OpenAI-Codex: pin the currently verified release workflow and asset uploader.
-  // Compare only release-critical files; unrelated .github updates do not change the tagged build.
-  // These exact trusted release files verify staged artifacts and published asset digests.
+  // OpenAI-Codex_GitHub_REPO_Manager: check exact release-critical blob pins for new tags.
+  // Historical tags may proceed only to read-only verification of their published provenance.
   const trustedFiles = new Map([
     ['.github/workflows/release.yml', 'b31a78f3da97f115f204cdc1c41ac05de24de6d0'],
-    ['.github/workflows/release-build.yml', 'f37898edfe637f4b01a284d345b4198bf6763598'],
+    ['.github/workflows/release-build.yml', 'd03ae14b434d3c4c71165043a0f1e80d934902a5'],
     ['.github/scripts/upload-release-assets.mjs', 'dfc8465957eedc56448bc1fe71fc086acaad509c'],
     ['.github/scripts/verify-tag-protection.mjs', '12d61171e87bec08779e52648a77a7d7d5ac62ea'],
     ['.github/scripts/select-release-artifacts.mjs', 'c7fd3a52e296ef311e230a13d9a8d96039bad621'],
@@ -154,16 +153,21 @@ export async function inspectMergedPatch({ github, context, workflowSha, anchorP
     ['.github/scripts/verify-release-assets.mjs', '24f704391248e8fd2da01ad73b279fb3ad2e203f'],
     ['.github/scripts/release-commit-notes.mjs', '37a37e58593055947daab2c58f8e747455389960'],
   ]);
+  const releaseProvenanceMismatches = [];
   for (const [path, expected] of trustedFiles) {
     const sourceEntries = headTree.filter(entry => entry?.path === path);
     const currentEntries = currentTree.filter(entry => entry?.path === path);
     if (sourceEntries.length !== 1 || currentEntries.length !== 1 ||
         sourceEntries[0].type !== 'blob' || sourceEntries[0].mode !== '100644' ||
-        currentEntries[0].type !== 'blob' || currentEntries[0].mode !== '100644' ||
-        sourceEntries[0].sha !== expected || currentEntries[0].sha !== expected) {
-      throw new Error('A release provenance helper changed or differs from Source_Code: ' + path);
+        currentEntries[0].type !== 'blob' || currentEntries[0].mode !== '100644') {
+      throw new Error('A release provenance helper is missing or unsafe: ' + path);
+    }
+    if (sourceEntries[0].sha !== expected || currentEntries[0].sha !== expected) {
+      releaseProvenanceMismatches.push(path);
     }
   }
   await ref();
-  return { ...candidate, sourceCurrentlyAuthorized };
+  return { ...candidate, sourceCurrentlyAuthorized,
+    releaseProvenanceMatches: releaseProvenanceMismatches.length === 0,
+    releaseProvenanceMismatches };
 }

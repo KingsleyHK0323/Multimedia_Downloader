@@ -326,6 +326,10 @@ test('is opt-in and checks the exact source ref before requesting an App token',
   assert.match(workflow, /vars\.AUTOMATION_HEALTH_CAS == 'enabled'/);
   assert.match(workflow, /group: automation-service-reconcile\n      queue: max/);
   assert.ok(workflow.indexOf('Verify exact source ref') < workflow.indexOf('Create a repository-scoped App token'));
-  assert.match(workflow, /Source_Code changed before token creation/);
+  assert.ok(workflow.includes('id: verify-source'));
+  assert.ok(workflow.includes('current=false'));
+  assert.ok(workflow.includes('::notice::Source_Code advanced after this run was queued'));
+  assert.equal(workflow.split("steps.verify-source.outputs.current == 'true'").length - 1, 2);
+  assert.doesNotMatch(workflow, /Source_Code changed before token creation/);
   assert.doesNotMatch(workflow, /pulls\.merge|git\.deleteRef|repos\.deleteFile/);
 });
