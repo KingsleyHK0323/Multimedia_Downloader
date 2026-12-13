@@ -25,7 +25,8 @@
     catch { return null; }
   }
 
-  const latestFailure = $derived($logs.filter((line) => line.level === "err").at(-1) ?? null);
+  const errorLogs = $derived($logs.filter((line) => line.level === "err"));
+  const latestFailure = $derived(errorLogs[errorLogs.length - 1] ?? null);
   const latestGuidance = $derived(latestFailure ? diagnoseExecutionError(latestFailure.text) : null);
 
   onMount(() => {

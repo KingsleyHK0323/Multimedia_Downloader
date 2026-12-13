@@ -24,6 +24,8 @@ if (selected("ui")) {
   const convertCode = stripTypeScriptTypes(between(conversion, "  async function start() {", "  async function stop() {"), { mode: "strip" });
   const formatChangeCode = stripTypeScriptTypes(between(conversion, "  function handleOutputFormatChange(", "  function addTyped() {"), { mode: "strip" });
   const queueCode = stripTypeScriptTypes(between(ai, "  async function confirmAndRun() {", "  async function stopQueue() {"), { mode: "strip" });
+  ok(/queuePreviewMatchesInputs\(queuePreviewInputs, queuePreview\)/.test(ai), "invalid or empty conversion preview inputs fail closed");
+  ok(/!queuePreviewInputs \|\| queuePreviewInputs\.length === 0/.test(ai), "conversion preview request is disabled for null or empty inputs");
 
   function convertHarness(input) {
     const factory = new Function("input", [
@@ -129,7 +131,7 @@ if (selected("ui")) {
   function queueHarness(input) {
     const factory = new Function("input", [
       'let plan={tasks:input.tasks},$busy=false,$eventReady=true,planPathsValid=true;',
-      'let runTasks=plan.tasks,needsUrlInput={},urlDrafts={},recoveryEnabled=false,recoveredFromStorage=false,hasConvertTasks=true,canConfirmPlan=true;',
+      'let runTasks=plan.tasks,needsUrlInput={},urlDrafts={},recoveryEnabled=false,recoveredFromStorage=false,hasConvertTasks=true,canConfirmPlan=input.canConfirmPlan ?? true;',
       'let queueResultsUnreliable=false,phase="review",stopping=false,queueStarted=false,disposed=false,activeUnlisten;',
       'let taskStatus={},taskResults={},errorText="",confirms=0; const calls=[];',
       'const window={confirm(){confirms++;return input.accept;}},tr=(key)=>key,toast=()=>{},redactLog=String;',
@@ -160,6 +162,15 @@ if (selected("ui")) {
       equal(result.calls[0].confirmed, policy === "overwrite", "queue confirmation boolean");
     }
   }
+
+  const invalidQueuePlan = queueHarness({
+    tasks: [download, {kind:"convert",task_id:"invalid-convert",conflict_policy:"rename"}],
+    accept: true,
+    canConfirmPlan: false,
+  });
+  await invalidQueuePlan.run();
+  equal(invalidQueuePlan.result().calls.length, 0, "invalid conversion preview inputs block queue confirmation");
+  equal(invalidQueuePlan.result().confirms, 0, "invalid conversion preview inputs cannot reach overwrite confirmation");
 
   for (const [name, classBegin, classEnd, method] of [
     ["desktop", "class TauriApi", "class WebApi", "invoke"],

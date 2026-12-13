@@ -11,8 +11,13 @@ const convert = read("frontend/src/tabs/ConvertTab.svelte");
 const observer = read("tests/windows-msi/observe-download.ps1");
 
 assert.match(rust, /async fn select_output_folder[\s\S]*?blocking_pick_folder\(\)[\s\S]*?transpose\(\)/);
+assert.match(rust, /async fn select_convert_folder[\s\S]*?blocking_pick_folder\(\)[\s\S]*?transpose\(\)/);
+assert.match(rust, /async fn scan_convert_folder[\s\S]*?one_shot\(&app, "scan_convert_folder"/);
 assert.match(rust, /generate_handler!\[[\s\S]*?select_output_folder/);
+assert.match(rust, /generate_handler!\[[\s\S]*?select_convert_folder[\s\S]*?scan_convert_folder/);
 assert.match(api, /invoke<string \| null>\("select_output_folder"\)/);
+assert.match(api, /invoke<string \| null>\("select_convert_folder"\)/);
+assert.match(api, /invoke<\{ files\?: unknown \}>\("scan_convert_folder", \{ folder \}\)/);
 for (const [name, source, label] of [["download", download, "sec_save"], ["convert", convert, "cv_output"]]) {
   assert.match(source, /#if IS_TAURI[\s\S]*?readonly aria-label=\{tr\("\w+"\)\}/, `${name} has a read-only native path display`);
   assert.match(source, /onclick=\{chooseSaveFolder\} disabled=\{pickingSaveFolder \|\| (?:pickingFiles \|\| )?\$busy\}/, `${name} blocks reentry and busy operations`);
@@ -29,9 +34,13 @@ assert.match(download, /async function start\(\) \{\s*if \(pickingSaveFolder\) r
 assert.match(convert, /if \(!IS_TAURI \|\| pickingFiles \|\| pickingSaveFolder \|\| \$busy\) return;/);
 assert.match(convert, /if \(uploading \|\| pickingSaveFolder\) return;/);
 assert.match(convert, /if \(selection\.changed\) \{\s*savePath = selection\.path;\s*invalidatePreview\(\);/);
+assert.match(convert, /async function pickFolder\(\)[\s\S]*?await selectConvertFolder\(\)[\s\S]*?await scanConvertFolder\(folder\)/);
+assert.match(convert, /onclick=\{pickFolder\}/);
 assert.match(observer, /if \(\$saveIsReadOnly\) \{\s*Select-NativeOutputFolder/);
-assert.match(observer, /else \{\s*# Keep the pinned v4\.3\.25 MSI regression path[\s\S]*?Set-Input \$save/);
-assert.match(observer, /SendWait\('\^l'\)[\s\S]*?SendWait\('\^v'\)[\s\S]*?SendWait\('\{ENTER\}'\)/);
+assert.match(observer, /else \{\s*if \(\$VerifyFolderPickerCancellation\) \{\s*throw 'The folder-picker acceptance build must expose a read-only native output control\.'\s*\}\s*# Keep the pinned v4\.3\.25 MSI regression path for its editable Save Location field\.\s*Set-Input \$save \(\[IO\.Path\]::GetFullPath\(\$OutputDirectory\)\)/);
+assert.match(observer, /function Set-NativePickerTextEntry[\s\S]*?SendWait\('\^a'\)[\s\S]*?foreach \(\$character in \$ExpectedPath\.ToCharArray\(\)\)[\s\S]*?GetControlText\(\$EditHandle\)[\s\S]*?\$PathEntry\.matched = \$true/);
+assert.match(observer, /function Set-NativeFolderPickerPath[\s\S]*?Set-NativePickerTextEntry \$dialogHandle \$editHandle \$edit \$expectedFullPath \$pathEntry[\s\S]*?if \(-not \$pathEntry\.matched\) \{ throw/);
+assert.match(observer, /function Select-NativeOutputFolder[\s\S]*?Set-NativeFolderPickerPath \$dialogHandle \$Directory[\s\S]*?Invoke-NativePickerCommand \$current 1[\s\S]*?Wait-NativePickerClosed/);
 
 const selectionSource = read("frontend/src/lib/folderSelection.ts")
   .replace("export function resolveFolderSelection", "function resolveFolderSelection");

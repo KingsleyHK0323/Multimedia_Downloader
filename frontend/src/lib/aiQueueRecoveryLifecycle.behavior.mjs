@@ -64,7 +64,7 @@ selection.state().taskStatus.B = "pending";
 selection.resumePending();
 assert.deepEqual(selection.state().runSelectionIds, ["B"], "resume selects pending work only");
 assert.equal(selection.state().phase, "review");
-assert.match(source, /plan\.tasks\.filter\(\(task\) => runSelectionIds\.includes\(task\.task_id \?\? ""\)\)/,
-  "the derived execution list applies the selected task IDs");
+assert.match(source, /const selectedIds = phase === "review" \? runSelectionIds : null;[\s\S]*?currentPlan\.tasks\.filter\(\(task\) => selectedIds\.includes\(task\.task_id \?\? ""\)\)/,
+  "the derived execution list narrows and applies the selected task IDs");
 
 console.log("AI queue recovery lifecycle synthetic checks passed.");

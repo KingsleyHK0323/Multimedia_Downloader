@@ -27,15 +27,15 @@ export async function runPreviewStopChecks({ source: overrideSource, allowAbsent
   function harness(scrub, config = {}) {
     const body = [
       'let phase="review",plan={tasks:[{kind:"convert",task_id:"synthetic",src_path:"/synthetic",dst_path:"/synthetic"}]},runTasks=plan.tasks;',
-      'let hasConvertTasks=true,queuePreviewInputs=[{}],queuePreviewing=false,$busy=false,planPathsValid=true,queuePreviewKey="same",queuePreview=null,disposed=false;',
+      'let hasConvertTasks=true,queuePreviewInputs=Object.hasOwn(config,"queuePreviewInputs")?config.queuePreviewInputs:[{}],queuePreviewing=false,$busy=false,planPathsValid=true,queuePreviewKey="same",queuePreview=null,disposed=false,previewCalls=0;',
       'let stopping=false,queueStarted=true,$activeOperation="ai-queue",invalidations=0;const messages=[];',
       'const tr=(key)=>key;',
       'function toast(value,kind){messages.push({value,kind});if(config.toastFailure)throw Error("synthetic toast failure");}',
       'function invalidateQueuePreview(){invalidations++;queuePreview=null;queuePreviewing=false;}',
-      'const api={previewQueue:()=>{throw Error("must stay fake");},stop:async()=>{if(config.stopError)throw config.stopError;return config.stopResult??{stopping:true};}};',
+      'const api={previewQueue:()=>{previewCalls++;throw Error("must stay fake");},stop:async()=>{if(config.stopError)throw config.stopError;return config.stopResult??{stopping:true};}};',
       'const queuePreviewSession={request:async()=>config.previewResult??{kind:"error",error:config.previewError,generation:1},isCurrent:()=>true};',
       preview, stop,
-      'return {previewQueueConversions,stopQueue,state:()=>({phase,queuePreviewing,queuePreview,stopping,messages,invalidations})};',
+      'return {previewQueueConversions,stopQueue,state:()=>({phase,queuePreviewing,queuePreview,stopping,messages,invalidations,previewCalls})};',
     ].join("\n");
     return new Function("redactLog", "safeAiErrorText", "config", body)(scrub, safeAiErrorText, config);
   }
@@ -80,6 +80,10 @@ export async function runPreviewStopChecks({ source: overrideSource, allowAbsent
   await h.previewQueueConversions();
   equal(h.state().messages, [{ value: "preview_failed", kind: "err" }], "invalid preview toast");
   equal(h.state().queuePreviewing, false, "invalid preview flag");
+  h = harness(redactLog, { queuePreviewInputs: null });
+  await h.previewQueueConversions();
+  equal(h.state().previewCalls, 0, "null preview inputs fail closed before requesting a preview");
+  equal(h.state().queuePreviewing, false, "null preview inputs do not leave loading active");
   for (const [stopping, wantFlag, wantToast] of [[true, true, "stop_requested"], [false, false, "stop_not_active"]]) {
     h = harness(redactLog, { stopResult: { stopping } });
     await h.stopQueue();

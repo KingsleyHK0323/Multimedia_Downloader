@@ -10,7 +10,7 @@
   import { operationOutcome, reconcileTaskStatuses, redactLog, isAbsoluteNativePath } from "../lib/operation";
   import { safeAiErrorText } from "../lib/operation"; // OpenAI-Codex_app_ui
   import { keyStorageView, loadAndClearLegacyKey } from "../lib/keyStorage";
-  import { QueuePreviewSession, queuePreviewInput } from "../lib/queuePreview";
+  import { QueuePreviewSession, queuePreviewInput, queuePreviewMatchesInputs } from "../lib/queuePreview";
   import { isValidQueueResult } from "../lib/queueResult";
   import { diagnoseExecutionError } from "../lib/executionDiagnostics";
   import {
@@ -80,13 +80,18 @@
     task.kind === "download" ? isAbsoluteNativePath(task.options.save_path) &&
       (!task.options.cookie_file || isAbsoluteNativePath(task.options.cookie_file)) :
       isAbsoluteNativePath(task.src_path) && isAbsoluteNativePath(task.dst_path)));
-  const runTasks = $derived(plan ? (phase === "review" && runSelectionIds
-    ? plan.tasks.filter((task) => runSelectionIds.includes(task.task_id ?? ""))
-    : plan.tasks) : []);
+  const runTasks = $derived.by(() => {
+    const currentPlan = plan;
+    if (!currentPlan) return [];
+    const selectedIds = phase === "review" ? runSelectionIds : null;
+    return selectedIds
+      ? currentPlan.tasks.filter((task) => selectedIds.includes(task.task_id ?? ""))
+      : currentPlan.tasks;
+  });
   const displayTasks = $derived(plan ? (phase === "review" && runSelectionIds ? runTasks : plan.tasks) : []);
   const hasConvertTasks = $derived(runTasks.some((task) => task.kind === "convert"));
   const queuePreviewInputs = $derived(queuePreviewInput(runTasks));
-  const canConfirmPlan = $derived(!hasConvertTasks || Boolean(queuePreview && queuePreview.jobs.length === queuePreviewInputs.length));
+  const canConfirmPlan = $derived(!hasConvertTasks || queuePreviewMatchesInputs(queuePreviewInputs, queuePreview));
   const queuePreviewKey = $derived(JSON.stringify(runTasks.map((task) => task.kind === "convert"
     ? { kind: task.kind, task_id: task.task_id, src_path: task.src_path, dst_path: task.dst_path,
       conflict_policy: task.conflict_policy, label: task.label }
@@ -271,7 +276,8 @@
       return;
     }
     const tasks: AiTask[] = sources.map((src, index) => {
-      const baseName = src.replace(/\\/g, "/").split("/").at(-1) ?? `source-${index + 1}`;
+      const sourceSegments = src.replace(/\\/g, "/").split("/");
+      const baseName = sourceSegments[sourceSegments.length - 1] ?? `source-${index + 1}`;
       const sourceStem = baseName.includes(".") ? baseName.slice(0, baseName.lastIndexOf(".")) : baseName;
       const outputName = sources.length === 1 ? name : `${sourceStem}.${outputExt}`;
       return {
@@ -366,7 +372,7 @@
   }
 
   async function previewQueueConversions() {
-    if (phase !== "review" || !plan || !hasConvertTasks || !queuePreviewInputs || queuePreviewing || $busy || !planPathsValid) return;
+    if (phase !== "review" || !plan || !hasConvertTasks || !queuePreviewInputs || queuePreviewInputs.length === 0 || queuePreviewing || $busy || !planPathsValid) return;
     invalidateQueuePreview();
     queuePreviewing = true;
     const key = queuePreviewKey;
@@ -764,7 +770,7 @@
         {#if hasConvertTasks}
           {#if !queuePreviewInputs}<p role="alert" class="text-xs text-red-600 dark:text-red-400">{tr("preview_failed")}</p>{/if}
           <button type="button" class="min-h-11 rounded-xl border border-zinc-300 px-4 text-xs disabled:opacity-50 dark:border-zinc-700"
-                  onclick={previewQueueConversions} disabled={queuePreviewing || $busy || !planPathsValid || queuePreviewInputs.length === 0}>{tr("preview_button")}</button>
+                  onclick={previewQueueConversions} disabled={queuePreviewing || $busy || !planPathsValid || !queuePreviewInputs || queuePreviewInputs.length === 0}>{tr("preview_button")}</button>
           {#if queuePreview}<p role="status" class="text-xs text-zinc-600 dark:text-zinc-400">{tr("ai_preview_snapshot_hint")}</p>{/if}
         {/if}
         <!-- Safety gate (D4): nothing has run yet; execution needs this click. -->
