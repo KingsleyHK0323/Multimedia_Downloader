@@ -251,6 +251,8 @@
   "playlist_preview_clear": "清除预览",
   "playlist_preview_selected_count": "已选 {selected} 项 · 显示 {shown}/{total} 项",
   "playlist_preview_unavailable": "有 {count} 个播放列表项目无法列出。",
+  "playlist_preview_failed_sources": "第 {indices} 个来源无法预览。只可下载已列出并选中的项目。",
+  "playlist_preview_all_sources_failed": "没有来源能成功预览。成功完成新预览前无法下载。",
   "playlist_preview_truncated": "目前只显示前 {limit} 项。直接下载播放列表仍会包含全部项目。",
   "playlist_preview_no_items": "未找到可下载的项目。",
   "download_import_url_list": "导入 URL 列表（.txt）",

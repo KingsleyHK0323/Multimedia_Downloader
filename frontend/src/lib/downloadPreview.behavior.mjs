@@ -95,12 +95,15 @@ assert.ok(/type="number"[^>]*playlistRangeStart/.test(component), "selection ran
 assert.ok(/previewDownloads\(/.test(component), "the UI previews multiple input URLs");
 assert.ok(/shiftKey/.test(component), "shift selection extends the current range");
 assert.ok(/previewRequiresRefresh/.test(component), "changing preview inputs cannot fall back to the full URL list silently");
+assert.ok(/failed_input_indices\?: number\[\]/.test(readFileSync(fileURLToPath(new URL("../api.ts", import.meta.url)), "utf8")), "preview response types expose failed source indices");
 assert.ok(/mode, videoFmt, audioFmt, quality/.test(component), "format and mode changes invalidate the reviewed preview");
 assert.ok(/if \(previewNeedsRefresh\) return/.test(component), "a changed preview blocks starting until refreshed or cleared");
 assert.ok(/playlistSelectedEntryIds = rangeIds/.test(component), "applying a range replaces the initial all-selected set");
 assert.ok(/role="alert" aria-live="polite"[^>]*>\{playlistRangeError\}/.test(component), "invalid ranges use an announced error message");
 const previewHandler = component.match(/async function previewPlaylist\(\) \{[\s\S]*?\r?\n  \}/)?.[0] ?? "";
 assert.ok(/previewRequiresRefresh = true/.test(previewHandler), "preview attempts lock full-list fallback until success or explicit clear");
+assert.ok(/failed_input_indices\?\.length/.test(component), "partial and all-source preview failures are rendered explicitly");
+assert.ok(/playlist_preview_failed_sources/.test(component), "failed source indices are shown without URL or exception details");
 assert.ok(/detail\.kind !== "media"/.test(component), "inspection rejects a non-single media result");
 assert.ok(/entry\.media_id.*inspected\.media_id/.test(component), "inspection confirms media identity before merging");
 assert.ok(/entry\.extractor.*inspected\.extractor/.test(component), "inspection rejects a conflicting extractor identity");
@@ -165,6 +168,34 @@ function previewHarness(previewDownloads) {
   assert.equal(context.previewRequiresRefresh, false, "only a successful fresh preview unlocks the selected inputs");
   assert.equal(context.playlistPreview, fresh);
   assert.equal(context.loadedPlaylistPreviewKey, "preview-key");
+}
+{
+  const partial = {
+    kind: "batch", entries: [{ entry_id: "only-success", input_index: 2, selection_index: 1 }],
+    failed_input_indices: [1], input_count: 2,
+  };
+  const context = previewHarness(async () => partial);
+  await context.preview();
+  assert.equal(context.playlistPreview, partial, "a partial preview remains active instead of falling back to all inputs");
+  assert.deepEqual(Array.from(context.playlistSelectedEntryIds), ["only-success"], "only successfully previewed entries are selected");
+  assert.deepEqual(Array.from(context.playlistPreview.failed_input_indices), [1]);
+}
+{
+  const allFailed = { kind: "batch", entries: [], failed_input_indices: [1, 2], input_count: 2 };
+  const context = previewHarness(async () => allFailed);
+  await context.preview();
+  assert.equal(context.playlistPreview, allFailed, "an all-failed result stays active and prevents full-list fallback");
+  assert.equal(context.loadedPlaylistPreviewKey, "preview-key");
+  assert.equal(context.playlistSelectedEntryIds.length, 0, "no entries are selectable after all sources fail");
+  context.activePlaylistPreview = allFailed;
+  context.selectedPlaylistEntries = [];
+  context.previewNeedsRefresh = false;
+  context.pickingSaveFolder = false;
+  let started = false;
+  context.api = { startDownload: () => { started = true; } };
+  runInContext(`${stripTypeScriptTypes(startSource)}\nthis.start = start;`, context);
+  await context.start();
+  assert.equal(started, false, "an all-failed preview blocks the whole input batch");
 }
 {
   const pending = deferred();

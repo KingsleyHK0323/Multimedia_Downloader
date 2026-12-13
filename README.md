@@ -63,6 +63,8 @@ built with [Tauri](https://tauri.app), and as a deployable web app.
   item is inspected. The preview lists up to 256 common subtitle languages and
   limits each download to 32 selected languages. Only compatible video and
   audio containers offer subtitle or cover embedding.
+  Sources that fail metadata preview are reported by input number and excluded;
+  only successfully previewed, selected entries can be downloaded.
   Changing download settings requires a fresh preview or an explicit preview
   clear before downloading.
   <!-- OpenAI-Codex_Source_Code -->

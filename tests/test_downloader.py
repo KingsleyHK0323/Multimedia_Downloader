@@ -429,7 +429,10 @@ class DownloadPreviewTests(unittest.TestCase):
         with patch.object(downloader, "_preview_url") as preview:
             with self.assertRaises(ValueError):
                 downloader.preview_downloads(
-                    ["https://user:password@video.example/watch"]
+                    [
+                        "https://video.example/valid",
+                        "https://user:password@video.example/watch",
+                    ]
                 )
         preview.assert_not_called()
 
@@ -439,6 +442,72 @@ class DownloadPreviewTests(unittest.TestCase):
                     [f"https://video.example/{index}" for index in range(21)]
                 )
         preview.assert_not_called()
+
+    def test_preview_downloads_reports_failed_sources_and_keeps_success_indices(self):
+        urls = [f"https://video.example/source-{index}" for index in range(1, 4)]
+
+        for failed_index in (1, 2, 3):
+            with self.subTest(failed_index=failed_index):
+                call_index = 0
+
+                def preview(url):
+                    nonlocal call_index
+                    call_index += 1
+                    if call_index == failed_index:
+                        raise ValueError(
+                            "extractor failure at https://secret.example/?token=private-token"
+                        )
+                    source_index = urls.index(url) + 1
+                    return {
+                        "kind": "media",
+                        "title": f"Source {source_index}",
+                        "entries": [
+                            {
+                                "entry_id": f"{source_index}:item",
+                                "index": 1,
+                                "title": f"Item {source_index}",
+                                "url": f"https://media.example/{source_index}",
+                            }
+                        ],
+                        "total_entries": 1,
+                        "unavailable_entries": 0,
+                        "truncated": False,
+                        "preview_limit": 500,
+                    }
+
+                downloader = _make_downloader()
+                with patch.object(downloader, "_preview_url", side_effect=preview):
+                    result = downloader.preview_downloads(urls)
+
+                expected_inputs = [index for index in range(1, 4) if index != failed_index]
+                self.assertEqual(result["failed_input_indices"], [failed_index])
+                self.assertEqual(
+                    [entry["input_index"] for entry in result["entries"]],
+                    expected_inputs,
+                )
+                self.assertEqual(
+                    [entry["selection_index"] for entry in result["entries"]], [1, 2]
+                )
+                serialized = json.dumps(result)
+                self.assertNotIn("secret.example", serialized)
+                self.assertNotIn("private-token", serialized)
+                self.assertNotIn("extractor failure", serialized)
+
+    def test_preview_downloads_all_failed_sources_and_does_not_swallow_programmer_errors(self):
+        urls = ["https://video.example/a", "https://video.example/b"]
+        downloader = _make_downloader()
+        with patch.object(
+            downloader, "_preview_url", side_effect=ValueError("source unavailable")
+        ):
+            result = downloader.preview_downloads(urls)
+        self.assertEqual(result["entries"], [])
+        self.assertEqual(result["total_entries"], 0)
+        self.assertEqual(result["input_count"], 2)
+        self.assertEqual(result["failed_input_indices"], [1, 2])
+
+        with patch.object(downloader, "_preview_url", side_effect=TypeError("bug")):
+            with self.assertRaisesRegex(TypeError, "bug"):
+                downloader.preview_downloads(urls)
 
     def test_download_metadata_options_map_to_yt_dlp_and_reject_invalid_values(self):
         options = DownloadOptions(

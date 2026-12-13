@@ -560,11 +560,18 @@
       {#if activePlaylistPreview.unavailable_entries > 0}
         <p class="mb-2 text-xs text-amber-700 dark:text-amber-400">{tr("playlist_preview_unavailable", { count: activePlaylistPreview.unavailable_entries })}</p>
       {/if}
+      {#if activePlaylistPreview.failed_input_indices?.length}
+        <p role="alert" aria-live="polite" class="mb-2 text-xs text-amber-700 dark:text-amber-400">
+          {tr("playlist_preview_failed_sources", { indices: activePlaylistPreview.failed_input_indices.join(", ") })}
+        </p>
+      {/if}
       {#if activePlaylistPreview.truncated}
         <p class="mb-2 text-xs text-amber-700 dark:text-amber-400">{tr("playlist_preview_truncated", { limit: activePlaylistPreview.preview_limit })}</p>
       {/if}
       {#if activePlaylistPreview.entries.length === 0}
-        <p class="text-sm text-zinc-500 dark:text-zinc-400">{tr("playlist_preview_no_items")}</p>
+        <p class="text-sm text-zinc-500 dark:text-zinc-400">
+          {activePlaylistPreview.failed_input_indices?.length ? tr("playlist_preview_all_sources_failed") : tr("playlist_preview_no_items")}
+        </p>
       {:else}
         <ul class="max-h-96 divide-y divide-zinc-200 overflow-y-auto rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
           {#each activePlaylistPreview.entries as entry (entry.entry_id)}

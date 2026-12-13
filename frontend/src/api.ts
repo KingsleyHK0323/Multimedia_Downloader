@@ -133,6 +133,7 @@ export type PlaylistPreview = {
   truncated: boolean;
   preview_limit: number;
   input_count?: number;
+  failed_input_indices?: number[];
   ffmpeg_available?: boolean;
 };
 

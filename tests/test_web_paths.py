@@ -1414,6 +1414,29 @@ class EndpointTests(unittest.TestCase):
         )
         self.assertEqual(rejected.status_code, 400)
 
+    def test_preview_rejects_invalid_batch_options_before_dispatch(self):
+        invalid_options = (
+            {"mode": "unknown"},
+            {"video_fmt": "../outside"},
+            {"audio_fmt": "../outside"},
+            {"quality": "unknown"},
+        )
+        with patch.object(web_app, "_dispatch") as dispatch:
+            for options in invalid_options:
+                with self.subTest(options=options):
+                    response = self.client.post(
+                        "/api/preview_playlist",
+                        json={
+                            "urls": [
+                                "https://video.example/a",
+                                "https://video.example/b",
+                            ],
+                            **options,
+                        },
+                    )
+                    self.assertEqual(response.status_code, 400)
+            dispatch.assert_not_called()
+
     def test_download_rejects_outside_cookie_file_and_invalid_bitrate(self):
         for fields in ({"cookie_file": "../outside.txt"}, {"bitrate": "1.5"}):
             with self.subTest(fields=fields):

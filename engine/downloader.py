@@ -205,12 +205,18 @@ class Downloader:
         declared_total = 0
         truncated = False
         source_titles = []
+        failed_input_indices = []
         for input_index, target in enumerate(targets, start=1):
             remaining = _DOWNLOAD_PREVIEW_TOTAL_LIMIT - len(entries)
             if remaining <= 0:
                 truncated = True
                 break
-            result = self._preview_url(target)
+            try:
+                result = self._preview_url(target)
+            except ValueError:
+                # OpenAI-Codex_Source_Code: isolate expected per-source preview failures.
+                failed_input_indices.append(input_index)
+                continue
             source_titles.append(result["title"])
             declared_total += result["total_entries"]
             unavailable += result["unavailable_entries"]
@@ -238,6 +244,7 @@ class Downloader:
             "truncated": truncated,
             "preview_limit": _DOWNLOAD_PREVIEW_TOTAL_LIMIT,
             "input_count": len(targets),
+            "failed_input_indices": failed_input_indices,
         }
 
     @staticmethod

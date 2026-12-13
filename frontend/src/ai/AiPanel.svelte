@@ -638,7 +638,7 @@
         <p class="text-xs text-zinc-600 dark:text-zinc-400">{tr("ai_local_queue_hint")}</p>
         <label class="block">
           <span class="mb-1 block text-xs">{tr("ai_local_source_path")}</span>
-          <textarea rows="3" class={inputCls + " resize-y"} bind:value={localConvertSource} autocomplete="off" placeholder={tr(IS_WEB ? "ai_web_input_placeholder" : "local_output_placeholder")} />
+          <textarea rows="3" class={inputCls + " resize-y"} bind:value={localConvertSource} autocomplete="off" placeholder={tr(IS_WEB ? "ai_web_input_placeholder" : "local_output_placeholder")}></textarea>
         </label>
         {#if IS_TAURI}<button type="button" class="min-h-10 rounded-lg border border-zinc-300 px-3 text-xs underline dark:border-zinc-700"
           onclick={pickLocalSources} disabled={localPickerBusy || $busy}>{tr("ai_local_pick_sources")}</button>{/if}

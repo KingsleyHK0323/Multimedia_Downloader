@@ -251,6 +251,8 @@
   "playlist_preview_clear": "Clear preview",
   "playlist_preview_selected_count": "{selected} selected · {shown} shown of {total}",
   "playlist_preview_unavailable": "{count} playlist entries could not be listed.",
+  "playlist_preview_failed_sources": "Source input(s) {indices} could not be previewed. Only listed, selected entries can be downloaded.",
+  "playlist_preview_all_sources_failed": "No source could be previewed. Download is blocked until a new preview succeeds.",
   "playlist_preview_truncated": "Only the first {limit} entries are shown. A direct playlist download still includes all entries.",
   "playlist_preview_no_items": "No downloadable entries were found.",
   "download_import_url_list": "Import URL list (.txt)",
