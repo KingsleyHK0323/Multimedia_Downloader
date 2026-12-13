@@ -1,5 +1,15 @@
 # Change Log
 
+## 2026-12-13
+
+- Refined the expanded desktop sample with a full-width amber simulation notice, centered zinc tab pill, and single-column 72rem workspace; kept output settings, activity, and conversion preview in the app's form order. (OpenAI-Codex)
+- Clarified in all 18 locales that fictional, tab-local values apply only to the sample workspace; removed the manual’s stale empty-activity prompt and the duplicate cookie-file helper. (OpenAI-Codex)
+- Reworked the fictional sample workspace to use a zinc-gray desktop-app surface, indigo selected tabs, the application control order, and a shared-state expanded view with keyboard containment and Escape return.
+- Added preview and selection for built-in sample playlist items, confirmed batch-conversion review, and matching in-page activity records; all tasks remain simulated and page-local.
+- Completed narrow-screen wrapping, tab overflow, comparison connector, task-count, and localized interface refinements; added restrained task progress motion with reduced-motion overrides.
+- Corrected layered Escape handling, light and system-light secondary control contrast, and the expanded mobile AI shortcut; kept the compact subtitle screen-reader accessible.
+- Added the new UI/runtime license attributions and refreshed the redesign documentation. (OpenAI-Codex)
+
 ## 2026-12-12
 
 - Added English, Traditional Chinese, and Simplified Chinese terms, privacy, cookies, disclaimer, copyright, and accessibility sections with direct footer links; updated the footer copyright year to 2026.

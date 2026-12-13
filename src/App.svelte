@@ -1,441 +1,767 @@
-<!-- OpenAI-Codex: clarified the project-guide role and added release and manual links. -->
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  // OpenAI-Codex: fictional browser-only workflow simulator for the Website redesign.
+  import { onDestroy } from "svelte";
+  import { Dialog, Tabs } from "bits-ui";
+  import {
+    Activity, ArrowUpRight, BookOpen, Check, Clapperboard, Download, FileHeadphone, FileVideoCamera,
+    FolderOpen, Languages, Moon, Monitor, AudioLines, Play, RefreshCw, RotateCcw, ScrollText,
+    Maximize2, Minimize2, Settings2, Sparkles, Square, Sun, Trash, X,
+  } from "@lucide/svelte";
+  import { isRtl, localeNames, locales, messages, type Locale } from "./messages";
+  import { messageExtras } from "./messages-extra";
+  import { extendedMessages } from "./messages-extended";
+  import { policyCopy } from "./policies";
 
-  type Locale = 'en' | 'zh-TW' | 'zh-CN';
-  type Mode = 'download' | 'convert' | 'assistant';
-  type Job = { name: string; detail: string; status: 'ready' | 'running' | 'complete'; progress: number };
+  type TabId = "video" | "audio" | "convert" | "activity";
+  type ThemeMode = "system" | "light" | "dark";
+  type JobStatus = "queued" | "running" | "complete" | "stopped" | "failed";
+  type Job = {
+    id: number;
+    label: string;
+    detail: string;
+    output: string;
+    status: JobStatus;
+    progress: number;
+  };
+  type LogEntry = { id: number; text: string; status: JobStatus | "note" };
 
-  const copy = {
-    en: {
-      pageTitle: 'Multimedia Downloader — official project guide', homeLabel: 'Multimedia Downloader home', navigationLabel: 'Main navigation', projectIndexLabel: 'Project index', skipToContent: 'Skip to main content',
-      navProject: 'Project', navWorkflows: 'Workflows', navAbout: 'About', navResources: 'Resources', tryDemo: 'Try the demo', tryFlow: 'Try this flow',
-      title: 'A field guide to\nMultimedia Downloader.', intro: 'Learn what the source-available app can do, then explore its workflows in a browser-only simulation before installing it.',
-      demoLabel: 'Interactive app preview', bannerAlt: 'Official Multimedia Downloader banner with the app icon, project name, and interface preview.', simulated: 'SIMULATION · LOCAL ONLY', fieldGuide: 'FIELD GUIDE', mediaTools: 'MEDIA TOOLS', sourceAvailable: 'Source available', inBrowser: 'IN THE BROWSER', localSimulation: 'LOCAL SIMULATION',
-      tabDownload: 'Download', tabConvert: 'Convert', tabAssistant: 'AI assistant', urlLabel: 'Media URL', urlPlaceholder: 'Paste a video or audio link', formatLabel: 'Output format', startDownload: 'Run sample download', startConvert: 'Run sample conversion', askAssistant: 'Draft a plan',
-      queueTitle: 'Activity', queueEmpty: 'Your next example will appear here.', sampleTitle: 'Example item', sampleDetail: 'Sample media · 1080p', ready: 'Ready to preview', running: 'Simulating task…', complete: 'Example complete', output: 'Example output',
-      expand: 'Open full view', close: 'Close full view', demoNotice: 'This is a browser-only simulation. It does not contact media sites, download files, or convert media.',
-      workflowTitle: 'Three workflows, one queue.', workflowIntro: 'Explore the shape of the real app: provide an input, choose an output, and review the result. Here, every value is fictional.',
-      downloadTitle: 'Bring a media link', downloadBody: 'The real app uses yt-dlp to retrieve supported video and audio sources, with options for quality, subtitles, and cookies where needed.',
-      convertTitle: 'Change the format', convertBody: 'Choose a source file and an output format. The real app uses ffmpeg for audio extraction and media conversion.',
-      assistantTitle: 'Review before running', assistantBody: 'Describe a batch task and the assistant drafts a queue. In the real app, nothing runs until you confirm the plan.',
-      assistantPlaceholder: 'e.g. Convert these clips to MP4', planReady: 'Draft plan', confirm: 'Confirm sample plan', cancel: 'Clear plan', confirmation: 'Plan confirmed. A fictional example was added to Activity.',
-      sourceFile: 'Example source file', selectExample: 'Select a sample file', formatMp4: 'MP4 video', formatMp3: 'MP3 audio', formatWav: 'WAV audio', formatFlac: 'FLAC audio', formatWebm: 'WebM video',
-      aboutTitle: 'A cross-platform downloader and converter.', aboutBody: 'Multimedia Downloader combines yt-dlp and ffmpeg in a source-available app for Windows, macOS, Linux, and web. The project also includes an optional AI assistant for planning batch work.',
-      facts: ['Video and audio downloads', 'Format conversion and audio extraction', 'Batch queue with per-item progress', 'English, 繁體中文, 简体中文'],
-      stepsTitle: 'A simple path through the app.', steps: [{ title: 'Add an input', body: 'Paste a supported media URL or choose a local file.' }, { title: 'Set the output', body: 'Pick a format and the options relevant to your task.' }, { title: 'Review the queue', body: 'Check the example items and progress before they finish.' }],
-      sourceTitle: 'Get the real app and its guide.', sourceBody: 'This site explains the project and simulates its workflows with fictional examples. It does not contact media sites, download files, or convert media. Visit Releases for the app and the user manual for setup.', sourceCta: 'View source', releaseCta: 'View releases', manualCta: 'Read the user manual', apiCta: 'API reference', communityCta: 'Join the Discord community', language: 'Language', footer: '© 2026 Kingsley · Official project guide.', source: 'Project source', community: 'Discord community', contentLicense: 'Content: CC BY-NC-SA 4.0', codeLicense: 'Code: PolyForm Noncommercial 1.0.0',
-      urlType: 'URL', videoSource: 'VIDEO SOURCE', resolution: '1080p · MP4', recording: 'FIELD RECORDING', stereo: '48 kHz · Stereo', proposedQueue: 'PROPOSED QUEUE', reviewRequired: 'REVIEW REQUIRED', sampleClipA: 'Sample clip A', sampleClipB: 'Sample clip B', nothingRuns: 'Nothing runs until confirmed.', confirmPlan: 'Confirm plan',
-      mockTag: 'Fictional sample', inputRequired: 'Enter a sample URL to continue.', invalidPrompt: 'Add a short task description first.', dropped: 'Drop a sample item here',
-    },
-    'zh-TW': {
-      pageTitle: 'Multimedia Downloader — 官方專案指南', homeLabel: 'Multimedia Downloader 首頁', navigationLabel: '主要導覽', projectIndexLabel: '專案索引', skipToContent: '跳至主要內容',
-      navProject: '專案', navWorkflows: '工作流程', navAbout: '關於', navResources: '專案資源', tryDemo: '試用模擬 App', tryFlow: '試走此流程',
-      title: 'Multimedia Downloader\n互動專案指南。', intro: '認識這款原始碼可得 App 的功能，再以瀏覽器模擬常見流程，無須先安裝。',
-      demoLabel: '互動式 App 預覽', bannerAlt: 'Multimedia Downloader 官方橫幅，顯示 App 圖示、專案名稱與介面預覽。', simulated: '模擬操作 · 僅限本機', fieldGuide: '互動指南', mediaTools: '媒體工具', sourceAvailable: '原始碼可得', inBrowser: '瀏覽器示範', localSimulation: '本機模擬',
-      tabDownload: '下載', tabConvert: '轉檔', tabAssistant: 'AI 助理', urlLabel: '媒體網址', urlPlaceholder: '貼上影片或音訊連結', formatLabel: '輸出格式', startDownload: '執行模擬下載', startConvert: '執行模擬轉檔', askAssistant: '產生計畫草稿',
-      queueTitle: '活動記錄', queueEmpty: '下一個範例會顯示在這裡。', sampleTitle: '範例項目', sampleDetail: '示範媒體 · 1080p', ready: '等待預覽', running: '正在模擬…', complete: '範例已完成', output: '範例輸出',
-      expand: '展開完整介面', close: '關閉完整介面', demoNotice: '這是純瀏覽器模擬，不會連線至媒體網站、下載檔案或轉換媒體。',
-      workflowTitle: '三種流程，共用一個佇列。', workflowIntro: '探索真實 App 的基本操作：提供輸入、選擇輸出、檢視結果。此處的數值與檔案皆為虛構範例。',
-      downloadTitle: '加入媒體連結', downloadBody: '真實 App 透過 yt-dlp 擷取支援的影片和音訊來源，並可設定畫質、字幕與必要的 Cookie。',
-      convertTitle: '轉換媒體格式', convertBody: '選擇來源檔案和輸出格式。真實 App 使用 ffmpeg 擷取音訊並轉換媒體格式。',
-      assistantTitle: '確認後才執行', assistantBody: '描述批次工作，AI 助理會先產生佇列草稿。真實 App 也必須在你確認計畫後才會執行。',
-      assistantPlaceholder: '例如：將這些影片轉成 MP4', planReady: '計畫草稿', confirm: '確認模擬計畫', cancel: '清除計畫', confirmation: '計畫已確認，虛構範例已加入活動記錄。',
-      sourceFile: '範例來源檔案', selectExample: '選擇示範檔案', formatMp4: 'MP4 影片', formatMp3: 'MP3 音訊', formatWav: 'WAV 音訊', formatFlac: 'FLAC 音訊', formatWebm: 'WebM 影片',
-      aboutTitle: '跨平台下載與轉檔工具。', aboutBody: 'Multimedia Downloader 將 yt-dlp 與 ffmpeg 整合於原始碼可得的 App，支援 Windows、macOS、Linux 與 Web。專案亦包含可選用的 AI 助理，協助規劃批次工作。',
-      facts: ['影片及音訊下載', '格式轉換與音訊擷取', '逐項顯示進度的批次佇列', 'English、繁體中文、简体中文'],
-      stepsTitle: '輕鬆走過 App 工作流程。', steps: [{ title: '加入輸入項目', body: '貼上支援的媒體網址，或選擇本機檔案。' }, { title: '設定輸出', body: '選擇格式及符合任務需求的選項。' }, { title: '檢視佇列', body: '完成前確認範例項目與處理進度。' }],
-      sourceTitle: '取得實際 App 與使用手冊。', sourceBody: '本網站介紹專案，並以虛構範例模擬操作流程；不會連線媒體網站、下載或轉換檔案。請前往 Releases 取得 App，並閱讀使用手冊了解設定。', sourceCta: '查看原始碼', releaseCta: '查看 Releases', manualCta: '閱讀使用手冊', apiCta: 'API 參考文件', communityCta: '加入 Discord 社群', language: '語言', footer: '© 2026 Kingsley · 官方專案指南。', source: '專案原始碼', community: 'Discord 社群', contentLicense: '內容：CC BY-NC-SA 4.0', codeLicense: '程式碼：PolyForm Noncommercial 1.0.0',
-      urlType: '網址', videoSource: '影片來源', resolution: '1080p · MP4', recording: '示範錄音', stereo: '48 kHz · 立體聲', proposedQueue: '計畫佇列', reviewRequired: '需要確認', sampleClipA: '範例片段 A', sampleClipB: '範例片段 B', nothingRuns: '確認計畫前不會執行。', confirmPlan: '確認計畫',
-      mockTag: '虛構範例', inputRequired: '請先輸入示範網址。', invalidPrompt: '請先簡短描述任務。', dropped: '拖曳範例項目至此',
-    },
-    'zh-CN': {
-      pageTitle: 'Multimedia Downloader — 官方项目指南', homeLabel: 'Multimedia Downloader 首页', navigationLabel: '主导航', projectIndexLabel: '项目索引', skipToContent: '跳至主要内容',
-      navProject: '项目', navWorkflows: '工作流程', navAbout: '关于', navResources: '项目资源', tryDemo: '试用模拟 App', tryFlow: '体验此流程',
-      title: 'Multimedia Downloader\n互动项目指南。', intro: '了解这款源代码可得 App 的功能，再通过浏览器模拟体验常见流程，无需先安装。',
-      demoLabel: '互动式 App 预览', bannerAlt: 'Multimedia Downloader 官方横幅，展示 App 图标、项目名称和界面预览。', simulated: '模拟操作 · 仅限本地', fieldGuide: '互动指南', mediaTools: '媒体工具', sourceAvailable: '源代码可得', inBrowser: '浏览器演示', localSimulation: '本地模拟',
-      tabDownload: '下载', tabConvert: '转换', tabAssistant: 'AI 助手', urlLabel: '媒体网址', urlPlaceholder: '粘贴视频或音频链接', formatLabel: '输出格式', startDownload: '运行模拟下载', startConvert: '运行模拟转换', askAssistant: '生成计划草稿',
-      queueTitle: '活动记录', queueEmpty: '下一个示例会显示在这里。', sampleTitle: '示例项目', sampleDetail: '演示媒体 · 1080p', ready: '等待预览', running: '正在模拟…', complete: '示例已完成', output: '示例输出',
-      expand: '展开完整界面', close: '关闭完整界面', demoNotice: '这是纯浏览器模拟，不会连接媒体网站、下载文件或转换媒体。',
-      workflowTitle: '三种流程，共用一个队列。', workflowIntro: '探索真实 App 的基本操作：提供输入、选择输出、查看结果。此处的数值和文件都是虚构示例。',
-      downloadTitle: '添加媒体链接', downloadBody: '真实 App 通过 yt-dlp 获取受支持的视频和音频来源，并可设置画质、字幕和必要的 Cookie。',
-      convertTitle: '转换媒体格式', convertBody: '选择源文件和输出格式。真实 App 使用 ffmpeg 提取音频并转换媒体格式。',
-      assistantTitle: '确认后才运行', assistantBody: '描述批量任务，AI 助手会先生成队列草稿。真实 App 也必须在你确认计划后才会运行。',
-      assistantPlaceholder: '例如：将这些视频转换为 MP4', planReady: '计划草稿', confirm: '确认模拟计划', cancel: '清除计划', confirmation: '计划已确认，虚构示例已添加到活动记录。',
-      sourceFile: '示例源文件', selectExample: '选择演示文件', formatMp4: 'MP4 视频', formatMp3: 'MP3 音频', formatWav: 'WAV 音频', formatFlac: 'FLAC 音频', formatWebm: 'WebM 视频',
-      aboutTitle: '跨平台下载与转换工具。', aboutBody: 'Multimedia Downloader 将 yt-dlp 与 ffmpeg 整合到源代码可得的 App 中，支持 Windows、macOS、Linux 和 Web。项目还包含可选的 AI 助手，用于规划批量任务。',
-      facts: ['视频和音频下载', '格式转换与音频提取', '逐项显示进度的批量队列', 'English、繁體中文、简体中文'],
-      stepsTitle: '轻松体验 App 工作流程。', steps: [{ title: '添加输入项', body: '粘贴受支持的媒体网址，或选择本地文件。' }, { title: '设置输出', body: '选择格式和符合任务需求的选项。' }, { title: '查看队列', body: '完成前确认示例项目和处理进度。' }],
-      sourceTitle: '获取实际 App 与使用手册。', sourceBody: '本网站介绍项目，并用虚构示例模拟操作流程；不会连接媒体网站、下载或转换文件。请前往 Releases 获取 App，并阅读用户手册了解设置。', sourceCta: '查看源代码', releaseCta: '查看 Releases', manualCta: '阅读用户手册', apiCta: 'API 参考文档', communityCta: '加入 Discord 社区', language: '语言', footer: '© 2026 Kingsley · 官方项目指南。', source: '项目源代码', community: 'Discord 社区', contentLicense: '内容：CC BY-NC-SA 4.0', codeLicense: '代码：PolyForm Noncommercial 1.0.0',
-      urlType: '网址', videoSource: '视频来源', resolution: '1080p · MP4', recording: '演示录音', stereo: '48 kHz · 立体声', proposedQueue: '计划队列', reviewRequired: '需要确认', sampleClipA: '示例片段 A', sampleClipB: '示例片段 B', nothingRuns: '确认计划前不会运行。', confirmPlan: '确认计划',
-      mockTag: '虚构示例', inputRequired: '请先输入演示网址。', invalidPrompt: '请先简短描述任务。', dropped: '拖动示例项目至此',
-    },
-  } as const;
+  const RELEASES_URL = "https://github.com/KingsleyHK0323/Multimedia_Downloader/releases";
+  const MANUAL_URL = "https://github.com/KingsleyHK0323/Multimedia_Downloader/wiki";
+  const API_URL = "https://kingsleyhk0323.github.io/Multimedia_Downloader/api/";
+  const REPOSITORY_URL = "https://github.com/KingsleyHK0323/Multimedia_Downloader";
+  const PROFILE_URL = "https://github.com/KingsleyHK0323";
+  const DISCORD_URL = "https://discord.gg/aaUQVJeCgC";
+  const EMAIL_URL = "mailto:kingsleygithub@outlook.com";
+  const POLYFORM_URL = "https://polyformproject.org/licenses/noncommercial/1.0.0";
+  const CONTENT_LICENSE_URL = "https://creativecommons.org/licenses/by-nc-sa/4.0/";
+  const sampleFiles = ["field-recording.wav", "night-train.mkv", "studio-session.mov"];
+  const sampleDestinations = ["D:\\Example\\Exports", "/demo/Exports", "Media/Examples/Exports"];
+  const videoSamples = [
+    { value: "https://video.example/watch/harbor-dawn", label: "harbor-dawn.example", output: "harbor-dawn" },
+    { value: "https://video.example/watch/night-train", label: "night-train.example", output: "night-train" },
+    { value: "https://video.example/watch/studio-session", label: "studio-session.example", output: "studio-session" },
+  ];
+  const audioSamples = [
+    { value: "https://audio.example/track/field-recording", label: "field-recording.example", output: "field-recording" },
+    { value: "https://audio.example/track/quiet-room", label: "quiet-room.example", output: "quiet-room" },
+    { value: "https://audio.example/track/blue-hour", label: "blue-hour.example", output: "blue-hour" },
+  ];
 
-  // OpenAI-Codex_Website: add localized policy disclosures and direct in-page destinations.
-  const policyCopy = {
-    en: {
-      title: 'Website policies', updated: 'Last updated: 12 December 2026',
-      termsTitle: 'Terms of use',
-      terms: [
-        'These terms apply to this static project guide and its browser-only simulation. The site has no account registration, checkout, payment, or submission feature. The simulation uses fictional examples; it does not access local files, contact media services, download media, or convert files. The actual application is a separate product governed by its own license and documentation.',
-        'Pages and features may change, become unavailable, or be removed. Site information is general information, is not professional advice, and is provided without a promise that it is complete or current. To the extent permitted by applicable law, the project owner disclaims warranties and liability for losses arising from use of this site. Rights that cannot legally be limited remain unaffected.',
-        'No governing law or court venue has been selected for this website. No consent checkbox is used because the site has no registration or checkout flow.',
-      ],
-      privacyTitle: 'Privacy',
-      privacy: [
-        'The site has no account, contact, newsletter, or payment form, and its application code contains no analytics, advertising, or media-service API integration. Demo state and the selected language exist only in the current page session; this app does not write them to browser storage. External destinations are contacted only when a visitor follows a link, and those providers apply their own policies.',
-        'GitHub Pages hosts this site. GitHub states that it logs and stores visitors’ IP addresses for security, whether or not they are signed in. The project owner does not operate or control GitHub’s hosting logs. Review the',
-        'GitHub Privacy Statement',
-        'for GitHub’s platform privacy information and request channels. GitHub controls its hosting-data locations and processing; this project does not determine those locations or handle requests for GitHub-held hosting records.',
-      ],
-      cookiesTitle: 'Cookies and browser storage',
-      cookies: [
-        'The website application code does not set cookies or use local or session storage. It contains no consent-dependent analytics or marketing scripts, so there are no app-authored cookie entries to list.',
-        'GitHub Pages and external destinations may process their own technical data or use their own storage. The project owner does not control or maintain a complete inventory of platform cookie names, purposes, or expiry periods. See the',
-        'GitHub Privacy Statement',
-        'and the notices of each destination. No site cookie preference control is provided; applicable requirements depend on context and have not been assessed for a particular jurisdiction.',
-      ],
-      disclaimerTitle: 'Disclaimer',
-      disclaimer: [
-        'This guide is for general information. The interactive preview is a fictional browser simulation and does not perform the real application’s downloads, conversions, or assistant tasks. No professional advice is provided, and the project does not guarantee that descriptions are complete, error-free, or current.',
-        'Links to GitHub, Discord, the API reference, and other external services lead to third-party sites. The project does not operate or control those sites or warrant their content, availability, or security. Review each provider’s terms and privacy information before using it.',
-      ],
-      copyrightTitle: 'Copyright and intellectual property',
-      copyright: [
-        'Copyright © 2026 Kingsley. Unless a specific notice says otherwise, website code is licensed under PolyForm Noncommercial License 1.0.0, while original website text, translations, and visuals are licensed under CC BY-NC-SA 4.0. Third-party materials retain their own notices and license terms.',
-        'Review the applicable',
-        'PolyForm Noncommercial License',
-        'and',
-        'CC BY-NC-SA 4.0 license',
-        'before reuse. For a copyright complaint concerning material hosted on GitHub, use GitHub’s published',
-        'DMCA request process',
-        '. GitHub handles requests under its own process; no response time is promised here.',
-      ],
-      accessibilityTitle: 'Accessibility',
-      accessibility: [
-        'WCAG 2.2 Level AA is the project’s design target, not a claim of conformance or certification. The site has not had a complete independent accessibility audit or screen-reader evaluation. The page includes semantic landmarks, visible keyboard focus, a skip link, language updates, and reduced-motion support; browser and assistive-technology combinations still need further evaluation.',
-        'Report an accessibility issue through public',
-        'GitHub Issues',
-        'WCAG 2.2 Recommendation',
-        '. Do not include personal or sensitive information in a public issue. This site does not provide a separate private accessibility contact channel.',
-      ],
-    },
-    'zh-TW': {
-      title: '網站政策', updated: '最後更新：2026 年 12 月 12 日',
-      termsTitle: '使用條款',
-      terms: [
-        '本條款適用於這個靜態專案指南及其純瀏覽器模擬。本網站沒有帳號註冊、結帳、付款或資料提交功能。模擬內容皆為虛構範例，不會存取本機檔案、連線至媒體服務、下載媒體或轉換檔案。實際 App 是獨立產品，依其自身授權及文件使用。',
-        '網站頁面及功能可能變更、暫時無法使用或移除。網站資訊僅供一般參考，不構成專業建議，亦不保證完整或即時。在適用法律允許的範圍內，專案擁有人不對使用本網站引起的損失承擔保證或責任；法律上不可排除或限制的權利不受影響。',
-        '本網站未指定準據法或管轄法院。由於本網站沒有註冊或結帳流程，因此沒有使用同意勾選框。',
-      ],
-      privacyTitle: '私隱與隱私',
-      privacy: [
-        '本網站沒有帳號、聯絡、電子報或付款表單；網站程式碼沒有分析、廣告或媒體服務 API 整合。模擬狀態及所選語言只存在於目前頁面工作階段，程式不會將其寫入瀏覽器儲存空間。只有訪客點擊外部連結時才會前往外部網站，該網站會依其自身政策處理資料。',
-        '本網站由 GitHub Pages 託管。GitHub 說明，無論訪客是否登入，都會為安全目的記錄並儲存訪客 IP 位址。專案擁有人不營運或控制 GitHub 的託管記錄。請參閱',
-        'GitHub 私隱聲明',
-        '了解 GitHub 平台的私隱資料及其聯絡渠道。GitHub 控制託管資料的儲存地點及處理方式；本專案無法決定這些地點，也不處理 GitHub 持有的託管記錄查詢。',
-      ],
-      cookiesTitle: 'Cookie 與瀏覽器儲存',
-      cookies: [
-        '網站程式碼不會設定 Cookie，也不使用 localStorage 或 sessionStorage。程式沒有依賴同意機制才啟用的分析或行銷腳本，因此沒有由本網站程式設定的 Cookie 項目可列出。',
-        'GitHub Pages 及外部網站可能處理各自的技術資料或使用其儲存機制。專案擁有人無法控制平台 Cookie，也沒有維護完整的名稱、用途及到期時間清單。請參閱',
-        'GitHub 私隱聲明',
-        '及各外部網站的公告。本網站沒有提供 Cookie 偏好設定；特定司法管轄區的適用要求未經評估。',
-      ],
-      disclaimerTitle: '免責聲明',
-      disclaimer: [
-        '本指南只供一般參考。互動預覽是虛構的瀏覽器模擬，不會執行實際 App 的下載、轉檔或助理工作。本網站不提供專業建議，也不保證說明完整、毫無錯誤或即時更新。',
-        'GitHub、Discord、API 參考文件及其他外部連結會前往第三方網站。專案不營運或控制該等網站，也不保證其內容、可用性或安全性。使用前請查看各服務的條款及私隱資料。',
-      ],
-      copyrightTitle: '版權與智慧財產權',
-      copyright: [
-        '版權所有 © 2026 Kingsley。除非特定聲明另有說明，網站程式碼採用 PolyForm Noncommercial License 1.0.0 授權；原創網站文字、翻譯及視覺素材採用 CC BY-NC-SA 4.0 授權。第三方素材仍受其自身聲明及授權條款約束。',
-        '重用前請查看適用的',
-        'PolyForm Noncommercial License',
-        '及',
-        'CC BY-NC-SA 4.0 授權',
-        '。若要就 GitHub 託管的內容提出版權通知，請使用 GitHub 公布的',
-        'DMCA 申訴程序',
-        '。通知由 GitHub 按其程序處理；本網站不承諾回覆時間。',
-      ],
-      accessibilityTitle: '無障礙聲明',
-      accessibility: [
-        '本專案以 WCAG 2.2 AA 作為設計目標，並非宣稱已符合標準或取得認證。本網站尚未接受完整的獨立無障礙稽核或螢幕閱讀器評估。頁面包含語意化區域、可見鍵盤焦點、跳至主要內容連結、語言更新及減少動態效果支援；不同瀏覽器與輔助科技組合仍需進一步驗證。',
-        '請透過公開的',
-        'GitHub Issues',
-        'WCAG 2.2 建議標準',
-        '回報無障礙問題。請勿在公開議題中提供個人或敏感資料。本網站沒有獨立的私密無障礙聯絡管道。',
-      ],
-    },
-    'zh-CN': {
-      title: '网站政策', updated: '最后更新：2026 年 12 月 12 日',
-      termsTitle: '使用条款',
-      terms: [
-        '本条款适用于这个静态项目指南及其纯浏览器模拟。本网站没有账号注册、结账、付款或资料提交功能。模拟内容均为虚构示例，不会访问本地文件、连接媒体服务、下载媒体或转换文件。实际 App 是独立产品，依其自身许可及文档使用。',
-        '网站页面及功能可能变更、暂时无法使用或移除。网站信息仅供一般参考，不构成专业建议，也不保证完整或即时。在适用法律允许的范围内，项目所有者不对使用本网站引起的损失承担保证或责任；法律上不可排除或限制的权利不受影响。',
-        '本网站未指定准据法或管辖法院。由于本网站没有注册或结账流程，因此没有使用同意复选框。',
-      ],
-      privacyTitle: '隐私政策',
-      privacy: [
-        '本网站没有账号、联系、电子报或付款表单；网站代码没有分析、广告或媒体服务 API 集成。模拟状态及所选语言只存在于当前页面会话，程序不会将其写入浏览器存储空间。只有访客点击外部链接时才会前往外部网站，该网站会依其自身政策处理数据。',
-        '本网站由 GitHub Pages 托管。GitHub 说明，无论访客是否登录，都会为安全目的记录并存储访客 IP 地址。项目所有者不运营或控制 GitHub 的托管记录。请参阅',
-        'GitHub 隐私声明',
-        '了解 GitHub 平台的隐私资料及其联系渠道。GitHub 控制托管数据的存储地点及处理方式；本项目无法决定这些地点，也不处理 GitHub 持有的托管记录查询。',
-      ],
-      cookiesTitle: 'Cookie 与浏览器存储',
-      cookies: [
-        '网站代码不会设置 Cookie，也不使用 localStorage 或 sessionStorage。程序没有依赖同意机制才启用的分析或营销脚本，因此没有由本网站程序设置的 Cookie 项目可列出。',
-        'GitHub Pages 及外部网站可能处理各自的技术数据或使用其存储机制。项目所有者无法控制平台 Cookie，也没有维护完整的名称、用途及到期时间清单。请参阅',
-        'GitHub 隐私声明',
-        '及各外部网站的公告。本网站没有提供 Cookie 偏好设置；特定司法管辖区的适用要求未经评估。',
-      ],
-      disclaimerTitle: '免责声明',
-      disclaimer: [
-        '本指南只供一般参考。互动预览是虚构的浏览器模拟，不会执行实际 App 的下载、转换或助手任务。本网站不提供专业建议，也不保证说明完整、毫无错误或即时更新。',
-        'GitHub、Discord、API 参考文档及其他外部链接会前往第三方网站。项目不运营或控制这些网站，也不保证其内容、可用性或安全性。使用前请查看各服务的条款及隐私资料。',
-      ],
-      copyrightTitle: '版权与知识产权',
-      copyright: [
-        '版权所有 © 2026 Kingsley。除非特定声明另有说明，网站代码采用 PolyForm Noncommercial License 1.0.0 许可；原创网站文字、翻译及视觉素材采用 CC BY-NC-SA 4.0 许可。第三方素材仍受其自身声明及许可条款约束。',
-        '重用前请查看适用的',
-        'PolyForm Noncommercial License',
-        '及',
-        'CC BY-NC-SA 4.0 许可',
-        '。若要就 GitHub 托管的内容提出版权通知，请使用 GitHub 公布的',
-        'DMCA 申诉程序',
-        '。通知由 GitHub 按其程序处理；本网站不承诺回复时间。',
-      ],
-      accessibilityTitle: '无障碍声明',
-      accessibility: [
-        '本项目以 WCAG 2.2 AA 作为设计目标，并非宣称已符合标准或取得认证。本网站尚未接受完整的独立无障碍审核或屏幕阅读器评估。页面包含语义区域、可见键盘焦点、跳转至主要内容链接、语言更新及减少动态效果支持；不同浏览器与辅助技术组合仍需进一步验证。',
-        '请通过公开的',
-        'GitHub Issues',
-        'WCAG 2.2 建议标准',
-        '报告无障碍问题。请勿在公开议题中提供个人或敏感数据。本网站没有独立的私密无障碍联系渠道。',
-      ],
-    },
-  } as const;
-
-  let locale = $state<Locale>('en');
-  let mode = $state<Mode>('download');
-  let url = $state('https://video.example/watch/sample');
-  let format = $state('mp4');
-  let sourceFile = $state('field-recording.wav');
-  let prompt = $state('');
-  let plan = $state(false);
-  let notice = $state('');
-  let expanded = $state(false);
-  let progress = $state(0);
+  let locale = $state<Locale>("en");
+  let themeMode = $state<ThemeMode>("system");
+  let activeTab = $state<TabId>("video");
+  let videoUrl = $state("https://video.example/watch/harbor-dawn");
+  let audioUrl = $state("https://audio.example/track/field-recording");
+  let videoQuality = $state("1080p");
+  let audioBitrate = $state("192");
+  let videoFormat = $state("mp4");
+  let audioFormat = $state("mp3");
+  let convertFormat = $state("mp3");
+  let selectedFiles = $state<string[]>([sampleFiles[0]]);
+  let pendingFiles = $state<string[]>([]);
+  let destinationIndex = $state(0);
+  let includeSubtitles = $state(false);
+  let useFictionalCookieOption = $state(false);
+  let includeCoverArt = $state(true);
+  let simulateInterruption = $state(false);
   let jobs = $state<Job[]>([]);
-  let timer: ReturnType<typeof setInterval> | undefined;
-  const t = $derived(copy[locale]);
-  const p = $derived(policyCopy[locale]);
-  const isRunning = $derived(jobs.some((job) => job.status === 'running'));
+  let logEntries = $state<LogEntry[]>([]);
+  let activityFilter = $state("");
+  let planPreset = $state<"pair" | "convert">("pair");
+  let planReady = $state(false);
+  let planSnapshot = $state("");
+  let announcement = $state("");
+  let notice = $state("");
+  let manualOpen = $state(false);
+  let aiOpen = $state(false);
+  let settingsOpen = $state(false);
+  let filePickerOpen = $state(false);
+  let playlistOpen = $state(false);
+  let pendingPlaylistIds = $state<string[]>(["harbor-dawn"]);
+  let selectedPlaylistIds = $state<string[]>(["harbor-dawn"]);
+  let conversionConfirmOpen = $state(false);
+  let conversionSnapshot = $state("");
+  let fullDemoOpen = $state(false);
+  let appWindow: HTMLDivElement | null = null;
+  let expandButton: HTMLButtonElement | null = null;
+  let selectedPreset = $state<TabId>("video");
+  let nextId = 1;
+  let timer: number | undefined;
 
-  function outputName(input: string, nextFormat: string) {
-    const safeName = input.split('/').pop()?.split('?')[0]?.replace(/\.[^.]+$/, '') || 'sample-media';
-    return `${safeName}.${nextFormat}`;
+  const t = $derived({ ...messages[locale], ...messageExtras[locale], ...extendedMessages[locale] });
+  const direction = $derived(isRtl(locale) ? "rtl" : "ltr");
+  const policyLocale = $derived(locale === "zh-Hant" ? "zh-TW" : locale === "zh-Hans" ? "zh-CN" : "en");
+  const policyLang = $derived(policyLocale);
+  const p = $derived(policyCopy[policyLocale as keyof typeof policyCopy]);
+  const destination = $derived(sampleDestinations[destinationIndex]);
+  const selectedPlaylistSamples = $derived(videoSamples.filter((sample) => selectedPlaylistIds.includes(sample.output)));
+  const conversionSignature = $derived(JSON.stringify({ selectedFiles, convertFormat, destinationIndex }));
+  const plannedConversions = $derived(selectedFiles.map((file) => ({
+    label: t.presetConvert,
+    detail: file + " · " + convertFormat.toUpperCase() + " · " + destination,
+    output: file.replace(/\.[^.]+$/, "") + "." + convertFormat,
+  })));
+  const planSignature = $derived(JSON.stringify({
+    planPreset, videoUrl, audioUrl, videoQuality, audioBitrate, videoFormat, audioFormat, convertFormat,
+    selectedFiles, selectedPlaylistIds, destinationIndex, includeSubtitles, useFictionalCookieOption, includeCoverArt,
+  }));
+  const planFiles = $derived([...selectedFiles, ...sampleFiles.filter((file) => !selectedFiles.includes(file))].slice(0, 2));
+  const plannedTasks = $derived.by(() => planPreset === "pair"
+    ? [
+        { label: t.presetVideo, detail: videoQuality + " · " + videoFormat.toUpperCase() + " · " + destination + (includeSubtitles ? " · " + t.subtitles : "") + (useFictionalCookieOption ? " · " + t.cookies + ": example-cookies.txt" : ""), output: (videoSamples.find((sample) => sample.value === videoUrl)?.output ?? "sample-video") + "." + videoFormat },
+        { label: t.presetAudio, detail: audioBitrate + " kbps · " + audioFormat.toUpperCase() + " · " + destination + (includeCoverArt ? " · " + t.coverArt : ""), output: (audioSamples.find((sample) => sample.value === audioUrl)?.output ?? "sample-audio") + "." + audioFormat },
+      ]
+    : planFiles.map((file) => ({
+        label: t.presetConvert,
+        detail: file + " · " + convertFormat.toUpperCase() + " · " + destination,
+        output: file.replace(/\.[^.]+$/, "") + "." + convertFormat,
+      })));
+  const isBusy = $derived(jobs.some((job) => job.status === "running"));
+  const sortedJobs = $derived([...jobs].sort((a, b) => b.id - a.id));
+  const visibleJobs = $derived(
+    sortedJobs.filter((job) => !activityFilter.trim() || `${job.label} ${job.detail} ${job.status}`.toLowerCase().includes(activityFilter.trim().toLowerCase())),
+  );
+  const compareSample = $derived.by(() => {
+    if (selectedPreset === "audio") return { source: "field-recording.wav", output: "field-recording.mp3", detail: "48 kHz · 192 kbps" };
+    if (selectedPreset === "convert") return { source: "night-train.mkv", output: "night-train.mp3", detail: "MKV → MP3" };
+    return { source: "sample-video.example", output: "sample-video.mp4", detail: "1080p · MP4" };
+  });
+
+  $effect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.lang = locale;
+    document.documentElement.dir = direction;
+    document.documentElement.dataset.theme = themeMode;
+    const systemDark = themeMode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", themeMode === "dark" || systemDark ? "#17211d" : "#f3f5ef");
+    document.title = `${t.heroTitle} — Multimedia Downloader`;
+  });
+
+  $effect(() => {
+    if (typeof document === "undefined" || !fullDemoOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previousOverflow; };
+  });
+
+  function addLog(text: string, status: LogEntry["status"] = "note") {
+    logEntries = [{ id: nextId++, text, status }, ...logEntries].slice(0, 24);
   }
 
-  function runExample(input: string, detail: string, nextFormat: string) {
-    if (timer) clearInterval(timer);
-    const name = outputName(input, nextFormat);
-    jobs = [{ name, detail, status: 'running', progress: 0 }, ...jobs.filter((job) => job.status !== 'running')].slice(0, 4);
-    progress = 0;
-    timer = setInterval(() => {
-      progress = Math.min(progress + 8, 100);
-      jobs = jobs.map((job, index) => index === 0 ? { ...job, progress, status: progress === 100 ? 'complete' : 'running' } : job);
-      if (progress === 100 && timer) {
-        clearInterval(timer);
-        timer = undefined;
+  function clearTimer() {
+    if (timer !== undefined) window.clearInterval(timer);
+    timer = undefined;
+  }
+
+  function startNextJob() {
+    if (timer !== undefined) return;
+    const next = jobs.find((job) => job.status === "queued");
+    if (!next) return;
+    jobs = jobs.map((job) => job.id === next.id ? { ...job, status: "running" } : job);
+    addLog(`${next.label} · ${t.running}`, "running");
+    announcement = `${next.label} · ${t.running}`;
+    timer = window.setInterval(() => {
+      const active = jobs.find((job) => job.status === "running");
+      if (!active) {
+        clearTimer();
+        return;
       }
-    }, 180);
+      const progress = Math.min(active.progress + 12, 100);
+      if (simulateInterruption && progress >= 60) {
+        jobs = jobs.map((job) => job.id === active.id ? { ...job, status: "failed", progress } : job);
+        simulateInterruption = false;
+        addLog(`${active.label} · ${t.failed}`, "failed");
+        announcement = `${active.label} · ${t.failed}`;
+        clearTimer();
+        startNextJob();
+        return;
+      }
+      if (progress >= 100) {
+        jobs = jobs.map((job) => job.id === active.id ? { ...job, status: "complete", progress: 100 } : job);
+        addLog(`${active.label} · ${t.complete}`, "complete");
+        announcement = `${active.label} · ${t.complete}`;
+        clearTimer();
+        startNextJob();
+        return;
+      }
+      jobs = jobs.map((job) => job.id === active.id ? { ...job, progress } : job);
+    }, 220);
   }
 
-  function startDownload() {
-    if (!url.trim()) {
-      notice = t.inputRequired;
+  function queueTasks(tasks: Array<{ label: string; detail: string; output: string }>) {
+    const additions = tasks.map((task) => ({
+      id: nextId++,
+      label: task.label,
+      detail: task.detail,
+      output: task.output,
+      status: "queued" as const,
+      progress: 0,
+    }));
+    jobs = [...jobs, ...additions];
+    addLog(`${additions.length} · ${t.activity}`, "queued");
+    notice = "";
+    startNextJob();
+  }
+
+  function stopQueue() {
+    if (!isBusy && !jobs.some((job) => job.status === "queued")) return;
+    clearTimer();
+    jobs = jobs.map((job) => job.status === "running" || job.status === "queued" ? { ...job, status: "stopped" } : job);
+    addLog(t.stopped, "stopped");
+    announcement = t.stopped;
+  }
+
+  function retryJob(job: Job) {
+    queueTasks([{ label: job.label, detail: job.detail, output: job.output }]);
+  }
+
+  function clearDemo() {
+    clearTimer();
+    jobs = [];
+    logEntries = [];
+    videoUrl = "https://video.example/watch/harbor-dawn";
+    audioUrl = "https://audio.example/track/field-recording";
+    videoQuality = "1080p";
+    audioBitrate = "192";
+    videoFormat = "mp4";
+    audioFormat = "mp3";
+    convertFormat = "mp3";
+    selectedFiles = [sampleFiles[0]];
+    pendingFiles = [];
+    selectedPlaylistIds = ["harbor-dawn"];
+    pendingPlaylistIds = ["harbor-dawn"];
+    playlistOpen = false;
+    conversionConfirmOpen = false;
+    conversionSnapshot = "";
+    destinationIndex = 0;
+    includeSubtitles = false;
+    useFictionalCookieOption = false;
+    includeCoverArt = true;
+    simulateInterruption = false;
+    planReady = false;
+    planSnapshot = "";
+    planPreset = "pair";
+    activityFilter = "";
+    notice = "";
+    announcement = t.resetDemoHint;
+    activeTab = "video";
+  }
+
+  function cycleTheme() {
+    themeMode = themeMode === "system" ? "light" : themeMode === "light" ? "dark" : "system";
+  }
+
+  function cycleLanguage() {
+    const index = locales.indexOf(locale);
+    locale = locales[(index + 1) % locales.length];
+    announcement = `${t.language}: ${localeNames[locale]}`;
+  }
+
+  function applyPreset(preset: "video" | "audio" | "convert") {
+    selectedPreset = preset;
+    activeTab = preset;
+    if (preset === "video") {
+      videoUrl = "https://video.example/watch/harbor-dawn";
+      videoFormat = "mp4";
+    } else if (preset === "audio") {
+      audioUrl = "https://audio.example/track/field-recording";
+      audioFormat = "mp3";
+    } else {
+      selectedFiles = ["night-train.mkv"];
+      convertFormat = "mp3";
+    }
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById("demo")?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+  }
+
+  function prepareFilePicker() {
+    pendingFiles = [...selectedFiles];
+    filePickerOpen = true;
+  }
+
+  function preparePlaylist() {
+    pendingPlaylistIds = [...selectedPlaylistIds];
+    playlistOpen = true;
+  }
+
+  function confirmPlaylist() {
+    selectedPlaylistIds = [...pendingPlaylistIds];
+    const first = videoSamples.find((sample) => selectedPlaylistIds.includes(sample.output));
+    if (first) videoUrl = first.value;
+    playlistOpen = false;
+    announcement = selectedPlaylistIds.length + " · " + t.playlistPreview;
+  }
+
+  function confirmFiles() {
+    selectedFiles = [...pendingFiles];
+    filePickerOpen = false;
+    announcement = `${selectedFiles.length} · ${t.sourceFiles}`;
+  }
+
+  function preparePlan() {
+    planSnapshot = planSignature;
+    planReady = true;
+    addLog(t.planReview, "note");
+    announcement = t.planReview;
+  }
+
+  function openAi() {
+    planReady = false;
+    aiOpen = true;
+  }
+
+  function statusLabel(status: JobStatus) {
+    if (status === "running") return t.running;
+    if (status === "complete") return t.complete;
+    if (status === "stopped") return t.stopped;
+    if (status === "failed") return t.failed;
+    return t.ready;
+  }
+
+  function startSampleDownload(kind: "video" | "audio") {
+    const video = kind === "video";
+    const format = video ? videoFormat : audioFormat;
+    const source = video
+      ? videoSamples.find((sample) => sample.value === videoUrl)
+      : audioSamples.find((sample) => sample.value === audioUrl);
+    const options = video
+      ? [includeSubtitles ? t.subtitles : "", useFictionalCookieOption ? t.cookies + ": example-cookies.txt" : ""].filter(Boolean)
+      : [includeCoverArt ? t.coverArt : ""].filter(Boolean);
+    if (video) {
+      const selected = videoSamples.filter((sample) => selectedPlaylistIds.includes(sample.output));
+      if (selected.length === 0) {
+        notice = t.playlistHelp;
+        return;
+      }
+      queueTasks(selected.map((sample) => ({
+        label: t.presetVideo,
+        detail: [videoQuality, format.toUpperCase(), sample.label, destination, ...options].join(" · "),
+        output: sample.output + "." + format,
+      })));
       return;
     }
-    notice = '';
-    runExample(url, t.sampleDetail, format);
+    const details = [audioBitrate + " kbps", format.toUpperCase(), source?.label ?? t.sampleOnly, destination, ...options];
+    queueTasks([{
+      label: t.presetAudio,
+      detail: details.join(" · "),
+      output: (source?.output ?? "sample-audio") + "." + format,
+    }]);
   }
 
-  function startConvert() {
-    notice = '';
-    runExample(sourceFile, t.sourceFile, format);
-  }
-
-  function draftPlan() {
-    if (!prompt.trim()) {
-      notice = t.invalidPrompt;
-      plan = false;
+  function prepareConversion() {
+    if (selectedFiles.length === 0) {
+      notice = t.fileDialogCopy;
       return;
     }
-    notice = '';
-    plan = true;
+    conversionSnapshot = conversionSignature;
+    conversionConfirmOpen = true;
   }
 
-  function confirmPlan() {
-    plan = false;
-    notice = t.confirmation;
-    runExample('sample-clips', t.planReady, 'mp4');
+  function confirmConversionBatch() {
+    if (!conversionConfirmOpen || conversionSnapshot !== conversionSignature) {
+      conversionConfirmOpen = false;
+      announcement = t.batchReview;
+      return;
+    }
+    conversionConfirmOpen = false;
+    queueTasks(plannedConversions);
+  }
+
+  function confirmSafePlan() {
+    if (!planReady || planSnapshot !== planSignature) {
+      planReady = false;
+      announcement = t.planReview;
+      return;
+    }
+    planReady = false;
+    aiOpen = false;
+    queueTasks(plannedTasks);
   }
 
   $effect(() => {
-    document.documentElement.lang = locale === 'zh-TW' ? 'zh-Hant' : locale === 'zh-CN' ? 'zh-Hans' : 'en';
+    if (planReady && planSnapshot && planSnapshot !== planSignature) planReady = false;
   });
-  onDestroy(() => { if (timer) clearInterval(timer); });
+
+  $effect(() => {
+    if (conversionConfirmOpen && conversionSnapshot && conversionSnapshot !== conversionSignature) conversionConfirmOpen = false;
+  });
+
+  function closeExpandedDemo() {
+    fullDemoOpen = false;
+    requestAnimationFrame(() => expandButton?.focus());
+  }
+
+  function handleDemoKeyboard(event: KeyboardEvent) {
+    if (!fullDemoOpen || !appWindow) return;
+    if (event.key === "Escape") {
+      const fromInnerDialog = event.composedPath().some((target) =>
+        target instanceof Element && target.closest(".dialog-card") !== null,
+      );
+      if (event.defaultPrevented || fromInnerDialog) return;
+      event.preventDefault();
+      closeExpandedDemo();
+      return;
+    }
+    if (aiOpen || manualOpen || settingsOpen || filePickerOpen || playlistOpen || conversionConfirmOpen) return;
+    if (event.key !== "Tab") return;
+    const focusable = Array.from(appWindow.querySelectorAll<HTMLElement>(
+      'a[href],button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])',
+    )).filter((element) => element.getClientRects().length > 0);
+    if (focusable.length === 0) {
+      event.preventDefault();
+      appWindow.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !appWindow.contains(document.activeElement))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !appWindow.contains(document.activeElement))) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  $effect(() => {
+    const lang = locale;
+    const handler = (event: KeyboardEvent) => {
+      handleDemoKeyboard(event);
+      const target = event.target;
+      const typing = target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+      if (event.altKey && event.shiftKey && event.key.toLowerCase() === "l" && !typing) {
+        event.preventDefault();
+        cycleLanguage();
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        openAi();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  });
+
+  onDestroy(clearTimer);
 </script>
 
-<!-- OpenAI-Codex: localize page titles and navigation labels. -->
-<svelte:head>
-  <title>{t.pageTitle}</title>
-</svelte:head>
+<a class="skip-link" href="#main" inert={fullDemoOpen}>{t.skipToMain}</a>
 
-<a class="skip-link" href="#top">{t.skipToContent}</a>
-<header class="topbar">
-  <a class="wordmark" href="#top" aria-label={t.homeLabel}><img class="brand-icon" src="/Multimedia_Downloader/app-icon.png" alt="" /><span>Multimedia<br />Downloader</span></a>
-  <nav aria-label={t.navigationLabel}>
-    <a href="#project">{t.navProject}</a><a href="#workflows">{t.navWorkflows}</a><a href="#about">{t.navAbout}</a><a href="#resources">{t.navResources}</a>
-  </nav>
-  <div class="top-actions">
-    <label class="language-picker"><span class="sr-only">{t.language}</span><select bind:value={locale} aria-label={t.language}><option value="en">EN</option><option value="zh-TW">繁體</option><option value="zh-CN">简体</option></select></label>
-    <a class="top-cta" href="#demo">{t.tryDemo}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M5 3h8v8" /></svg></a>
+<header class="site-header" id="top" inert={fullDemoOpen}>
+  <div class="site-header-inner">
+    <a class="site-brand" href="#top" aria-label={t.homeLabel}>
+      <img src="/Multimedia_Downloader/app-icon.png" alt="" width="36" height="36" />
+      <span>Multimedia<br />Downloader</span>
+    </a>
+    <nav class="site-nav" aria-label={t.navigationLabel}>
+      <a href="#workflows">{t.workflowTitle}</a>
+      <a href="#compare">{t.compareTitle}</a>
+      <a href="#resources">{t.resourcesTitle}</a>
+    </nav>
+    <a class="site-nav-cta" href="#demo">{t.tryDemo}<ArrowUpRight aria-hidden="true" /></a>
   </div>
 </header>
 
-<main id="top">
-  <section class="hero page-grid" id="project">
-    <!-- OpenAI-Codex: use the official banner at its full aspect ratio. -->
-    <img class="brand-banner" src="/Multimedia_Downloader/brand-banner.png" alt={t.bannerAlt} />
-    <div class="hero-copy">
-      <h1>{t.title}</h1>
-      <p class="hero-intro">{t.intro}</p>
-      <!-- OpenAI-Codex: align the simulated app version with Source_Code. -->
-      <div class="hero-links"><a class="text-link" href="#workflows">{t.navWorkflows}<svg class="arrow-icon down-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M8 2v11M4 9l4 4 4-4" /></svg></a><a class="text-link" href="#resources">{t.navResources}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M5 3h8v8" /></svg></a><span class="source-available"><span class="status-dot"></span> {t.sourceAvailable}</span></div>
-    </div>
-    <div class="hero-index" role="group" aria-label={t.projectIndexLabel}><span>{t.fieldGuide}</span><b>MD / 043</b><span>{t.mediaTools}</span></div>
-  </section>
-
-  <section class="demo-section" id="demo" aria-labelledby="demo-heading">
-    <div class="section-heading page-grid">
-      <h2 id="demo-heading">{t.demoLabel}</h2>
-      <span class="simulation-flag"><span class="status-dot"></span>{t.simulated}</span>
-    </div>
-    <div class:demo-expanded={expanded} class="demo-workspace" data-ui>
-      <div class="app-topline">
-        <div class="app-title"><img class="brand-icon" src="/Multimedia_Downloader/app-icon.png" alt="" /><strong>Multimedia Downloader</strong><span class="app-version">v4.3</span></div>
-        <div class="app-window-actions"><span class="window-led"></span><button class="plain-button" aria-expanded={expanded} onclick={() => expanded = !expanded}>{expanded ? t.close : t.expand}</button></div>
+<main id="main" dir={direction}>
+  <section class="hero section-wrap" id="project" aria-labelledby="hero-title">
+    <div class="hero-copy" inert={fullDemoOpen}>
+      <p class="hero-tag"><span class="signal-dot" aria-hidden="true"></span>{t.heroTag}</p>
+      <h1 id="hero-title">{t.heroTitle}</h1>
+      <p class="hero-intro">{t.heroIntro}</p>
+      <div class="hero-actions">
+        <a class="button button-primary" href={RELEASES_URL} target="_blank" rel="noopener noreferrer">{t.getApp}<ArrowUpRight aria-hidden="true" /></a>
+        <a class="button button-quiet" href="#demo">{t.tryDemo}<Play aria-hidden="true" /></a>
       </div>
-      <div class="app-body">
-        <div class="workbench">
-          <div class="mode-tabs" role="group" aria-label={t.navWorkflows}>
-            <button class:active={mode === 'download'} aria-pressed={mode === 'download'} onclick={() => { mode = 'download'; notice = ''; }}>{t.tabDownload}</button>
-            <button class:active={mode === 'convert'} aria-pressed={mode === 'convert'} onclick={() => { mode = 'convert'; notice = ''; }}>{t.tabConvert}</button>
-            <button class:active={mode === 'assistant'} aria-pressed={mode === 'assistant'} onclick={() => { mode = 'assistant'; notice = ''; }}>{t.tabAssistant}</button>
+      <div class="hero-footnote"><span class="footline" aria-hidden="true"></span><span>{t.demoBoundary}</span></div>
+    </div>
+
+    <section class="app-stage" id="demo" aria-labelledby="demo-title">
+      <div class="stage-caption" inert={fullDemoOpen}>
+        <h2 id="demo-title">{t.demoTitle}</h2>
+        <span class="simulation-tag"><span aria-hidden="true"></span>{t.simulationTag}</span>
+      </div>
+      <div class="demo-scrim" class:is-visible={fullDemoOpen} aria-hidden="true"></div>
+      <div
+        bind:this={appWindow}
+        id="demo-workspace"
+        class="app-window"
+        class:demo-expanded={fullDemoOpen}
+        dir={direction}
+        role={fullDemoOpen ? "dialog" : undefined}
+        aria-modal={fullDemoOpen ? "true" : undefined}
+        aria-labelledby="demo-window-title"
+        tabindex="-1"
+      >
+        <header class="app-topbar">
+          <div class="app-identity">
+            <img src="/Multimedia_Downloader/app-icon.png" alt="" width="32" height="32" />
+            <div class="app-name"><strong id="demo-window-title">Multimedia Downloader</strong><span class:sr-only={!fullDemoOpen}>{t.appSubtitle}</span></div>
+            <span class="version-tag">{t.sampleOnly}</span>
           </div>
-          {#if mode === 'download'}
-            <div class="form-panel">
-              <label class="field-label" for="media-url">{t.urlLabel}</label>
-              <div class="input-with-index"><span class="input-index">{t.urlType}</span><input id="media-url" type="url" bind:value={url} placeholder={t.urlPlaceholder} /></div>
-              <label class="field-label" for="download-format">{t.formatLabel}</label>
-              <div class="form-row"><select id="download-format" bind:value={format}><option value="mp4">{t.formatMp4}</option><option value="webm">{t.formatWebm}</option><option value="mp3">{t.formatMp3}</option><option value="wav">{t.formatWav}</option></select><button class="primary-button" onclick={startDownload} disabled={isRunning}>{t.startDownload}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M2 8h11M9 3l5 5-5 5" /></svg></button></div>
-            </div>
-          {:else if mode === 'convert'}
-            <div class="form-panel">
-              <span class="field-label">{t.sourceFile}</span>
-              <div class="file-select"><span class="file-icon" aria-hidden="true">WAV</span><select aria-label={t.selectExample} bind:value={sourceFile}><option value="field-recording.wav">field-recording.wav</option><option value="night-train.mkv">night-train.mkv</option><option value="studio-session.mov">studio-session.mov</option></select><span class="mock-chip">{t.mockTag}</span></div>
-              <label class="field-label" for="convert-format">{t.formatLabel}</label>
-              <div class="form-row"><select id="convert-format" bind:value={format}><option value="mp4">{t.formatMp4}</option><option value="mp3">{t.formatMp3}</option><option value="wav">{t.formatWav}</option><option value="flac">{t.formatFlac}</option><option value="webm">{t.formatWebm}</option></select><button class="primary-button" onclick={startConvert} disabled={isRunning}>{t.startConvert}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M2 8h11M9 3l5 5-5 5" /></svg></button></div>
-            </div>
-          {:else}
-            <div class="form-panel assistant-panel">
-              <label class="field-label" for="assistant-prompt">{t.tabAssistant}</label>
-              <textarea id="assistant-prompt" bind:value={prompt} placeholder={t.assistantPlaceholder} rows="2"></textarea>
-              {#if plan}
-                <div class="plan-review"><span class="plan-check" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m3 8 3.2 3.2L13 4.5" /></svg></span><div><strong>{t.planReady}</strong><p>{prompt}</p></div><button class="confirm-button" onclick={confirmPlan}>{t.confirm}</button></div>
-              {:else}
-                <button class="primary-button" onclick={draftPlan}>{t.askAssistant}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M2 8h11M9 3l5 5-5 5" /></svg></button>
-              {/if}
-            </div>
-          {/if}
-          {#if notice}<p class="notice" role="status">{notice}</p>{/if}
-          <p class="demo-disclaimer">{t.demoNotice}</p>
-        </div>
-        <aside class="activity-panel" aria-label={t.queueTitle}>
-          <div class="activity-heading"><h3>{t.queueTitle}</h3><span class="activity-count">{jobs.length}</span></div>
-          {#if jobs.length === 0}
-            <div class="empty-activity"><span class="empty-mark" aria-hidden="true">+</span><p>{t.queueEmpty}</p></div>
-            <div class="activity-row sample-row"><span class="media-symbol" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m5 3 8 5-8 5z" /></svg></span><div class="job-info"><strong>{t.sampleTitle}</strong><span>{t.sampleDetail}</span></div><span class="job-state">{t.ready}</span></div>
-          {:else}
-            {#each jobs as job, i}
-              <div class="activity-row" class:current={i === 0}>
-                <span class="media-symbol" aria-hidden="true">{#if job.status === 'complete'}<svg viewBox="0 0 16 16"><path d="m3 8 3.2 3.2L13 4.5" /></svg>{:else}<svg viewBox="0 0 16 16"><path d="m5 3 8 5-8 5z" /></svg>{/if}</span><div class="job-info"><strong>{job.name}</strong><span>{job.detail}</span>{#if job.status === 'running'}<span class="progress-track"><i style={`width:${job.progress}%`}></i></span>{/if}</div><span class="job-state">{job.status === 'running' ? `${job.progress}%` : job.status === 'complete' ? t.complete : t.ready}</span>
+          <div class="app-tools">
+            <label class="language-select">
+              <Languages aria-hidden="true" />
+              <span class="sr-only">{t.language}</span>
+              <select bind:value={locale} aria-label={`${t.language} · Alt+Shift+L`} title={`${t.language} · Alt+Shift+L`}>
+                {#each locales as code}<option value={code}>{localeNames[code]}</option>{/each}
+              </select>
+            </label>
+            <button class="tool-button" type="button" onclick={() => (manualOpen = true)} aria-label={t.manualTitle} title={t.manualTitle}><BookOpen aria-hidden="true" /></button>
+            <button class="tool-button" type="button" onclick={cycleTheme} aria-label={`${t.theme}: ${themeMode === "system" ? t.themeSystem : themeMode === "light" ? t.themeLight : t.themeDark}`} title={`${t.theme}: ${themeMode === "system" ? t.themeSystem : themeMode === "light" ? t.themeLight : t.themeDark}`}>
+              {#if themeMode === "light"}<Sun aria-hidden="true" />{:else if themeMode === "dark"}<Moon aria-hidden="true" />{:else}<Monitor aria-hidden="true" />{/if}
+            </button>
+            <button class="tool-button ai-tool" type="button" onclick={openAi} aria-label={`${t.aiTitle} · Ctrl+K`} title={`${t.aiTitle} · Ctrl+K`}><Sparkles aria-hidden="true" /><span>{t.aiTitle}</span></button>
+            <button class="tool-button" type="button" onclick={() => (settingsOpen = true)} aria-label={t.settingsTitle} title={t.settingsTitle}><Settings2 aria-hidden="true" /></button>
+            <button bind:this={expandButton} id="demo-expand-toggle" class="tool-button expand-toggle" type="button" aria-controls="demo-workspace" aria-expanded={fullDemoOpen} aria-label={fullDemoOpen ? t.returnDemo : t.expandDemo} title={fullDemoOpen ? t.returnDemo : t.expandDemo} onclick={() => fullDemoOpen ? closeExpandedDemo() : (fullDemoOpen = true)}>
+              {#if fullDemoOpen}<Minimize2 aria-hidden="true" />{:else}<Maximize2 aria-hidden="true" />{/if}
+            </button>
+          </div>
+        </header>
+
+        {#if fullDemoOpen}
+          <!-- OpenAI-Codex: identify the browser-only simulated workspace. -->
+          <div class="demo-warning" role="note">
+            <span class="demo-warning-mark" aria-hidden="true">!</span>
+            <p>{t.demoBoundary}</p>
+          </div>
+        {/if}
+
+        <Tabs.Root bind:value={activeTab} orientation="horizontal" class="app-tabs">
+          <Tabs.List class="app-tab-list" aria-label={t.appSubtitle}>
+            <Tabs.Trigger value="video" class="app-tab"><Clapperboard aria-hidden="true" /><span>{t.videoTab}</span></Tabs.Trigger>
+            <Tabs.Trigger value="audio" class="app-tab"><AudioLines aria-hidden="true" /><span>{t.audioTab}</span></Tabs.Trigger>
+            <Tabs.Trigger value="convert" class="app-tab"><RefreshCw aria-hidden="true" /><span>{t.convertTab}</span></Tabs.Trigger>
+            <Tabs.Trigger value="activity" class="app-tab"><ScrollText aria-hidden="true" /><span>{t.activityTab}</span></Tabs.Trigger>
+          </Tabs.List>
+
+          <Tabs.Content value="video" class="tab-panel">
+            <div class="workspace-grid">
+              <div class="task-form">
+                <section class="form-section source-file-section" aria-labelledby="video-source-title">
+                  <div class="section-title-row"><h3 id="video-source-title">{t.sourceUrl}</h3><button class="secondary-button" type="button" onclick={preparePlaylist}><Clapperboard aria-hidden="true" />{t.playlistPreview}</button></div>
+                  {#if selectedPlaylistSamples.length === 0}<p class="empty-files">{t.playlistHelp}</p>{:else}<ul class="sample-file-list">{#each selectedPlaylistSamples as sample}<li><FileVideoCamera aria-hidden="true" /><span dir="ltr">{sample.label}</span><small>{t.sampleOnly}</small></li>{/each}</ul>{/if}
+                  <small>{t.playlistHelp}</small>
+                </section>
+                <section class="form-section" aria-label={t.format}>
+                  <h3>{t.format}</h3>
+                  <div class="option-grid">
+                    <label class="field-block"><span class="field-label">{t.quality}</span><select class="text-input" bind:value={videoQuality}><option>1080p</option><option>720p</option><option>480p</option></select></label>
+                    <label class="field-block"><span class="field-label">{t.output}</span><select class="text-input" bind:value={videoFormat}><option value="mp4">MP4</option><option value="webm">WebM</option><option value="mkv">MKV</option></select></label>
+                  </div>
+                  <label class="field-block destination-block"><span class="field-label">{t.destination}</span><div class="input-action"><input class="text-input path-value" dir="ltr" readonly value={destination} /><button class="secondary-button" type="button" onclick={() => (destinationIndex = (destinationIndex + 1) % sampleDestinations.length)}><FolderOpen aria-hidden="true" />{t.chooseDestination}</button></div><small>{t.samplePathNote}</small></label>
+                </section>
+                <section class="form-section option-line" aria-label={t.cookies}>
+                  <label class="check-row"><input type="checkbox" bind:checked={includeSubtitles} /><span>{t.subtitles}</span></label>
+                  <label class="check-row"><input type="checkbox" bind:checked={useFictionalCookieOption} /><span>{t.cookies}</span></label>
+                  <input class="text-input cookie-sample" dir="ltr" readonly value="example-cookies.txt" aria-label={t.sampleOnly} />
+                </section>
+                <div class="task-actions">
+                  <button class="button button-primary run-button" type="button" onclick={() => startSampleDownload("video")} disabled={isBusy || selectedPlaylistIds.length === 0}><Download aria-hidden="true" />{t.start}</button>
+                  <button class="button button-secondary" type="button" onclick={stopQueue} disabled={!isBusy}><Square aria-hidden="true" />{t.stop}</button>
+                </div>
               </div>
-            {/each}
-          {/if}
-          <div class="activity-footer"><span class="storage-led"></span><span>{t.output}: <b>browser preview</b></span></div>
-        </aside>
+              <aside class="mini-queue" aria-label={t.activity}>
+                <div class="mini-queue-head"><h3>{t.activity}</h3><span>{jobs.length}</span></div>
+                {#if sortedJobs.length === 0}
+                  <div class="queue-empty"><span class="empty-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><p>{t.emptyActivity}</p></div>
+                  <div class="mini-sample"><FileVideoCamera aria-hidden="true" /><div><strong>{t.presetVideo}</strong><span>sample-video.example</span></div><small>{t.ready}</small></div>
+                {:else}
+                  {#each sortedJobs.slice(0, 3) as job (job.id)}
+                    <div class="mini-sample" class:job-running={job.status === "running"}>
+                      {#if job.status === "complete"}<Check aria-hidden="true" />{:else if job.status === "running"}<Activity aria-hidden="true" />{:else}<FileVideoCamera aria-hidden="true" />{/if}
+                      <div class="mini-job-copy"><strong>{job.label}</strong><span>{job.detail}</span>{#if job.status === "running"}<progress max="100" value={job.progress} aria-label={`${job.label} ${job.progress}%`}></progress>{/if}</div>
+                      <small>{job.status === "running" ? `${job.progress}%` : statusLabel(job.status)}</small>
+                    </div>
+                  {/each}
+                {/if}
+                <div class="queue-output"><span class="queue-dot" aria-hidden="true"></span><span>{t.output} · <b>{t.sampleOnly}</b></span></div>
+              </aside>
+            </div>
+          </Tabs.Content>
+
+          <Tabs.Content value="audio" class="tab-panel">
+            <div class="workspace-grid">
+              <div class="task-form">
+                <label class="field-block"><span class="field-label">{t.sourceUrl}</span><select class="text-input" bind:value={audioUrl} aria-label={t.sourceUrl}>{#each audioSamples as sample}<option value={sample.value}>{t.sampleOnly} · {sample.label}</option>{/each}</select></label>
+                <section class="form-section"><h3>{t.format}</h3><div class="option-grid"><label class="field-block"><span class="field-label">{t.bitrate}</span><select class="text-input" bind:value={audioBitrate}><option value="128">128 kbps</option><option value="192">192 kbps</option><option value="320">320 kbps</option></select></label><label class="field-block"><span class="field-label">{t.output}</span><select class="text-input" bind:value={audioFormat}><option value="mp3">MP3</option><option value="wav">WAV</option><option value="flac">FLAC</option><option value="m4a">M4A</option></select></label></div>
+                  <label class="field-block destination-block"><span class="field-label">{t.destination}</span><div class="input-action"><input class="text-input path-value" dir="ltr" readonly value={destination} /><button class="secondary-button" type="button" onclick={() => (destinationIndex = (destinationIndex + 1) % sampleDestinations.length)}><FolderOpen aria-hidden="true" />{t.chooseDestination}</button></div><small>{t.samplePathNote}</small></label>
+                </section>
+                <section class="form-section option-line"><label class="check-row"><input type="checkbox" bind:checked={includeCoverArt} /><span>{t.coverArt}</span></label></section>
+                <div class="task-actions"><button class="button button-primary run-button" type="button" onclick={() => startSampleDownload("audio")} disabled={isBusy}><Download aria-hidden="true" />{t.start}</button><button class="button button-secondary" type="button" onclick={stopQueue} disabled={!isBusy}><Square aria-hidden="true" />{t.stop}</button></div>
+              </div>
+              <aside class="media-preview" aria-label={t.presetAudio}><div class="preview-icon"><AudioLines aria-hidden="true" /></div><div class="preview-wave" aria-hidden="true">{#each Array(56) as _, i}<i style={`--height:${18 + ((i * 23 + 11) % 68)}%`}></i>{/each}</div><strong>{t.presetAudio}</strong><span>48 kHz · {audioBitrate} kbps</span><p>{t.demoBoundary}</p></aside>
+            </div>
+          </Tabs.Content>
+
+          <Tabs.Content value="convert" class="tab-panel">
+            <div class="workspace-grid">
+              <div class="task-form">
+                <section class="form-section source-file-section"><div class="section-title-row"><h3>{t.sourceFiles}</h3><button class="secondary-button" type="button" onclick={prepareFilePicker}><FolderOpen aria-hidden="true" />{t.chooseFiles}</button></div>
+                  {#if selectedFiles.length === 0}<p class="empty-files">{t.fileDialogCopy}</p>{:else}<ul class="sample-file-list">{#each selectedFiles as file}<li><FileHeadphone aria-hidden="true" /><span dir="ltr">{file}</span><small>{t.sampleOnly}</small></li>{/each}</ul>{/if}
+                </section>
+                <section class="form-section"><h3>{t.format}</h3><div class="option-grid"><label class="field-block"><span class="field-label">{t.format}</span><select class="text-input" bind:value={convertFormat}><option value="mp3">MP3</option><option value="mp4">MP4</option><option value="wav">WAV</option><option value="flac">FLAC</option><option value="webm">WebM</option></select></label><label class="field-block"><span class="field-label">{t.destination}</span><div class="input-action"><input class="text-input path-value" dir="ltr" readonly value={destination} /><button class="secondary-button" type="button" onclick={() => (destinationIndex = (destinationIndex + 1) % sampleDestinations.length)}><FolderOpen aria-hidden="true" />{t.chooseDestination}</button></div></label></div><small>{t.samplePathNote}</small></section>
+                <div class="task-actions"><button class="button button-primary run-button" type="button" onclick={prepareConversion} disabled={isBusy || selectedFiles.length === 0}><Play aria-hidden="true" />{t.start}</button><button class="button button-secondary" type="button" onclick={stopQueue} disabled={!isBusy}><Square aria-hidden="true" />{t.stop}</button></div>
+              </div>
+              <aside class="conversion-preview" aria-label={t.compareTitle}><span class="preview-kicker">{t.input}</span><strong dir="ltr">{selectedFiles[0] ?? "—"}</strong><div class="conversion-arrow" aria-hidden="true"><span></span><ArrowUpRight /></div><span class="preview-kicker">{t.result}</span><strong dir="ltr">{selectedFiles[0]?.replace(/\.[^.]+$/, `.${convertFormat}`) ?? "—"}</strong><p>{t.demoBoundary}</p></aside>
+            </div>
+          </Tabs.Content>
+
+          <Tabs.Content value="activity" class="tab-panel activity-panel">
+            <div class="activity-toolbar"><div><h3>{t.activity}</h3><p>{jobs.length === 0 ? t.emptyActivity : t.activityTab + " · " + jobs.length}</p></div><div class="activity-actions"><label class="filter-field"><span class="sr-only">{t.activity}</span><input class="text-input" type="search" bind:value={activityFilter} placeholder={t.activity} /></label><button class="secondary-button" type="button" onclick={clearDemo} title={t.reset}><Trash aria-hidden="true" /><span>{t.reset}</span></button></div></div>
+            {#if visibleJobs.length === 0}
+              <div class="activity-empty"><ScrollText aria-hidden="true" /><p>{jobs.length === 0 ? t.emptyActivity : t.noMatches}</p></div>
+            {:else}
+              <ul class="activity-list">{#each visibleJobs as job (job.id)}<li class="activity-item">
+                <div class="activity-icon" class:state-running={job.status === "running"} class:state-done={job.status === "complete"} class:state-failed={job.status === "failed" || job.status === "stopped"}>{#if job.status === "complete"}<Check aria-hidden="true" />{:else if job.status === "running"}<Activity aria-hidden="true" />{:else}<FileVideoCamera aria-hidden="true" />{/if}</div>
+                <div class="activity-main"><strong>{job.label}</strong><span>{job.detail}</span>{#if job.status === "running"}<progress max="100" value={job.progress} aria-label={`${job.label} ${job.progress}%`}></progress>{/if}</div>
+                <div class="activity-result"><small>{statusLabel(job.status)}</small><strong dir="ltr">{job.output}</strong></div>
+                {#if job.status === "stopped" || job.status === "failed" || job.status === "complete"}<button class="retry-button" type="button" onclick={() => retryJob(job)} disabled={isBusy} title={t.retry}><RotateCcw aria-hidden="true" /><span>{t.retry}</span></button>{/if}
+              </li>{/each}</ul>
+            {/if}
+            <div class="log-stream"><h4>{t.activityTab}</h4>{#if logEntries.length === 0}<p>{t.emptyActivity}</p>{:else}<ul>{#each logEntries as entry (entry.id)}<li><span class="log-mark" data-status={entry.status}></span><span>{entry.text}</span></li>{/each}</ul>{/if}</div>
+          </Tabs.Content>
+        </Tabs.Root>
+        <div class="app-bottomline"><span>{t.samplePathNote}</span></div>
+      </div>
+      <p class="sr-only" aria-live="polite" aria-atomic="true">{announcement}</p>
+      {#if notice}<p class="inline-notice" role="alert">{notice}</p>{/if}
+    </section>
+  </section>
+
+  <section class="workflow-section section-wrap" id="workflows" aria-labelledby="workflow-title" inert={fullDemoOpen}>
+    <div class="section-intro"><p class="section-overline">{t.workflowTitle}</p><h2 id="workflow-title">{t.workflowIntro}</h2></div>
+    <div class="workflow-rows">
+      <button class="workflow-row" type="button" onclick={() => applyPreset("video")}>
+        <span class="workflow-icon"><Download aria-hidden="true" /></span><span class="workflow-copy"><strong>{t.videoTab} · {t.presetVideo}</strong><span>{t.downloadCopy}</span></span><span class="workflow-arrow"><ArrowUpRight aria-hidden="true" /></span>
+      </button>
+      <button class="workflow-row" type="button" onclick={() => applyPreset("convert")}>
+        <span class="workflow-icon"><RefreshCw aria-hidden="true" /></span><span class="workflow-copy"><strong>{t.convertTab} · {t.presetConvert}</strong><span>{t.convertCopy}</span></span><span class="workflow-arrow"><ArrowUpRight aria-hidden="true" /></span>
+      </button>
+      <button class="workflow-row" type="button" onclick={openAi}>
+        <span class="workflow-icon"><Sparkles aria-hidden="true" /></span><span class="workflow-copy"><strong>{t.aiTitle}</strong><span>{t.assistantCopy}</span></span><span class="workflow-arrow"><ArrowUpRight aria-hidden="true" /></span>
+      </button>
+    </div>
+  </section>
+
+  <section class="compare-section section-wrap" id="compare" aria-labelledby="compare-title" inert={fullDemoOpen}>
+    <div class="compare-heading"><div><p class="section-overline">{t.compareTitle}</p><h2 id="compare-title">{t.compareIntro}</h2></div>
+      <div class="preset-switch" role="group" aria-label={t.compareTitle}>
+        <button type="button" aria-pressed={selectedPreset === "video"} onclick={() => (selectedPreset = "video")}>{t.presetVideo}</button>
+        <button type="button" aria-pressed={selectedPreset === "audio"} onclick={() => (selectedPreset = "audio")}>{t.presetAudio}</button>
+        <button type="button" aria-pressed={selectedPreset === "convert"} onclick={() => (selectedPreset = "convert")}>{t.presetConvert}</button>
       </div>
     </div>
-    <p class="demo-caption page-grid"><span>{t.inBrowser}</span><span>{t.demoNotice}</span><span>{t.localSimulation}</span></p>
-  </section>
-
-  <section class="workflows content-section" id="workflows">
-    <div class="section-lead page-grid"><h2>{t.workflowTitle}</h2><p>{t.workflowIntro}</p></div>
-    <div class="workflow-list">
-      <article class="workflow-row">
-        <div class="workflow-copy"><h3>{t.downloadTitle}</h3><p>{t.downloadBody}</p><button class="workflow-action" onclick={() => { mode = 'download'; document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth' }); }}>{t.tryFlow}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M5 3h8v8" /></svg></button></div>
-        <div class="workflow-fragment" data-ui><div class="fragment-head"><span>{t.urlType}</span><span class="mini-led"></span></div><div class="fragment-line"><b>video.example</b><span>/watch/sample</span></div><div class="fragment-meta"><span>{t.videoSource}</span><span>{t.resolution}</span></div></div>
-      </article>
-      <article class="workflow-row reverse">
-        <div class="workflow-copy"><h3>{t.convertTitle}</h3><p>{t.convertBody}</p><button class="workflow-action" onclick={() => { mode = 'convert'; document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth' }); }}>{t.tryFlow}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M5 3h8v8" /></svg></button></div>
-        <div class="workflow-fragment format-fragment" data-ui><div class="format-track"><span>WAV</span><i aria-hidden="true"><svg class="format-arrow" viewBox="0 0 18 16"><path d="M2 8h13M10 3l5 5-5 5" /></svg></i><strong>MP3</strong></div><div class="fragment-meta"><span>{t.recording}</span><span>{t.stereo}</span></div><div class="waveform" aria-hidden="true">{#each Array(40) as _, i}<i style={`--bar:${15 + ((i * 37 + 11) % 76)}%`}></i>{/each}</div></div>
-      </article>
-      <article class="workflow-row">
-        <div class="workflow-copy"><h3>{t.assistantTitle}</h3><p>{t.assistantBody}</p><button class="workflow-action" onclick={() => { mode = 'assistant'; document.getElementById('demo')?.scrollIntoView({ behavior: 'smooth' }); }}>{t.tryFlow}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M5 3h8v8" /></svg></button></div>
-        <div class="workflow-fragment plan-fragment" data-ui><div class="fragment-head"><span>{t.proposedQueue}</span><span>{t.reviewRequired}</span></div><div class="plan-step"><span class="step-check" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m3 8 3.2 3.2L13 4.5" /></svg></span><span>{t.sampleClipA}</span><b>MP4</b></div><div class="plan-step"><span class="step-check" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m3 8 3.2 3.2L13 4.5" /></svg></span><span>{t.sampleClipB}</span><b>MP4</b></div><div class="fragment-actions"><span>{t.nothingRuns}</span><button disabled>{t.confirmPlan}</button></div></div>
-      </article>
+    <div class="comparison-line" aria-live="polite">
+      <div class="comparison-side"><span>{t.input}</span><strong dir="ltr">{compareSample.source}</strong></div>
+      <div class="comparison-connector" aria-hidden="true"><span></span><RefreshCw /></div>
+      <div class="comparison-side comparison-output"><span>{t.result}</span><strong dir="ltr">{compareSample.output}</strong><small>{compareSample.detail}</small></div>
+      <button class="button button-secondary comparison-try" type="button" onclick={() => applyPreset(selectedPreset === "activity" ? "video" : selectedPreset)}>{t.tryDemo}<ArrowUpRight aria-hidden="true" /></button>
     </div>
   </section>
 
-  <section class="steps-section content-section">
-    <div class="section-lead page-grid"><h2>{t.stepsTitle}</h2></div>
-    <ol class="steps-list">{#each t.steps as step}<li><h3>{step.title}</h3><p>{step.body}</p><svg class="arrow-icon step-arrow" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 3v10h10M8 8l5 5" /></svg></li>{/each}</ol>
+  <section class="resources-section section-wrap" id="resources" aria-labelledby="resources-title" inert={fullDemoOpen}>
+    <div class="resources-copy"><p class="section-overline">{t.resourcesTitle}</p><h2 id="resources-title">{t.resourcesIntro}</h2></div>
+    <div class="resource-links">
+      <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer"><Download aria-hidden="true" /><span>{t.releases}</span><ArrowUpRight aria-hidden="true" /></a>
+      <a href={MANUAL_URL} target="_blank" rel="noopener noreferrer"><BookOpen aria-hidden="true" /><span>{t.manualLink}</span><ArrowUpRight aria-hidden="true" /></a>
+      <a href={API_URL} target="_blank" rel="noopener noreferrer"><Settings2 aria-hidden="true" /><span>{t.api}</span><ArrowUpRight aria-hidden="true" /></a>
+      <a href={REPOSITORY_URL} target="_blank" rel="noopener noreferrer"><ScrollText aria-hidden="true" /><span>{t.repository}</span><ArrowUpRight aria-hidden="true" /></a>
+    </div>
+    <div class="contact-strip"><span>{t.contact}</span><a href={PROFILE_URL} target="_blank" rel="noopener noreferrer">GitHub <ArrowUpRight aria-hidden="true" /></a><a href={DISCORD_URL} target="_blank" rel="noopener noreferrer">{t.discord} <ArrowUpRight aria-hidden="true" /></a><a href={EMAIL_URL}>{t.contact} · kingsleygithub@outlook.com</a></div>
   </section>
 
-  <!-- OpenAI-Codex: updated repository links. -->
-  <section class="about-section content-section" id="about">
-    <div class="about-copy"><h2>{t.aboutTitle}</h2><p>{t.aboutBody}</p><a class="text-link" href="https://github.com/KingsleyHK0323/Multimedia_Downloader" target="_blank" rel="noreferrer">{t.sourceCta}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M5 3h8v8" /></svg></a></div>
-    <ul class="facts-list">{#each t.facts as fact}<li><span class="fact-mark" aria-hidden="true"></span>{fact}</li>{/each}</ul>
-  </section>
-
-  <section class="source-callout content-section" id="resources">
-    <div><h2>{t.sourceTitle}</h2><p>{t.sourceBody}</p></div>
-    <div class="source-actions"><a class="top-cta" href="https://github.com/KingsleyHK0323/Multimedia_Downloader/releases" target="_blank" rel="noreferrer">{t.releaseCta}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M5 3h8v8" /></svg></a><a class="resource-link" href="https://github.com/KingsleyHK0323/Multimedia_Downloader/wiki" target="_blank" rel="noreferrer">{t.manualCta}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M5 3h8v8" /></svg></a><a class="resource-link" href="https://kingsleyhk0323.github.io/Multimedia_Downloader/api/" target="_blank" rel="noreferrer">{t.apiCta}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M5 3h8v8" /></svg></a><a class="resource-link" href="https://github.com/KingsleyHK0323/Multimedia_Downloader" target="_blank" rel="noreferrer">{t.sourceCta}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M5 3h8v8" /></svg></a><a class="community-link" href="https://discord.gg/aaUQVJeCgC" target="_blank" rel="noreferrer">{t.communityCta}<svg class="arrow-icon" aria-hidden="true" viewBox="0 0 16 16"><path d="M3 13 13 3M5 3h8v8" /></svg></a></div>
-  </section>
-
-  <section class="policies-section" aria-labelledby="policies-heading">
-    <div class="page-grid">
-      <div class="policies-heading"><h2 id="policies-heading">{p.title}</h2><p>{p.updated}</p></div>
-      <div class="policy-grid">
-        <article class="policy-card" id="terms" tabindex="-1" aria-labelledby="terms-heading"><h3 id="terms-heading">{p.termsTitle}</h3>{#each p.terms as paragraph}<p>{paragraph}</p>{/each}</article>
-        <article class="policy-card" id="privacy" tabindex="-1" aria-labelledby="privacy-heading"><h3 id="privacy-heading">{p.privacyTitle}</h3><p>{p.privacy[0]}</p><p>{p.privacy[1]} <a href="https://github.com/site/privacy" target="_blank" rel="noreferrer">{p.privacy[2]}</a> {p.privacy[3]}</p></article>
-        <article class="policy-card" id="cookies" tabindex="-1" aria-labelledby="cookies-heading"><h3 id="cookies-heading">{p.cookiesTitle}</h3><p>{p.cookies[0]}</p><p>{p.cookies[1]} <a href="https://github.com/site/privacy" target="_blank" rel="noreferrer">{p.cookies[2]}</a> {p.cookies[3]}</p></article>
-        <article class="policy-card" id="disclaimer" tabindex="-1" aria-labelledby="disclaimer-heading"><h3 id="disclaimer-heading">{p.disclaimerTitle}</h3>{#each p.disclaimer as paragraph}<p>{paragraph}</p>{/each}</article>
-        <article class="policy-card" id="copyright" tabindex="-1" aria-labelledby="copyright-heading">
-          <h3 id="copyright-heading">{p.copyrightTitle}</h3><p>{p.copyright[0]}</p>
-          <p>{p.copyright[1]} <a href="https://polyformproject.org/licenses/noncommercial/1.0.0/" target="_blank" rel="noreferrer">{p.copyright[2]}</a> {p.copyright[3]} <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">{p.copyright[4]}</a> {p.copyright[5]} <a href="https://github.com/contact/dmca" target="_blank" rel="noreferrer">{p.copyright[6]}</a>{p.copyright[7]}</p>
-        </article>
-        <article class="policy-card" id="accessibility" tabindex="-1" aria-labelledby="accessibility-heading">
-          <h3 id="accessibility-heading">{p.accessibilityTitle}</h3><p>{p.accessibility[0]} <a href="https://www.w3.org/TR/WCAG22/" target="_blank" rel="noreferrer">{p.accessibility[3]}</a>.</p>
-          <p>{p.accessibility[1]} <a href="https://github.com/KingsleyHK0323/Multimedia_Downloader/issues" target="_blank" rel="noreferrer">{p.accessibility[2]}</a>{p.accessibility[4]}</p>
-        </article>
-      </div>
+  <section class="policy-section section-wrap" aria-labelledby="policies-heading" lang={policyLang} dir="ltr" inert={fullDemoOpen}>
+    <div class="policy-lead"><div><p class="section-overline">{t.policies}</p><h2 id="policies-heading">{p.title}</h2><p class="policy-language-note">{t.policyLanguageNote}</p></div><span>{p.updated}</span></div>
+    <div class="policy-grid">
+      <article id="terms" class="policy-article" tabindex="-1" aria-labelledby="terms-heading"><h3 id="terms-heading">{p.termsTitle}</h3>{#each p.terms as paragraph}<p>{paragraph}</p>{/each}</article>
+      <article id="privacy" class="policy-article" tabindex="-1" aria-labelledby="privacy-heading"><h3 id="privacy-heading">{p.privacyTitle}</h3><p>{p.privacy[0]}</p><p>{p.privacy[1]} <a href="https://github.com/site/privacy" target="_blank" rel="noopener noreferrer">{p.privacy[2]}</a> {p.privacy[3]}</p></article>
+      <article id="cookies" class="policy-article" tabindex="-1" aria-labelledby="cookies-heading"><h3 id="cookies-heading">{p.cookiesTitle}</h3><p>{p.cookies[0]}</p><p>{p.cookies[1]} <a href="https://github.com/site/privacy" target="_blank" rel="noopener noreferrer">{p.cookies[2]}</a> {p.cookies[3]}</p></article>
+      <article id="disclaimer" class="policy-article" tabindex="-1" aria-labelledby="disclaimer-heading"><h3 id="disclaimer-heading">{p.disclaimerTitle}</h3>{#each p.disclaimer as paragraph}<p>{paragraph}</p>{/each}</article>
+      <article id="copyright" class="policy-article" tabindex="-1" aria-labelledby="copyright-heading"><h3 id="copyright-heading">{p.copyrightTitle}</h3><p>{p.copyright[0]}</p><p>{p.copyright[1]} <a href={POLYFORM_URL} target="_blank" rel="noopener noreferrer">{p.copyright[2]}</a> {p.copyright[3]} <a href={CONTENT_LICENSE_URL} target="_blank" rel="noopener noreferrer">{p.copyright[4]}</a> {p.copyright[5]} <a href="https://github.com/contact/dmca" target="_blank" rel="noopener noreferrer">{p.copyright[6]}</a>{p.copyright[7]}</p></article>
+      <article id="accessibility" class="policy-article" tabindex="-1" aria-labelledby="accessibility-heading"><h3 id="accessibility-heading">{p.accessibilityTitle}</h3><p>{p.accessibility[0]} <a href="https://www.w3.org/TR/WCAG22/" target="_blank" rel="noopener noreferrer">{p.accessibility[3]}</a>.</p><p>{p.accessibility[1]} <a href="https://github.com/KingsleyHK0323/Multimedia_Downloader/issues" target="_blank" rel="noopener noreferrer">{p.accessibility[2]}</a>{p.accessibility[4]}</p></article>
     </div>
   </section>
-
-  <footer class="site-footer"><a class="footer-name" href="#top">Multimedia Downloader<span> / {t.fieldGuide}</span></a><span>{t.footer}</span><div class="footer-links"><a href="#terms">{p.termsTitle}</a><a href="#privacy">{p.privacyTitle}</a><a href="#cookies">{p.cookiesTitle}</a><a href="#disclaimer">{p.disclaimerTitle}</a><a href="#copyright">{p.copyrightTitle}</a><a href="#accessibility">{p.accessibilityTitle}</a><a href="https://github.com/KingsleyHK0323/Multimedia_Downloader" target="_blank" rel="noreferrer">{t.source}</a><a href="https://discord.gg/aaUQVJeCgC" target="_blank" rel="noreferrer">{t.community}</a><a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">{t.contentLicense}</a><a href="https://polyformproject.org/licenses/noncommercial/1.0.0/" target="_blank" rel="noreferrer">{t.codeLicense}</a></div></footer>
 </main>
+
+<footer class="site-footer section-wrap" inert={fullDemoOpen}>
+  <a class="footer-brand" href="#top"><img src="/Multimedia_Downloader/app-icon.png" alt="" width="28" height="28" />Multimedia Downloader</a>
+  <div class="footer-policy-links"><a href="#terms">{p.termsTitle}</a><a href="#privacy">{p.privacyTitle}</a><a href="#cookies">{p.cookiesTitle}</a><a href="#disclaimer">{p.disclaimerTitle}</a><a href="#copyright">{p.copyrightTitle}</a><a href="#accessibility">{p.accessibilityTitle}</a></div>
+  <div class="footer-meta"><span>{t.footer}</span><span><a href={PROFILE_URL} target="_blank" rel="noopener noreferrer">Kingsley</a> · <a href={POLYFORM_URL} target="_blank" rel="noopener noreferrer">PolyForm Noncommercial 1.0.0</a> · <a href={CONTENT_LICENSE_URL} target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a> · <a href="/Multimedia_Downloader/licenses/THIRD_PARTY_NOTICES.txt">{t.thirdPartyNotices}</a></span></div>
+</footer>
+
+<Dialog.Root bind:open={filePickerOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay class="dialog-overlay" />
+    <Dialog.Content class="dialog-card" aria-describedby="file-dialog-description">
+      <div class="dialog-heading"><div><Dialog.Title class="dialog-title">{t.fileDialogTitle}</Dialog.Title><Dialog.Description id="file-dialog-description" class="dialog-description">{t.fileDialogCopy}</Dialog.Description></div><Dialog.Close class="tool-button" aria-label={t.cancel}><X aria-hidden="true" /></Dialog.Close></div>
+      <fieldset class="file-choice-list"><legend class="sr-only">{t.sourceFiles}</legend>{#each sampleFiles as file}<label><input type="checkbox" value={file} bind:group={pendingFiles} /><FileHeadphone aria-hidden="true" /><span dir="ltr">{file}</span><small>{t.sampleOnly}</small></label>{/each}</fieldset>
+      <div class="dialog-actions"><Dialog.Close class="button button-secondary">{t.cancel}</Dialog.Close><button class="button button-primary" type="button" onclick={confirmFiles}><Check aria-hidden="true" />{t.addSamples}</button></div>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
+
+<Dialog.Root bind:open={playlistOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay class="dialog-overlay" />
+    <Dialog.Content class="dialog-card" aria-describedby="playlist-dialog-description">
+      <div class="dialog-heading"><div><Dialog.Title class="dialog-title"><Clapperboard aria-hidden="true" />{t.playlistPreview}</Dialog.Title><Dialog.Description id="playlist-dialog-description" class="dialog-description">{t.playlistHelp}</Dialog.Description></div><Dialog.Close class="tool-button" aria-label={t.cancel}><X aria-hidden="true" /></Dialog.Close></div>
+      <fieldset class="file-choice-list"><legend class="sr-only">{t.playlistPreview}</legend>{#each videoSamples as sample}<label><input type="checkbox" value={sample.output} bind:group={pendingPlaylistIds} /><FileVideoCamera aria-hidden="true" /><span dir="ltr">{sample.label}</span><small>{t.sampleOnly}</small></label>{/each}</fieldset>
+      <div class="dialog-actions"><Dialog.Close class="button button-secondary">{t.cancel}</Dialog.Close><button class="button button-primary" type="button" onclick={confirmPlaylist}><Check aria-hidden="true" />{t.addSamples}</button></div>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
+
+<Dialog.Root bind:open={conversionConfirmOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay class="dialog-overlay" />
+    <Dialog.Content class="dialog-card" aria-describedby="conversion-review-description">
+      <div class="dialog-heading"><div><Dialog.Title class="dialog-title"><RefreshCw aria-hidden="true" />{t.batchReview}</Dialog.Title><Dialog.Description id="conversion-review-description" class="dialog-description">{t.demoBoundary}</Dialog.Description></div><Dialog.Close class="tool-button" aria-label={t.cancel}><X aria-hidden="true" /></Dialog.Close></div>
+      <ul class="batch-review-list">{#each plannedConversions as task}<li><FileHeadphone aria-hidden="true" /><span dir="ltr">{task.detail}</span><ArrowUpRight aria-hidden="true" /><code dir="ltr">{task.output}</code></li>{/each}</ul>
+      <div class="dialog-actions"><Dialog.Close class="button button-secondary">{t.cancel}</Dialog.Close><button class="button button-primary" type="button" onclick={confirmConversionBatch}><Check aria-hidden="true" />{t.batchConfirm}</button></div>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
+
+<Dialog.Root bind:open={aiOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay class="dialog-overlay" />
+    <Dialog.Content class="dialog-card dialog-ai" aria-describedby="ai-dialog-description">
+      <div class="dialog-heading"><div><Dialog.Title class="dialog-title"><Sparkles aria-hidden="true" />{t.aiTitle}</Dialog.Title><Dialog.Description id="ai-dialog-description" class="dialog-description">{t.noAiNetwork}</Dialog.Description></div><Dialog.Close class="tool-button" aria-label={t.cancel}><X aria-hidden="true" /></Dialog.Close></div>
+      <label class="field-block"><span class="field-label">{t.aiPrompt}</span><select class="text-input" bind:value={planPreset}><option value="pair">{t.presetVideo} + {t.presetAudio}</option><option value="convert">{t.presetConvert} × 2</option></select></label>
+      {#if planReady}<div class="plan-review"><span class="plan-check"><Check aria-hidden="true" /></span><div><strong>{t.planReview}</strong><ul>{#each plannedTasks as task}<li><b>{task.label}</b><span>{task.detail}</span><code dir="ltr">{task.output}</code></li>{/each}</ul></div></div>{/if}
+      <div class="dialog-note"><span class="signal-dot" aria-hidden="true"></span>{t.demoBoundary}</div>
+      <div class="dialog-actions">{#if planReady}<button class="button button-secondary" type="button" onclick={() => (planReady = false)}>{t.cancel}</button><button class="button button-primary" type="button" onclick={confirmSafePlan}><Check aria-hidden="true" />{t.confirmPlan}</button>{:else}<button class="button button-primary" type="button" onclick={preparePlan}><Sparkles aria-hidden="true" />{t.draftPlan}</button>{/if}</div>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
+
+<Dialog.Root bind:open={manualOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay class="dialog-overlay" />
+    <Dialog.Content class="dialog-card dialog-manual" aria-describedby="manual-dialog-description">
+      <div class="dialog-heading"><div><Dialog.Title class="dialog-title"><BookOpen aria-hidden="true" />{t.manualTitle}</Dialog.Title><Dialog.Description id="manual-dialog-description" class="dialog-description">{t.manualIntro}</Dialog.Description></div><Dialog.Close class="tool-button" aria-label={t.cancel}><X aria-hidden="true" /></Dialog.Close></div>
+      <div class="manual-sections">
+        <section><Download aria-hidden="true" /><div><h3>{t.videoTab} / {t.audioTab}</h3><p>{t.downloadCopy}</p></div></section>
+        <section><RefreshCw aria-hidden="true" /><div><h3>{t.convertTab}</h3><p>{t.convertCopy}</p></div></section>
+        <section><ScrollText aria-hidden="true" /><div><h3>{t.activityTab}</h3><p>{t.retryHint}</p></div></section>
+        <section><Sparkles aria-hidden="true" /><div><h3>{t.aiTitle}</h3><p>{t.assistantCopy} {t.noAiNetwork}</p></div></section>
+        <section><Settings2 aria-hidden="true" /><div><h3>{t.settingsTitle}</h3><p>{t.resetDemoHint}</p></div></section>
+      </div>
+      <div class="dialog-actions"><Dialog.Close class="button button-primary">{t.cancel}</Dialog.Close></div>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
+
+<Dialog.Root bind:open={settingsOpen}>
+  <Dialog.Portal>
+    <Dialog.Overlay class="dialog-overlay" />
+    <Dialog.Content class="dialog-card" aria-describedby="settings-dialog-description">
+      <div class="dialog-heading"><div><Dialog.Title class="dialog-title"><Settings2 aria-hidden="true" />{t.settingsTitle}</Dialog.Title><Dialog.Description id="settings-dialog-description" class="dialog-description">{t.resetDemoHint}</Dialog.Description></div><Dialog.Close class="tool-button" aria-label={t.cancel}><X aria-hidden="true" /></Dialog.Close></div>
+      <fieldset class="theme-picker"><legend>{t.theme}</legend><label><input type="radio" name="theme" value="system" bind:group={themeMode} /><Monitor aria-hidden="true" />{t.themeSystem}</label><label><input type="radio" name="theme" value="light" bind:group={themeMode} /><Sun aria-hidden="true" />{t.themeLight}</label><label><input type="radio" name="theme" value="dark" bind:group={themeMode} /><Moon aria-hidden="true" />{t.themeDark}</label></fieldset>
+      <label class="check-row interruption-toggle"><input type="checkbox" bind:checked={simulateInterruption} /><span>{t.simulateOnce}</span></label>
+      <label class="field-block settings-language"><span class="field-label">{t.language}</span><select class="text-input" bind:value={locale}>{#each locales as code}<option value={code}>{localeNames[code]}</option>{/each}</select></label>
+      <div class="dialog-note"><span class="signal-dot" aria-hidden="true"></span>{t.demoBoundary}</div>
+      <div class="dialog-actions"><button class="button button-secondary" type="button" onclick={clearDemo}><RotateCcw aria-hidden="true" />{t.reset}</button><Dialog.Close class="button button-primary">{t.cancel}</Dialog.Close></div>
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
