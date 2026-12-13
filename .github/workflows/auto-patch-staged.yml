@@ -813,8 +813,9 @@ jobs:
               // OpenAI-Codex_GitHub_REPO_Manager: check exact release-critical blob pins for new tags.
               // Historical tags may proceed only to read-only verification of their published provenance.
               const trustedFiles = new Map([
-                ['.github/workflows/release.yml', 'b31a78f3da97f115f204cdc1c41ac05de24de6d0'],
-                ['.github/workflows/release-build.yml', '6b6446171e44231f6f1ba28a93117e340ec9c30d'],
+                ['.github/workflows/release.yml', '4ed1b88fca23cc44ddf8fcff562e6c9162c46bed'],
+                ['.github/workflows/release-build.yml', '67e687192d4b5a7052ad1166ed15d298e156650a'],
+                ['.github/scripts/verify-release-build-source.mjs', 'e24a49e11344c1bb6929e2cfce96ae2e1e1d3266'],
                 ['.github/scripts/upload-release-assets.mjs', 'dfc8465957eedc56448bc1fe71fc086acaad509c'],
                 ['.github/scripts/verify-tag-protection.mjs', '12d61171e87bec08779e52648a77a7d7d5ac62ea'],
                 ['.github/scripts/select-release-artifacts.mjs', 'c7fd3a52e296ef311e230a13d9a8d96039bad621'],

@@ -424,9 +424,11 @@ async function prepareRelease() {
   args.workflowSha = prepared.head;
   const baseTree = state.trees.get(state.commits.get(fixedSha('a')).tree.sha);
   const headTree = state.trees.get(state.commits.get(prepared.head).tree.sha);
+  // OpenAI-Codex_GitHub_REPO_Manager: keep release provenance fixtures aligned with exact source blobs.
   const pins = [
-    ['.github/workflows/release.yml', 'b31a78f3da97f115f204cdc1c41ac05de24de6d0'],
-    ['.github/workflows/release-build.yml', '6b6446171e44231f6f1ba28a93117e340ec9c30d'],
+    ['.github/workflows/release.yml', '4ed1b88fca23cc44ddf8fcff562e6c9162c46bed'],
+    ['.github/workflows/release-build.yml', '67e687192d4b5a7052ad1166ed15d298e156650a'],
+    ['.github/scripts/verify-release-build-source.mjs', 'e24a49e11344c1bb6929e2cfce96ae2e1e1d3266'],
     ['.github/scripts/upload-release-assets.mjs', 'dfc8465957eedc56448bc1fe71fc086acaad509c'],
     ['.github/scripts/verify-tag-protection.mjs', '12d61171e87bec08779e52648a77a7d7d5ac62ea'],
     ['.github/scripts/select-release-artifacts.mjs', 'c7fd3a52e296ef311e230a13d9a8d96039bad621'],
@@ -668,7 +670,7 @@ test('accepts a published historical release after trusted run, check and asset 
     tree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = oldBuildBlob;
   }
   const currentTree = sourceTree.map(entry => ({ ...entry }));
-    currentTree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = '6b6446171e44231f6f1ba28a93117e340ec9c30d';
+    currentTree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = '67e687192d4b5a7052ad1166ed15d298e156650a';
   const currentTreeSha = fixedSha('8'), currentSha = fixedSha('e');
   state.trees.set(currentTreeSha, currentTree);
   state.commits.set(currentSha, { sha: currentSha, tree: { sha: currentTreeSha },
@@ -730,8 +732,8 @@ test('accepts a published historical release after trusted run, check and asset 
 test('trusted release pins match all current repository helper files', () => {
   const inspector = readFileSync(new URL('./inspect-merged-patch.mjs', import.meta.url), 'utf8');
   const entries = [...inspector.matchAll(/^\s*\['(\.github\/(?:workflows|scripts)\/[^']+)', '([0-9a-f]{40})'\],$/gm)];
-  assert.equal(entries.length, 10);
-  assert.equal(new Set(entries.map(entry => entry[1])).size, 10);
+  assert.equal(entries.length, 11);
+  assert.equal(new Set(entries.map(entry => entry[1])).size, 11);
   for (const [, path, expected] of entries) {
     const source = readFileSync(new URL('../../' + path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
     assert.equal(blobHash(source), expected, 'Trusted release helper changed: ' + path);

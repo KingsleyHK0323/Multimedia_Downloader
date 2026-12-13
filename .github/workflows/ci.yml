@@ -110,20 +110,26 @@ jobs:
             -o "$archive"
           printf '%s  %s\n' '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8' "$archive" | sha256sum -c -
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          # OpenAI-Codex_GitHub_REPO_Manager: lint a temporary copy with only the unsupported cache key removed.
+          lint_root="$RUNNER_TEMP/actionlint-release-workflows"
+          node .github/scripts/prepare-actionlint-release-workflows.mjs "$lint_root"
           # OpenAI-Codex_health_release_architecture: v1.7.12 predates these documented properties.
-          # The cleanup mock separately asserts queue=max without cancel-in-progress.
-          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= \
-            -ignore 'property "workflow_(sha|repository|file_path)" is not defined in object type' \
-            -ignore '^unexpected key "queue" for "concurrency" section[.]' \
-            .github/workflows/release.yml .github/workflows/release-build.yml .github/workflows/npm-package.yml \
-            .github/workflows/clean-merged-branches.yml .github/workflows/cleanup-associated-pr-probe.yml \
-            .github/workflows/first-interaction.yml .github/workflows/issue-pr-triage.yml \
-            .github/workflows/auto-format.yml .github/workflows/formatter-plan.yml .github/workflows/formatter-app-cas.yml \
-            .github/workflows/automation-health-cas.yml .github/workflows/website-cas.yml \
-            .github/workflows/automation-health.yml .github/workflows/automation-health-merge.yml \
-            .github/workflows/patch-release-observer.yml .github/workflows/auto-patch-release.yml \
-            .github/workflows/dependabot-auto-merge.yml .github/workflows/dependabot-retry.yml \
-            .github/workflows/auto-patch-staged.yml .github/workflows/auto-patch-cas-staged.yml
+          # Only the exact workflow-level cache-mode lines are removed in the temporary tree.
+          (
+            cd "$lint_root"
+            "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= \
+              -ignore 'property "workflow_(sha|repository|file_path)" is not defined in object type' \
+              -ignore '^unexpected key "queue" for "concurrency" section[.]' \
+              .github/workflows/release.yml .github/workflows/release-build.yml .github/workflows/npm-package.yml \
+              .github/workflows/clean-merged-branches.yml .github/workflows/cleanup-associated-pr-probe.yml \
+              .github/workflows/first-interaction.yml .github/workflows/issue-pr-triage.yml \
+              .github/workflows/auto-format.yml .github/workflows/formatter-plan.yml .github/workflows/formatter-app-cas.yml \
+              .github/workflows/automation-health-cas.yml .github/workflows/website-cas.yml \
+              .github/workflows/automation-health.yml .github/workflows/automation-health-merge.yml \
+              .github/workflows/patch-release-observer.yml .github/workflows/auto-patch-release.yml \
+              .github/workflows/dependabot-auto-merge.yml .github/workflows/dependabot-retry.yml \
+              .github/workflows/auto-patch-staged.yml .github/workflows/auto-patch-cas-staged.yml
+          )
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -132,7 +138,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Test release input validation
-        run: node --test .github/scripts/release-input-guard.test.mjs
+        run: node --test .github/scripts/release-input-guard.test.mjs .github/scripts/prepare-actionlint-release-workflows.test.mjs .github/scripts/verify-release-build-source.test.mjs
 
       # OpenAI-Codex_health_release_architecture: verify exact release PR marker matching.
       - name: Test automatic release PR marker

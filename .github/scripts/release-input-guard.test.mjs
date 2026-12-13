@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, posix } from 'node:path';
+import { delimiter, join, posix } from 'node:path';
 import test from 'node:test';
 
 // Extract the exact proposed guard from release.yml, not a duplicate copy.
@@ -135,12 +135,20 @@ test('builds and verification cannot obtain release write credentials', () => {
     assert.match(block, /contents: read/);
     assert.doesNotMatch(block, /contents: write|GH_TOKEN|secrets\.|gh release upload/);
     assert.match(block, /source_sha: \$\{\{ needs\.metadata\.outputs\.source_sha \}\}/);
+    assert.match(block, /source_tag: \$\{\{ needs\.metadata\.outputs\.tag \}\}/);
     assert.match(block, /uses: \.\/\.github\/workflows\/release-build\.yml/);
   }
   const reusable = readFileSync(new URL('../workflows/release-build.yml', import.meta.url), 'utf8');
-  assert.match(reusable, /ref: \$\{\{ needs\.validate\.outputs\.source_sha \}\}/);
+  assert.match(reusable, /ref: \$\{\{ github\.sha \}\}/);
+  assert.doesNotMatch(reusable, /ref:\s*\$\{\{[^}]*source_sha/);
+  assert.match(reusable, /verify-release-build-source\.mjs/);
+  assert.match(reusable, /git checkout --detach "\$VERIFIED_SOURCE_SHA"/);
   assert.match(reusable, /contents: read/);
   assert.doesNotMatch(reusable, /contents: write|GH_TOKEN|secrets\./);
+  for (const workflow of [source, reusable]) {
+    assert.equal((workflow.match(/^cache-mode: none\s*$/gm) || []).length, 1);
+    assert.doesNotMatch(workflow, /^\s{2,}cache-mode\s*:/m);
+  }
   const publisher = between('  publisher:\n', '\n  # OpenAI-Codex: apply the same asset');
   assert.match(publisher, /contents: write/);
   assert.match(publisher, /!cancelled\(\)/);
@@ -155,6 +163,31 @@ test('builds and verification cannot obtain release write credentials', () => {
   assert.match(between('  publish-beta:\n', '\n  # OpenAI-Codex: publish only complete builds'), /publisher/);
   assert.match(between('  publish-stable:\n', '\n  # OpenAI-Codex: dispatch package publication'), /publisher/);
 });
+
+// OpenAI-Codex_GitHub_REPO_Manager: assert trusted checkout and release cache boundaries.
+test('release builds validate the trusted event checkout before selecting source code', () => {
+  const reusable = readFileSync(new URL('../workflows/release-build.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const checkout = reusable.indexOf('      - uses: actions/checkout@v7\n');
+  const verify = reusable.indexOf('node .github/scripts/verify-release-build-source.mjs');
+  const sourceCheckout = reusable.indexOf('git checkout --detach "$VERIFIED_SOURCE_SHA"');
+  const sourceBuild = reusable.indexOf('Build Python engine sidecar (PyInstaller)');
+  assert.ok(checkout >= 0 && verify > checkout && sourceCheckout > verify && sourceBuild > sourceCheckout);
+  assert.match(reusable.slice(checkout, verify), /ref: \$\{\{ github\.sha \}\}/);
+  const checkoutStep = reusable.slice(checkout, reusable.indexOf('\n\n', checkout));
+  assert.match(checkoutStep, /fetch-depth: 0/);
+  assert.match(checkoutStep, /persist-credentials: false/);
+  assert.doesNotMatch(checkoutStep, /inputs\.source_sha|needs\.validate\.outputs\.source_sha/);
+  const verifyStep = reusable.slice(reusable.lastIndexOf('      - name: Verify trusted release build source', verify), sourceCheckout);
+  assert.match(verifyStep, /CALLER_WORKFLOW_REF: \$\{\{ github\.workflow_ref \}\}/);
+  assert.match(verifyStep, /SOURCE_SHA: \$\{\{ needs\.validate\.outputs\.source_sha \}\}/);
+
+  const msi = readFileSync(new URL('../workflows/windows-msi-folder-picker-acceptance.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  const msiBuild = msi.split('    uses: ./.github/workflows/release-build.yml\n')[1]?.split('\n\n')[0];
+  assert.ok(msiBuild);
+  assert.match(msiBuild, /source_sha: \$\{\{ needs\.verify-context\.outputs\.source_sha \}\}/);
+  assert.match(msiBuild, /verify_only: true/);
+  assert.doesNotMatch(msiBuild, /source_tag:/);
+});
 test('v4.3.3 publication stops before the metadata job makes an API request', () => {
   const workflow = readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const block = workflow.split('      - name: Validate tag and resolve its trusted source\n')[1]
@@ -168,7 +201,7 @@ test('v4.3.3 publication stops before the metadata job makes an API request', ()
   writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho unexpected-api >&2\nexit 91\n', { mode: 0o755 });
   const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', shell], {
     cwd: directory, encoding: 'utf8', timeout: 5000,
-    env: { ...process.env, PATH: bin + ':' + process.env.PATH, GITHUB_REPOSITORY: 'KingsleyHK0323/Multimedia_Downloader',
+    env: { ...process.env, PATH: [bin, process.env.PATH].join(delimiter), GITHUB_REPOSITORY: 'KingsleyHK0323/Multimedia_Downloader',
       TAG: 'v4.3.3', VERIFY_ONLY: 'false', ONLY: 'all', WORKFLOW_SHA: 'a'.repeat(40),
       WORKFLOW_REPOSITORY: 'KingsleyHK0323/Multimedia_Downloader', WORKFLOW_PATH: '.github/workflows/release.yml',
       GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/Source_Code' },
@@ -179,7 +212,7 @@ test('v4.3.3 publication stops before the metadata job makes an API request', ()
 });
 
 test('single-platform recovery never publishes a release or npm package', () => {
-  const source = readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const beta = source.split('  publish-beta:\n')[1]?.split('  # OpenAI-Codex: publish only complete builds')[0];
   const stable = source.split('  publish-stable:\n')[1]?.split('  # OpenAI-Codex: dispatch package publication')[0];
   assert.ok(beta && stable);
@@ -209,7 +242,7 @@ test('metadata resolves immutable tag targets and rejects non-ancestral commits'
     const output = join(directory, 'output-' + Math.random());
     const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', shell], {
       cwd: directory, encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, PATH: bin + ':' + process.env.PATH,
+      env: { ...process.env, PATH: [bin, process.env.PATH].join(delimiter),
         GITHUB_REPOSITORY: 'KingsleyHK0323/Multimedia_Downloader', GITHUB_EVENT_NAME: 'workflow_dispatch',
         GITHUB_REF: 'refs/heads/Source_Code', TAG: tag, VERIFY_ONLY: verifyOnly, ONLY: 'all',
         WORKFLOW_SHA: 'a'.repeat(40), WORKFLOW_REPOSITORY: 'KingsleyHK0323/Multimedia_Downloader',
@@ -225,7 +258,7 @@ test('metadata resolves immutable tag targets and rejects non-ancestral commits'
 });
 
 test('owner-only temporary PR runs build-only against its exact synthetic merge', () => {
-  const source = readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const prTrigger = source.split('  pull_request:\n')[1]?.split('\n  push:')[0];
   assert.ok(prTrigger);
   assert.match(prTrigger, /paths:/);
@@ -248,7 +281,7 @@ test('owner-only temporary PR runs build-only against its exact synthetic merge'
 });
 
 test('workflow concurrency uses an available context and npm job has one condition', () => {
-  const source = readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const group = source.split('\nconcurrency:\n')[1]?.split('\njobs:\n')[0];
   assert.ok(group);
   assert.doesNotMatch(group, /needs\./);
@@ -260,7 +293,7 @@ test('workflow concurrency uses an available context and npm job has one conditi
 });
 
 test('cloud release workflow lint is pinned and runs with read-only permissions', () => {
-  const source = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const job = source.split('  release-input-guard:\n')[1]?.split('\n  lint:')[0];
   assert.ok(job);
   assert.match(job, /permissions:\n      contents: read/);
@@ -268,6 +301,10 @@ test('cloud release workflow lint is pinned and runs with read-only permissions'
   assert.match(job, /actionlint_1\.7\.12_linux_amd64\.tar\.gz/);
   assert.match(job, /8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8/);
   assert.match(job, /\.github\/workflows\/release\.yml \.github\/workflows\/release-build\.yml/);
+  assert.match(job, /prepare-actionlint-release-workflows\.mjs/);
+  assert.doesNotMatch(job, /ignore[^\n]*cache-mode/);
+  assert.match(job, /verify-release-build-source\.test\.mjs/);
+  assert.match(job, /prepare-actionlint-release-workflows\.test\.mjs/);
 });
 
 test('PR metadata requires exact branch casing before trusted API data is consumed', () => {
@@ -289,7 +326,7 @@ test('PR metadata requires exact branch casing before trusted API data is consum
     const output = join(directory, 'output-' + Math.random());
     return spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', shell], {
       cwd: directory, encoding: 'utf8', timeout: 5000,
-      env: { ...process.env, PATH: bin + ':' + process.env.PATH,
+      env: { ...process.env, PATH: [bin, process.env.PATH].join(delimiter),
         GITHUB_REPOSITORY: 'KingsleyHK0323/Multimedia_Downloader', GITHUB_EVENT_NAME: 'pull_request',
         GITHUB_REF: 'refs/pull/81/merge', GITHUB_SHA: 'c'.repeat(40),
         GITHUB_HEAD_REF: headRef, GITHUB_BASE_REF: baseRef, TAG: '81/merge', VERIFY_ONLY: '', ONLY: 'all',
@@ -305,7 +342,7 @@ test('PR metadata requires exact branch casing before trusted API data is consum
 
 
 test('version-tag protections are checked with each job token before release writes', () => {
-  const source = readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
   const block = name => {
     const section = source.split('  ' + name + ':\n')[1];
     assert.ok(section, name);
