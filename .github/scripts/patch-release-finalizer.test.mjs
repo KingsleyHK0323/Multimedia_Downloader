@@ -58,9 +58,9 @@ function setup(options = {}) {
     merge_commit_sha: fixedSha('9'), labels: [], user: { id: 157894869 },
     base: { ref: 'Source_Code', repo: { id: 1251103365, full_name: fullName } },
     head: { ref: 'automation/protected-workflows', repo: { id: 1251103365, full_name: fullName } } };
-  const state = { source, prs: [source, anchor], refs: new Map([['Source_Code', fixedSha('a')]]),
+  const state = { source, prs: [source, anchor], versionPrNumber: 200, refs: new Map([['Source_Code', fixedSha('a')]]),
     commits: new Map(), trees: new Map(), blobs: new Map(), tags: new Map(), releaseRuns: [], release: null, writes: [], commitCounter: 0, treeCounter: 0 };
-  const baseFiles = files();
+  const baseFiles = files(options.version ?? '4.3.22');
   function createTreeSnapshot(data) {
     return Object.entries(data).map(([path, content]) => {
       const sha = blobHash(content);
@@ -165,7 +165,7 @@ function setup(options = {}) {
             const jobs = names.map(name => ({ name, run_id, status: 'completed', conclusion: 'success' }));
             return { data: { total_count: jobs.length, jobs } };
           }
-          const pr = state.prs.find(item => item.number === 200);
+          const pr = state.prs.find(item => item.number === state.versionPrNumber);
           const head = pr.head.sha, base = pr.base.sha, merge = fixedSha('f');
           const context = 'dependabot-context-' + base + '-' + head + '-' + merge;
           const names = run_id === 11
@@ -191,7 +191,7 @@ function setup(options = {}) {
           (!parameters.head || parameters.head === owner + ':' + pr.head?.ref) &&
           (!parameters.base || parameters.base === pr.base?.ref));
       }
-      if (method === 'repos.commitPulls') return state.prs.filter(pr => pr.number === 200 && pr.merged === true);
+      if (method === 'repos.commitPulls') return state.prs.filter(pr => pr.number === state.versionPrNumber && pr.merged === true);
       if (method === 'repos.releaseAssets') {
         return [
           'Multimedia.Downloader-4.3.23-1.x86_64.rpm', 'Multimedia.Downloader_4.3.23_amd64.AppImage',
@@ -330,7 +330,7 @@ function setup(options = {}) {
 }
 
 async function prepareCas(options = {}) {
-  const { state, args } = setup();
+  const { state, args } = setup(options);
   const prepared = await reconcileVersionPr(args);
   const pr = state.prs.find(item => item.number === prepared.pr);
   pr.changed_files = 10;
@@ -415,8 +415,8 @@ async function prepareCas(options = {}) {
 }
 
 
-async function prepareRelease() {
-  const { state, args, prepared } = await prepareCas();
+async function prepareRelease(options = {}) {
+  const { state, args, prepared } = await prepareCas(options);
   const pr = state.prs.find(item => item.number === prepared.pr);
   pr.state = 'closed'; pr.merged = true; pr.merged_at = '2026-11-22T09:01:00Z';
   pr.merge_commit_sha = prepared.head;
@@ -660,28 +660,72 @@ test('waits for a tag-push release run without dispatching a duplicate', async (
   assert.deepEqual(state.writes, []);
 });
 
-test('accepts a published historical release after trusted run, check and asset proof despite newer release helpers', async () => {
-  const { state, args, prepared } = await prepareRelease();
-  const tag = 'v4.3.23', H = prepared.head, fullName = owner + '/' + repo;
+// Mock fixture mirrors verified GitHub metadata for PR #174, tag v4.3.27 and run 48967512775.
+// The mock replays release proof responses and performs no live GitHub API calls.
+test('verifies published v4.3.27 from historical PR #174 whose tree predates the verifier', async () => {
+  const { state, args, prepared } = await prepareRelease({ version: '4.3.26' });
+  const tag = 'v4.3.27', H = 'a076559ca19c9e9cae52fc15228fa8f73a6f7d15';
+  const sourceBase = '0390a0a52b5ce6ead28f6a971bc734dd644a3b5c';
+  const currentSha = 'a9c2f2b75ee80ea98af248d1592f5c413cacc193';
+  const fullName = owner + '/' + repo;
+  const previousHead = prepared.head;
+  const versionPr = state.prs.find(item => item.number === state.versionPrNumber);
+  versionPr.number = 174;
+  versionPr.base.sha = sourceBase;
+  versionPr.head.sha = H;
+  versionPr.merge_commit_sha = H;
+  versionPr.html_url = 'https://github.com/' + fullName + '/pull/174';
+  versionPr.body = '<!-- automatic-patch-source:173:' + sourceBase + ' -->\n\n' +
+    'Prepares the version update for the verified merged source PR.';
+  state.versionPrNumber = 174;
+  state.refs.set(versionPr.head.ref, H);
+  state.source.number = 173;
+  state.source.merge_commit_sha = sourceBase;
+  state.commits.set(sourceBase, { sha: sourceBase,
+    tree: state.commits.get(fixedSha('a')).tree, parents: [{ sha: fixedSha('9') }],
+    message: 'fix(termux): validate FFmpeg startup and document launch setup (#173)' });
+  const versionMessage = state.commits.get(previousHead).message
+    .replaceAll('#42', '#173').replace('Patch-Source-SHA: ' + fixedSha('b'), 'Patch-Source-SHA: ' + sourceBase);
+  state.commits.set(H, { ...state.commits.get(previousHead), sha: H,
+    parents: [{ sha: sourceBase }], message: versionMessage });
   const baseTree = state.trees.get(state.commits.get(fixedSha('a')).tree.sha);
-  const sourceTree = state.trees.get(state.commits.get(H).tree.sha);
-  const oldBuildBlob = '84f09b35dfe47a4433a89f8232be0103362b38ac';
+  const sourceTree = state.trees.get(state.commits.get(previousHead).tree.sha);
+  const oldReleaseBlob = 'b31a78f3da97f115f204cdc1c41ac05de24de6d0';
+  const oldBuildBlob = '84f09b573edd8cbb94bee12b6c9d8f7701b3a0a8';
   for (const tree of [baseTree, sourceTree]) {
+    tree.find(entry => entry.path === '.github/workflows/release.yml').sha = oldReleaseBlob;
     tree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = oldBuildBlob;
   }
   const currentTree = sourceTree.map(entry => ({ ...entry }));
-    currentTree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = '67e687192d4b5a7052ad1166ed15d298e156650a';
-  const currentTreeSha = fixedSha('8'), currentSha = fixedSha('e');
+  currentTree.find(entry => entry.path === '.github/workflows/release.yml').sha = '4ed1b88fca23cc44ddf8fcff562e6c9162c46bed';
+  currentTree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = '67e687192d4b5a7052ad1166ed15d298e156650a';
+  const verifierPath = '.github/scripts/verify-release-build-source.mjs';
+  assert.deepEqual(currentTree.filter(entry => entry.path === verifierPath).map(entry => entry.sha),
+    ['e24a49e11344c1bb6929e2cfce96ae2e1e1d3266']);
+  for (const tree of new Set([baseTree, sourceTree])) {
+    const verifierEntries = tree.filter(entry => entry.path === verifierPath);
+    assert.equal(verifierEntries.length, 1);
+    tree.splice(tree.indexOf(verifierEntries[0]), 1);
+  }
+  assert.equal(sourceTree.some(entry => entry.path === verifierPath), false,
+    'The historical v4.3.27 source tree predates the pinned verifier.');
+  const currentTreeSha = fixedSha('8');
   state.trees.set(currentTreeSha, currentTree);
   state.commits.set(currentSha, { sha: currentSha, tree: { sha: currentTreeSha },
-    parents: [{ sha: H }], message: 'Update release helper after publication' });
+    parents: [{ sha: H }], message: 'Harden release source provenance and cache isolation (#184)' });
   state.refs.set('Source_Code', currentSha);
   args.workflowSha = currentSha;
+  prepared.head = H;
+  await assert.rejects(reconcilePatchReleases(args),
+    /release provenance helper changed or differs from Source_Code; refusing to create a new version tag/);
+  assert.equal(state.tags.has(tag), false);
+  assert.deepEqual(state.writes, [], 'A legacy source tree cannot create a new tag.');
+
   state.tags.set(tag, H);
   state.source.labels = [];
-  state.release = { id: 7, tag_name: tag, draft: false, prerelease: false, published_at: '2026-11-22T10:06:00Z' };
+  state.release = { id: 479410735, tag_name: tag, draft: false, prerelease: false, published_at: '2026-12-12T11:23:40Z' };
   const repository = { id: 1251103365, full_name: fullName };
-  state.releaseRun = { id: 13, check_suite_id: 44, name: 'Release build', path: '.github/workflows/release.yml',
+  state.releaseRun = { id: 48967512775, check_suite_id: 132380315324, name: 'Release build', path: '.github/workflows/release.yml',
     workflow_id: 315481913, event: 'push', head_sha: H, head_branch: tag,
     actor: { id: 359694872, login: 'kingsley-multimedia-automation[bot]', type: 'Bot' },
     repository, head_repository: repository, status: 'completed', conclusion: 'success', run_attempt: 1 };
@@ -693,39 +737,123 @@ test('accepts a published historical release after trusted run, check and asset 
     'publish-stable': ['Verify installers and exact-commit tests'],
   };
   const checkMap = new Map();
-  const jobs = Object.entries(steps).map(([name, values], index) => {
-    const id = 500 + index;
+  const jobProof = {
+    metadata: [150610577965, '2026-12-12T11:14:46Z', '2026-12-12T11:14:52Z'],
+    setup: [150610620009, '2026-12-12T11:14:54Z', '2026-12-12T11:15:00Z'],
+    publisher: [150612740455, '2026-12-12T11:22:14Z', '2026-12-12T11:23:30Z'],
+    'publish-stable': [150613116102, '2026-12-12T11:23:32Z', '2026-12-12T11:23:41Z'],
+  };
+  const jobs = Object.entries(steps).map(([name, values]) => {
+    const [id, started_at, completed_at] = jobProof[name];
     checkMap.set(id, { id, name, head_sha: H, status: 'completed', conclusion: 'success',
-      app: { id: 15368 }, check_suite: { id: 44 } });
-    return { id, name, run_id: 13, run_attempt: 1, head_sha: H, status: 'completed', conclusion: 'success',
-      started_at: name === 'publish-stable' ? '2026-11-22T10:05:00Z' : '2026-11-22T10:00:00Z',
-      completed_at: name === 'publish-stable' ? '2026-11-22T10:07:00Z' : '2026-11-22T10:04:00Z',
+      app: { id: 15368 }, check_suite: { id: 132380315324 } });
+    return { id, name, run_id: 48967512775, run_attempt: 1, head_sha: H, status: 'completed', conclusion: 'success',
+      started_at, completed_at,
       check_run_url: 'https://api.github.com/repos/' + fullName + '/check-runs/' + id,
       steps: values.map(value => ({ name: value, status: 'completed', conclusion: 'success' })) };
   });
   const prevJobs = args.github.rest.actions.listJobsForWorkflowRunAttempt;
-  args.github.rest.actions.listJobsForWorkflowRunAttempt = async value => value.run_id === 13
+  args.github.rest.actions.listJobsForWorkflowRunAttempt = async value => value.run_id === 48967512775
     ? { data: { total_count: jobs.length, jobs } } : prevJobs(value);
   const prevChecks = args.github.rest.checks.get;
   args.github.rest.checks.get = async value => checkMap.has(value.check_run_id)
     ? { data: checkMap.get(value.check_run_id) } : prevChecks(value);
   const names = [
-    'Multimedia.Downloader-4.3.23-1.x86_64.rpm', 'Multimedia.Downloader_4.3.23_amd64.AppImage',
-    'Multimedia.Downloader_4.3.23_amd64.deb', 'Multimedia.Downloader_4.3.23_aarch64.dmg',
-    'Multimedia.Downloader_4.3.23_x64-setup.exe', 'Multimedia.Downloader_4.3.23_x64_en-US.msi',
+    'Multimedia.Downloader-4.3.27-1.x86_64.rpm', 'Multimedia.Downloader_4.3.27_amd64.AppImage',
+    'Multimedia.Downloader_4.3.27_amd64.deb', 'Multimedia.Downloader_4.3.27_aarch64.dmg',
+    'Multimedia.Downloader_4.3.27_x64-setup.exe', 'Multimedia.Downloader_4.3.27_x64_en-US.msi',
   ];
-  const assets = names.map((name, index) => ({ id: index + 1, name, size: index + 1,
-    digest: 'sha256:' + String(index).repeat(64), state: 'uploaded',
-    created_at: '2026-11-22T10:02:00Z', updated_at: '2026-11-22T10:02:00Z',
+  const assetProof = new Map([
+    ['Multimedia.Downloader-4.3.27-1.x86_64.rpm', { id: 869799829, size: 72583129, state: 'uploaded',
+      digest: 'sha256:04f38a4251a10ba143ae0db8a71d398244b32cbffb09dd3c7c86e98348783aad',
+      created_at: '2026-12-12T11:23:22Z', updated_at: '2026-12-12T11:23:26Z' }],
+    ['Multimedia.Downloader_4.3.27_aarch64.dmg', { id: 869798026, size: 62144275, state: 'uploaded',
+      digest: 'sha256:f54665f8b805323825f43821aac17b38918c8c8490becca59881ee7b7f9f9e7f',
+      created_at: '2026-12-12T11:22:48Z', updated_at: '2026-12-12T11:22:51Z' }],
+    ['Multimedia.Downloader_4.3.27_amd64.AppImage', { id: 869798263, size: 143821304, state: 'uploaded',
+      digest: 'sha256:6e6bab9bdbf591b9c87d2c5c272e5ee653d37384f2a635251de7d1c875c6fdc9',
+      created_at: '2026-12-12T11:22:55Z', updated_at: '2026-12-12T11:23:01Z' }],
+    ['Multimedia.Downloader_4.3.27_amd64.deb', { id: 869798727, size: 72487744, state: 'uploaded',
+      digest: 'sha256:e31d79de11ca2bae6c354e24ac19c85875329ce2609169f2976ef2613fc52837',
+      created_at: '2026-12-12T11:23:04Z', updated_at: '2026-12-12T11:23:07Z' }],
+    ['Multimedia.Downloader_4.3.27_x64-setup.exe', { id: 869799462, size: 71654651, state: 'uploaded',
+      digest: 'sha256:13c79068104d5c25578cd85d24b509c03ce6ace67e2d5071ea6fed62970388b5',
+      created_at: '2026-12-12T11:23:16Z', updated_at: '2026-12-12T11:23:19Z' }],
+    ['Multimedia.Downloader_4.3.27_x64_en-US.msi', { id: 869799011, size: 94675146, state: 'uploaded',
+      digest: 'sha256:4701b818d0627f224c4c6b5606fc1684b3fffd49e8d9b8c67e025ef8c66441f6',
+      created_at: '2026-12-12T11:23:10Z', updated_at: '2026-12-12T11:23:13Z' }],
+  ]);
+  const assets = names.map(name => ({ ...assetProof.get(name), name,
     uploader: { id: 41898282, login: 'github-actions[bot]', type: 'Bot' } }));
   const priorPaginate = args.github.paginate;
-  args.github.paginate = async (method, parameters) => method === 'repos.releaseAssets'
-    ? assets : priorPaginate(method, parameters);
+  let assetProofReads = 0;
+  args.github.paginate = async (method, parameters) => {
+    if (method === 'repos.releaseAssets') { assetProofReads++; return assets; }
+    return priorPaginate(method, parameters);
+  };
   const result = await reconcilePatchReleases(args);
   assert.equal(result.status, 'ready');
-  assert.deepEqual(result.completed, [42]);
+  assert.deepEqual(result.completed, [173]);
   assert.equal((await reconcileVersionPr({ ...args, verifiedCompleted: result.completed })).status, 'idle');
+  assert.equal(assetProofReads, 2, 'The published release proof is read before and after verification.');
   assert.deepEqual(state.writes, []);
+});
+
+test('rejects unsafe provenance entries in current and historical trees without writes', async () => {
+  const verifierPath = '.github/scripts/verify-release-build-source.mjs';
+  const cases = [
+    { name: 'current verifier missing', target: 'current', path: verifierPath,
+      mutate: tree => tree.splice(tree.findIndex(entry => entry.path === verifierPath), 1),
+      expected: /missing or unsafe/ },
+    { name: 'current verifier duplicated', target: 'current', path: verifierPath,
+      mutate: tree => tree.push({ ...tree.find(entry => entry.path === verifierPath) }),
+      expected: /missing or unsafe/ },
+    { name: 'current verifier is a symlink', target: 'current', path: verifierPath,
+      mutate: tree => { tree.find(entry => entry.path === verifierPath).mode = '120000'; },
+      expected: /missing or unsafe/ },
+    { name: 'current verifier has an unexpected executable mode', target: 'current', path: verifierPath,
+      mutate: tree => { tree.find(entry => entry.path === verifierPath).mode = '100755'; },
+      expected: /missing or unsafe/ },
+    { name: 'current verifier pin differs', target: 'current', path: verifierPath,
+      mutate: tree => { tree.find(entry => entry.path === verifierPath).sha = fixedSha('d'); },
+      expected: /changed or differs from Source_Code/ },
+    { name: 'historical source lacks a different pinned file', target: 'source',
+      path: '.github/workflows/release.yml',
+      mutate: (tree, path) => tree.splice(tree.findIndex(entry => entry.path === path), 1),
+      expected: /missing or unsafe/ },
+    { name: 'historical verifier is duplicated', target: 'source', path: verifierPath,
+      mutate: tree => tree.push({ ...tree.find(entry => entry.path === verifierPath) }),
+      expected: /missing or unsafe|Duplicate tree path/ },
+    { name: 'historical verifier is a symlink', target: 'source', path: verifierPath,
+      mutate: tree => { tree.find(entry => entry.path === verifierPath).mode = '120000'; },
+      expected: /missing or unsafe|Candidate changed a path, type, or mode/ },
+    { name: 'historical verifier has an unexpected executable mode', target: 'source', path: verifierPath,
+      mutate: tree => { tree.find(entry => entry.path === verifierPath).mode = '100755'; },
+      expected: /missing or unsafe|Candidate changed a path, type, or mode/ },
+    { name: 'historical verifier pin differs without a tag', target: 'source', path: verifierPath,
+      mutate: tree => { tree.find(entry => entry.path === verifierPath).sha = fixedSha('d'); },
+      expected: /refusing to create a new version tag/ },
+  ];
+  for (const scenario of cases) {
+    const { state, args, prepared } = await prepareRelease();
+    const headTree = state.trees.get(state.commits.get(prepared.head).tree.sha);
+    const currentTree = headTree.map(entry => ({ ...entry }));
+    if (scenario.target === 'current') {
+      scenario.mutate(currentTree, scenario.path);
+    } else {
+      const baseTree = state.trees.get(state.commits.get(fixedSha('a')).tree.sha);
+      scenario.mutate(baseTree, scenario.path);
+      scenario.mutate(headTree, scenario.path);
+    }
+    const currentTreeSha = fixedSha('8'), currentSha = fixedSha('e');
+    state.trees.set(currentTreeSha, currentTree);
+    state.commits.set(currentSha, { sha: currentSha, tree: { sha: currentTreeSha },
+      parents: [{ sha: prepared.head }], message: 'Update Source_Code provenance fixture' });
+    state.refs.set('Source_Code', currentSha);
+    args.workflowSha = currentSha;
+    await assert.rejects(reconcilePatchReleases(args), scenario.expected, scenario.name);
+    assert.deepEqual(state.writes, [], scenario.name + ' must remain read-only.');
+  }
 });
 
 // OpenAI-Codex_GitHub_REPO_Manager: release helper updates must refresh trusted blob pins.

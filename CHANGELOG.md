@@ -14,6 +14,7 @@
 
 - Add a native folder chooser to desktop download and conversion output controls while preserving server-relative web paths. (OpenAI-Codex_Source_Code)
 - Trigger automatic patch releases from successful trusted Source_Code CI, require current release provenance for new tags, and verify published provenance before accepting historical tags. (OpenAI-Codex_GitHub_REPO_Manager)
+- Allow historical version PRs without the newly pinned release-build verifier only for read-only verification of an existing release, while requiring the verifier pin in current Source_Code. (OpenAI-Codex_GitHub_REPO_Manager)
 - Remove shared Rust caching from release builds and disable automatic package-manager caching in release and npm publication workflows. (OpenAI-Codex_GitHub_REPO_Manager)
 - Disable GitHub Actions cache access in release workflows and verify event, tag, and Source_Code provenance before checking out release build sources. (OpenAI-Codex_GitHub_REPO_Manager)
 - Initialize the isolated actionlint workflow copy as a local project so reusable workflow metadata remains validated. (OpenAI-Codex_GitHub_REPO_Manager)
