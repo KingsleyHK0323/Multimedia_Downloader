@@ -13,7 +13,7 @@
 ### Unreleased
 
 - Add a native folder chooser to desktop download and conversion output controls while preserving server-relative web paths. (OpenAI-Codex_Source_Code)
-
+- Trigger automatic patch releases from successful trusted Source_Code CI, pin release-critical files across workflow updates, and prevent manual builds from saving shared Rust caches. (OpenAI-Codex_GitHub_REPO_Manager)
 - Harden web upload path checks, keep sidecar exception details out of HTTP error responses, and match Douyin/TikTok URLs by parsed host. (OpenAI-Codex)
 
 ### [4.3.27] — 2026-12-12
