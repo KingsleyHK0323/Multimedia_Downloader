@@ -426,7 +426,7 @@ async function prepareRelease() {
   const headTree = state.trees.get(state.commits.get(prepared.head).tree.sha);
   const pins = [
     ['.github/workflows/release.yml', 'b31a78f3da97f115f204cdc1c41ac05de24de6d0'],
-    ['.github/workflows/release-build.yml', 'd03ae14b434d3c4c71165043a0f1e80d934902a5'],
+    ['.github/workflows/release-build.yml', '6b6446171e44231f6f1ba28a93117e340ec9c30d'],
     ['.github/scripts/upload-release-assets.mjs', 'dfc8465957eedc56448bc1fe71fc086acaad509c'],
     ['.github/scripts/verify-tag-protection.mjs', '12d61171e87bec08779e52648a77a7d7d5ac62ea'],
     ['.github/scripts/select-release-artifacts.mjs', 'c7fd3a52e296ef311e230a13d9a8d96039bad621'],
@@ -668,7 +668,7 @@ test('accepts a published historical release after trusted run, check and asset 
     tree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = oldBuildBlob;
   }
   const currentTree = sourceTree.map(entry => ({ ...entry }));
-  currentTree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = 'd03ae14b434d3c4c71165043a0f1e80d934902a5';
+    currentTree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = '6b6446171e44231f6f1ba28a93117e340ec9c30d';
   const currentTreeSha = fixedSha('8'), currentSha = fixedSha('e');
   state.trees.set(currentTreeSha, currentTree);
   state.commits.set(currentSha, { sha: currentSha, tree: { sha: currentTreeSha },
@@ -726,7 +726,7 @@ test('accepts a published historical release after trusted run, check and asset 
   assert.deepEqual(state.writes, []);
 });
 
-// OpenAI-Codex: a release helper update must refresh the trusted blob pins.
+// OpenAI-Codex_GitHub_REPO_Manager: release helper updates must refresh trusted blob pins.
 test('trusted release pins match all current repository helper files', () => {
   const inspector = readFileSync(new URL('./inspect-merged-patch.mjs', import.meta.url), 'utf8');
   const entries = [...inspector.matchAll(/^\s*\['(\.github\/(?:workflows|scripts)\/[^']+)', '([0-9a-f]{40})'\],$/gm)];
