@@ -34,6 +34,11 @@ test('requires explicit patch mode and trusted ref before creating an App token'
   assert.match(workflow, /group: automation-service-reconcile/);
   assert.doesNotMatch(workflow, /actions\/checkout|pull_request_target|import\(/);
   assert.match(workflow, /\[\[ "\$tip" == "\$WORKFLOW_SHA" \]\]/);
+  assert.ok(workflow.includes('id: verify-source'));
+  assert.ok(workflow.includes('current=false'));
+  assert.ok(workflow.includes('::notice::Source_Code advanced after this run was queued'));
+  assert.equal(workflow.split("steps.verify-source.outputs.current == 'true'").length - 1, 2);
+  assert.doesNotMatch(workflow, /Source_Code changed before token creation/);
   const finalizer = workflow.indexOf('const state = await reconcilePatchReleases');
   const writer = workflow.indexOf('const result = await reconcileVersionPr', finalizer);
   assert.ok(finalizer > token && writer > finalizer);

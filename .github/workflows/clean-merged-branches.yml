@@ -2,8 +2,6 @@
 name: Clean merged branches
 
 on:
-  pull_request_target:
-    types: [closed]
   workflow_run:
     workflows: [CI, Website build check]
     types: [completed]
@@ -32,7 +30,6 @@ concurrency:
 
 jobs:
   cleanup:
-    if: github.event_name != 'pull_request_target' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -63,10 +60,10 @@ jobs:
               return parsed;
             };
             const event = context.eventName;
-            if (!['pull_request_target', 'workflow_dispatch', 'workflow_run', 'schedule'].includes(event)) {
+            if (!['workflow_dispatch', 'workflow_run', 'schedule'].includes(event)) {
               throw new Error('Unsupported cleanup event.');
             }
-            if (event !== 'pull_request_target' && context.ref !== 'refs/heads/Source_Code') {
+            if (context.ref !== 'refs/heads/Source_Code') {
               throw new Error('Cleanup must run from the exact Source_Code ref.');
             }
             const getPr = async (id) => (await github.rest.pulls.get({ owner, repo, pull_number: id })).data;
@@ -177,8 +174,8 @@ jobs:
               }
               core.info('Removed unchanged merged branch for PR #' + id + '.');
             };
-            if (event === 'workflow_dispatch' || event === 'pull_request_target') {
-              const id = event === 'workflow_dispatch' ? number(process.env.MANUAL_PR) : number(context.payload.pull_request?.number);
+            if (event === 'workflow_dispatch') {
+              const id = number(process.env.MANUAL_PR);
               await clean(id);
               return;
             }

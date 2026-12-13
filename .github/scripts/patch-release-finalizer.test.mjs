@@ -426,7 +426,7 @@ async function prepareRelease() {
   const headTree = state.trees.get(state.commits.get(prepared.head).tree.sha);
   const pins = [
     ['.github/workflows/release.yml', 'b31a78f3da97f115f204cdc1c41ac05de24de6d0'],
-    ['.github/workflows/release-build.yml', 'f37898edfe637f4b01a284d345b4198bf6763598'],
+    ['.github/workflows/release-build.yml', 'd03ae14b434d3c4c71165043a0f1e80d934902a5'],
     ['.github/scripts/upload-release-assets.mjs', 'dfc8465957eedc56448bc1fe71fc086acaad509c'],
     ['.github/scripts/verify-tag-protection.mjs', '12d61171e87bec08779e52648a77a7d7d5ac62ea'],
     ['.github/scripts/select-release-artifacts.mjs', 'c7fd3a52e296ef311e230a13d9a8d96039bad621'],
@@ -658,9 +658,23 @@ test('waits for a tag-push release run without dispatching a duplicate', async (
   assert.deepEqual(state.writes, []);
 });
 
-test('accepts a published release only after trusted run, check and asset proof, then unblocks the writer', async () => {
+test('accepts a published historical release after trusted run, check and asset proof despite newer release helpers', async () => {
   const { state, args, prepared } = await prepareRelease();
   const tag = 'v4.3.23', H = prepared.head, fullName = owner + '/' + repo;
+  const baseTree = state.trees.get(state.commits.get(fixedSha('a')).tree.sha);
+  const sourceTree = state.trees.get(state.commits.get(H).tree.sha);
+  const oldBuildBlob = '84f09b35dfe47a4433a89f8232be0103362b38ac';
+  for (const tree of [baseTree, sourceTree]) {
+    tree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = oldBuildBlob;
+  }
+  const currentTree = sourceTree.map(entry => ({ ...entry }));
+  currentTree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = 'd03ae14b434d3c4c71165043a0f1e80d934902a5';
+  const currentTreeSha = fixedSha('8'), currentSha = fixedSha('e');
+  state.trees.set(currentTreeSha, currentTree);
+  state.commits.set(currentSha, { sha: currentSha, tree: { sha: currentTreeSha },
+    parents: [{ sha: H }], message: 'Update release helper after publication' });
+  state.refs.set('Source_Code', currentSha);
+  args.workflowSha = currentSha;
   state.tags.set(tag, H);
   state.source.labels = [];
   state.release = { id: 7, tag_name: tag, draft: false, prerelease: false, published_at: '2026-11-22T10:06:00Z' };

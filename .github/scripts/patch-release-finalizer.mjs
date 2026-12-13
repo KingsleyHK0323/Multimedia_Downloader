@@ -111,6 +111,9 @@ export async function reconcilePatchReleases({ github, app, context, appSlug, wo
         skipped.push(candidate.source);
         continue;
       }
+      if (!candidate.releaseProvenanceMatches) {
+        throw new Error('A release provenance helper changed or differs from Source_Code; refusing to create a new version tag.');
+      }
       const checks = await requiredPushChecks(github, {
         owner, repo, head: candidate.head, branch: 'Source_Code',
       });

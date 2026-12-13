@@ -32,8 +32,8 @@ function openPr(head = 'unrelated', base = 'Source_Code', id = 30, headRepo = fu
 function harness(options = {}) {
   const pr = options.pr || mergedPr();
   const state = { pr, prs: { [pr.number]: pr }, refs: { [pr.head.ref]: sha },
-    open: [], deleted: [], reads: {}, warnings: [], event: 'pull_request_target',
-    dryRun: 'true', ...options };
+    open: [], deleted: [], reads: {}, warnings: [], event: 'workflow_dispatch',
+    dryRun: 'false', ...options };
   const context = { eventName: state.event, ref: 'refs/heads/Source_Code',
     repo: { owner, repo }, payload: { repository: { id: repoId, full_name: full },
       pull_request: { number: pr.number, merged: pr.merged }, workflow_run: { id: 101 } } };
@@ -150,7 +150,7 @@ test('always preserves both permanent branches and every open PR head or base', 
 });
 
 test('manual dry run preserves eligible refs and rejects an unmerged PR', async () => {
-  const dry = harness({ event: 'workflow_dispatch' }); await dry.invoke(); assert.deepEqual(dry.state.deleted, []);
+  const dry = harness({ event: 'workflow_dispatch', dryRun: 'true' }); await dry.invoke(); assert.deepEqual(dry.state.deleted, []);
   const live = harness({ event: 'workflow_dispatch', dryRun: 'false' }); await live.invoke();
   assert.deepEqual(live.state.deleted, ['feature']);
   const pr = mergedPr(); pr.merged = false; pr.merged_at = null;
@@ -254,4 +254,16 @@ test('atomic lease preserves an advanced branch and deletes the unchanged head',
   assert.equal(git(['--git-dir', remote, 'rev-parse', 'refs/heads/lease-test']), current);
   git(deletion(current));
   assert.throws(() => git(['--git-dir', remote, 'rev-parse', '--verify', 'refs/heads/lease-test']));
+});
+
+
+test('uses trusted cleanup events and excludes pull_request_target', async () => {
+  assert.doesNotMatch(workflow, /pull_request_target/);
+  assert.match(workflow, /workflow_run:/);
+  assert.match(workflow, /schedule:/);
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.ok(script.includes("!['workflow_dispatch', 'workflow_run', 'schedule'].includes(event)"));
+  const h = harness({ event: 'pull_request_target' });
+  await assert.rejects(h.invoke(), /Unsupported cleanup event/);
+  assert.deepEqual(h.state.deleted, []);
 });
