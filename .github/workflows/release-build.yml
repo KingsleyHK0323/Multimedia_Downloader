@@ -77,20 +77,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      # OpenAI-Codex_GitHub_REPO_Manager: do not share package-manager caches with release source checkouts.
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
           node-version: "22"
+          package-manager-cache: false
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
-
-      # OpenAI-Codex_GitHub_REPO_Manager: skip cache access for manually selected source revisions.
-      - name: Cache Rust build
-        if: ${{ github.event_name != 'workflow_dispatch' }}
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "./src-tauri -> target"
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'

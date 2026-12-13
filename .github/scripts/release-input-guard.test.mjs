@@ -434,12 +434,39 @@ test('release artifact staging selects only the product AppImage', () => {
 });
 
 
-test('workflow_dispatch skips Rust cache restore and save for manually selected sources', () => {
-  const workflow = readFileSync(new URL('../workflows/release-build.yml', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  const step = workflow.split('      - name: Cache Rust build\n')[1]?.split('\n      - name:')[0];
-  assert.ok(step);
-  const firstLine = step.split('\n')[0];
-  assert.ok(firstLine.trimStart().startsWith('if:'));
-  assert.ok(firstLine.includes("github.event_name != 'workflow_dispatch'"));
-  assert.doesNotMatch(step, /save-if:/);
+// OpenAI-Codex_GitHub_REPO_Manager: guard privileged workflow cache boundaries.
+test('release and npm publish workflows disable shared and automatic caches', () => {
+  const readWorkflow = (name) => readFileSync(
+    new URL(`../workflows/${name}`, import.meta.url),
+    'utf8',
+  ).replaceAll('\r\n', '\n');
+  const releaseBuild = readWorkflow('release-build.yml');
+  const npmPackage = readWorkflow('npm-package.yml');
+  for (const workflow of [releaseBuild, npmPackage]) {
+    assert.doesNotMatch(workflow, /uses:\s*(?:actions\/cache|swatinem\/rust-cache)@/);
+  }
+
+  const setupNodeSteps = (workflow) => {
+    const lines = workflow.split('\n');
+    const blocks = [];
+    for (let start = 0; start < lines.length; start += 1) {
+      if (!/^ {6}- /.test(lines[start])) continue;
+      let end = start + 1;
+      while (end < lines.length && !/^ {6}- /.test(lines[end])) end += 1;
+      const block = lines.slice(start, end).join('\n');
+      if (/^\s*(?:-\s*)?uses: actions\/setup-node@v7\s*$/m.test(block)) blocks.push(block);
+    }
+    return blocks;
+  };
+
+  const guardedSteps = [
+    ...setupNodeSteps(releaseBuild),
+    ...setupNodeSteps(npmPackage),
+  ];
+  assert.equal(setupNodeSteps(releaseBuild).length, 1);
+  assert.equal(setupNodeSteps(npmPackage).length, 2);
+  for (const step of guardedSteps) {
+    assert.match(step, /^\s{10}package-manager-cache: false\s*$/m);
+    assert.doesNotMatch(step, /^\s{10}cache:\s*(?:npm|yarn|pnpm)\s*$/m);
+  }
 });
