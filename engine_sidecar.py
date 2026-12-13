@@ -59,9 +59,13 @@ from ai import Orchestrator, OrchestratorError
 from engine import (
     AUDIO_FORMATS,
     BROWSERS,
+    CONVERSION_QUALITIES,
+    CONVERSION_RESOLUTIONS,
     HARDWARE_VIDEO_FORMATS,
     QUALITY_PRESETS,
     VIDEO_ENCODERS,
+    VIDEO_CODEC_FORMATS,
+    VIDEO_CODECS,
     VIDEO_FORMATS,
     ConvertJob,
     Converter,
@@ -419,8 +423,20 @@ class Sidecar:
             "browsers": BROWSERS,
             # OpenAI-Codex_Fork_Source_Code: these are choices, not GPU detection.
             "video_encoders": VIDEO_ENCODERS,
+            "video_codecs": VIDEO_CODECS,
+            "video_codec_formats": VIDEO_CODEC_FORMATS,
             "hardware_video_formats": HARDWARE_VIDEO_FORMATS,
+            "conversion_resolutions": CONVERSION_RESOLUTIONS,
+            "conversion_qualities": CONVERSION_QUALITIES,
         }
+
+    # OpenAI-Codex_Source_Code: cap a non-recursive scan after native selection.
+    def _cmd_scan_convert_folder(self, args: dict) -> dict:
+        folder = args.get("folder")
+        if args.get("require_absolute_paths"):
+            self._require_native_absolute(folder, "conversion folder")
+        files = Converter.list_source_files(folder)
+        return {"files": files}
 
     def _cmd_locales(self, args: dict) -> dict:
         return {"available": i18n.available()}
@@ -485,12 +501,34 @@ class Sidecar:
         return downloader.preview_playlist(args.get("url"))
 
     def _cmd_preview_convert(self, args: dict) -> dict:
+        files = args.get("files")
+        if not isinstance(files, list) or not files or any(
+            not isinstance(source, str) or not source for source in files
+        ):
+            raise ValueError("conversion preview requires a non-empty file list")
         if args.get("require_absolute_paths"):
             self._require_native_absolute(args.get("save_path"), "save path")
-            for source in args.get("files", []):
+            for source in files:
                 self._require_native_absolute(source, "conversion source")
-        converter = Converter(save_path=args["save_path"], dst_fmt=args["dst_fmt"])
-        return {"jobs": converter.preview_batch(args["files"])}
+        converter = Converter(
+            save_path=args["save_path"],
+            dst_fmt=args["dst_fmt"],
+            video_encoder=args.get("video_encoder", "software"),
+            video_codec=args.get("video_codec", "auto"),
+            resolution=args.get("resolution", "source"),
+            quality=args.get("quality", "source"),
+        )
+        jobs = converter.preview_batch(files)
+        if len(jobs) != len(files) or any(
+            not isinstance(job, dict) or job.get("src") != source
+            for source, job in zip(files, jobs)
+        ):
+            raise ValueError("conversion preview did not preserve source order")
+        return {
+            "jobs": [
+                {**job, "source_index": index} for index, job in enumerate(jobs)
+            ]
+        }
 
     # OpenAI-Codex_web_ai: preview reviewed queue pairs without starting work.
     def _cmd_preview_queue(self, args: dict) -> dict:
@@ -559,6 +597,9 @@ class Sidecar:
             ffmpeg_bin=args.get("ffmpeg_bin") or DEFAULT_FFMPEG,
             conflict_policy=args.get("conflict_policy") or "rename",
             video_encoder=args.get("video_encoder", "software"),
+            video_codec=args.get("video_codec", "auto"),
+            resolution=args.get("resolution", "source"),
+            quality=args.get("quality", "source"),
         )
         self._set_active(conv)
         jobs = conv.convert_batch(args["files"])

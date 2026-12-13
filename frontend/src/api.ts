@@ -31,10 +31,17 @@ export type Formats = {
   browsers: string[];
   // OpenAI-Codex_Fork_Source_Code: encoder choices do not imply GPU availability.
   video_encoders: VideoEncoder[];
+  video_codecs: VideoCodec[];
+  video_codec_formats: Record<VideoCodec, string[]>;
   hardware_video_formats: string[];
+  conversion_resolutions: ConversionResolution[];
+  conversion_qualities: ConversionQuality[];
 };
 
 export type VideoEncoder = "software" | "h264_nvenc" | "h264_qsv" | "h264_amf" | "h264_videotoolbox";
+export type VideoCodec = "auto" | "h264" | "mpeg4" | "vp9";
+export type ConversionResolution = "source" | "2160p" | "1440p" | "1080p" | "720p" | "480p" | "360p";
+export type ConversionQuality = "source" | "high" | "balanced" | "compact";
 
 export type EngineEvent = (
   | { type: "log"; level: string; key: string; fmt?: Record<string, unknown> }
@@ -136,6 +143,9 @@ export type ConvertArgs = {
   conflict_policy?: "rename" | "skip" | "overwrite";
   overwrite_confirmed?: boolean;
   video_encoder?: VideoEncoder;
+  video_codec?: VideoCodec;
+  resolution?: ConversionResolution;
+  quality?: ConversionQuality;
 };
 
 export type DownloadResult = { results: Array<[string, boolean, string]>; summary: OperationSummary };
@@ -144,6 +154,7 @@ export type ConvertResult = { jobs: ConvertJob[]; summary: OperationSummary };
 export type ConversionPreview = { jobs: Array<{
   src: string; dst: string; existing: "exists" | "missing" | "unknown";
   batch_duplicate: boolean; source_matches: "yes" | "no" | "unknown";
+  source_index: number;
 }> };
 
 // ── AI assistant types (Phase 5) ─────────────────────────────────────────────
@@ -178,7 +189,7 @@ export type AiTask = AiDownloadTask | AiConvertTask;
 // OpenAI-Codex_Fork_Source_Code: preserve each queue task's explicit destination.
 export type QueuePreviewTask = AiConvertTask & { task_id: string };
 export type QueueConversionPreview = {
-  jobs: Array<ConversionPreview["jobs"][number] & { task_id: string }>;
+  jobs: Array<Omit<ConversionPreview["jobs"][number], "source_index"> & { task_id: string }>;
 };
 
 export type AiPlan = {
@@ -378,7 +389,16 @@ const FORMATS: Formats = {
   browsers: ["none", "chrome", "firefox", "edge", "safari", "brave", "opera", "chromium"],
   // The browser mock cannot verify or perform hardware encoding.
   video_encoders: ["software"],
+  video_codecs: ["auto", "h264", "mpeg4", "vp9"],
+  video_codec_formats: {
+    auto: ["mp4", "mkv", "mov", "avi", "webm", "flv", "wmv", "ts", "m4v", "3gp"],
+    h264: ["mp4", "mkv", "mov", "avi", "flv", "ts", "m4v", "3gp"],
+    mpeg4: ["mp4", "mkv", "mov", "avi", "m4v", "3gp"],
+    vp9: ["webm", "mkv"],
+  },
   hardware_video_formats: [],
+  conversion_resolutions: ["source", "2160p", "1440p", "1080p", "720p", "480p", "360p"],
+  conversion_qualities: ["source", "high", "balanced", "compact"],
 };
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -517,10 +537,10 @@ class MockApi implements Transport {
   previewConvert(args: ConvertArgs): Promise<ConversionPreview> {
     const separator = args.save_path.includes("\\") && !args.save_path.includes("/") ? "\\" : "/";
     const root = args.save_path;
-    const jobs = args.files.map((src) => {
+    const jobs = args.files.map((src, source_index) => {
       const name = src.split(/[\\/]/).pop() ?? src;
       const output = name.replace(/\.[^.]+$/, "") + "." + args.dst_fmt;
-      return { src, dst: root ? root + (/[\\/]$/.test(root) ? "" : separator) + output : output };
+      return { src, source_index, dst: root ? root + (/[\\/]$/.test(root) ? "" : separator) + output : output };
     });
     return Promise.resolve({ jobs: jobs.map((job) => ({
       ...job, existing: "unknown" as const, source_matches: "unknown" as const,
@@ -712,6 +732,23 @@ export async function selectOutputFolder(): Promise<string | null> {
   if (!isTauri) throw new Error("Native folder selection is only available in the desktop app.");
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<string | null>("select_output_folder");
+}
+
+// OpenAI-Codex: keep folder batch scanning behind the native picker and sidecar.
+export async function selectConvertFolder(): Promise<string | null> {
+  if (!isTauri) throw new Error("Native folder selection is only available in the desktop app.");
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string | null>("select_convert_folder");
+}
+
+export async function scanConvertFolder(folder: string): Promise<string[]> {
+  if (!isTauri) throw new Error("Native folder scanning is only available in the desktop app.");
+  const { invoke } = await import("@tauri-apps/api/core");
+  const result = await invoke<{ files?: unknown }>("scan_convert_folder", { folder });
+  if (!Array.isArray(result?.files) || !result.files.every((path) => typeof path === "string")) {
+    throw new Error("The conversion folder scan returned an invalid result.");
+  }
+  return result.files;
 }
 
 /**

@@ -1034,6 +1034,7 @@ class EndpointTests(unittest.TestCase):
                 "existing": "missing",
                 "batch_duplicate": False,
                 "source_matches": "no",
+                "source_index": 0,
             }
         ]
         result = {"id": "preview_convert", "ok": True, "result": {"jobs": jobs}}
@@ -1047,6 +1048,9 @@ class EndpointTests(unittest.TestCase):
                     "files": ["a.mkv"],
                     "dst_fmt": "mp4",
                     "save_path": "",
+                    "video_codec": "h264",
+                    "resolution": "720p",
+                    "quality": "balanced",
                 },
             )
             self.assertEqual(response.status_code, 200)
@@ -1058,6 +1062,7 @@ class EndpointTests(unittest.TestCase):
                     "existing": "missing",
                     "batch_duplicate": False,
                     "source_matches": "no",
+                    "source_index": 0,
                 },
             )
             req = dispatch.call_args.args[0]
@@ -1068,6 +1073,10 @@ class EndpointTests(unittest.TestCase):
                     "files": [os.path.join(root, "a.mkv")],
                     "dst_fmt": "mp4",
                     "save_path": web_app.DOWNLOADS_DIR,
+                    "video_encoder": "software",
+                    "video_codec": "h264",
+                    "resolution": "720p",
+                    "quality": "balanced",
                 },
             )
             self.assertNotIn("operation_id", req)
@@ -1144,6 +1153,7 @@ class EndpointTests(unittest.TestCase):
                         "existing": "unknown",
                         "batch_duplicate": False,
                         "source_matches": "unknown",
+                        "source_index": 0,
                     }
                 ]
             },
@@ -1411,10 +1421,16 @@ class EndpointTests(unittest.TestCase):
                     "operation_id": operation_id,
                     "files": ["a.mkv"],
                     "conflict_policy": "skip",
+                    "video_codec": "h264",
+                    "resolution": "720p",
+                    "quality": "balanced",
                 },
             )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["conflict_policy"], "skip")
+        self.assertEqual(response.get_json()["video_codec"], "h264")
+        self.assertEqual(response.get_json()["resolution"], "720p")
+        self.assertEqual(response.get_json()["quality"], "balanced")
         response = self.client.post(
             "/api/convert",
             json={
@@ -1424,6 +1440,27 @@ class EndpointTests(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 400)
+
+    # OpenAI-Codex_Source_Code: keep conversion presets strictly validated at HTTP boundary.
+    def test_convert_rejects_incompatible_codec_and_quality_presets(self):
+        cases = (
+            {"dst_fmt": "mp4", "video_codec": "vp9"},
+            {"dst_fmt": "flac", "quality": "high"},
+            {
+                "dst_fmt": "mp4",
+                "video_codec": "mpeg4",
+                "video_encoder": "h264_nvenc",
+            },
+        )
+        with patch.object(web_app, "_dispatch") as dispatch:
+            for fields in cases:
+                with self.subTest(fields=fields):
+                    response = self.client.post(
+                        "/api/convert",
+                        json={"operation_id": "op", "files": ["a.mkv"], **fields},
+                    )
+                    self.assertEqual(response.status_code, 400)
+            dispatch.assert_not_called()
 
     def test_overwrite_requires_explicit_confirmation_for_convert_and_queue(self):
         convert = {

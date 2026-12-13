@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { Play, Square, X, FileVideo } from "lucide-svelte";
   import Card from "../components/Card.svelte";
-  import { api, selectOutputFolder, IS_TAURI, IS_WEB, type Formats, type ConvertJob, type ConversionPreview, type VideoEncoder } from "../api";
+  import { api, selectOutputFolder, selectConvertFolder, scanConvertFolder, IS_TAURI, IS_WEB, type Formats, type ConvertJob, type ConversionPreview, type ConversionQuality, type ConversionResolution, type VideoCodec, type VideoEncoder } from "../api";
   import { t, busy, activeOperation, eventReady } from "../store";
   import { toast } from "../lib/toast";
   import { operationOutcome, redactLog, isAbsoluteNativePath, PreviewGeneration } from "../lib/operation";
@@ -20,6 +20,9 @@
   let dstFmt = $state("mp4");
   // OpenAI-Codex_Fork_Source_Code: software remains the explicit default.
   let videoEncoder = $state<VideoEncoder>("software");
+  let videoCodec = $state<VideoCodec>("auto");
+  let resolution = $state<ConversionResolution>("source");
+  let quality = $state<ConversionQuality>("source");
   let savePath = $state("");
   let pickingSaveFolder = $state(false);
   let conflictPolicy = $state<"rename" | "skip" | "overwrite">("rename");
@@ -45,22 +48,35 @@
   let uploadConfigController: AbortController | null = null;
   let uploadDisposed = false;
   // OpenAI-Codex_Fork_Source_Code: preview is a snapshot, never a reservation.
-  let preview = $state<ConversionPreview | null>(null);
+  type ConversionPlanRow = ConversionPreview["jobs"][number] & { included: boolean };
+  let preview = $state<{ jobs: ConversionPlanRow[] } | null>(null);
+  let previewSnapshotKey = $state<string | null>(null);
+  let previewSourcesSnapshot = $state<string[] | null>(null);
   let previewing = $state(false);
   const previewGeneration = new PreviewGeneration();
 
   const allFormats = $derived([...(formats?.video ?? []), ...(formats?.audio ?? [])]);
-  const encoderFormatSupported = $derived(videoEncoder === "software" ||
-    (formats?.hardware_video_formats ?? []).includes(dstFmt.toLowerCase()));
+  const fallbackVideoCodecs: VideoCodec[] = ["auto", "h264", "mpeg4", "vp9"];
+  const videoOutput = $derived((formats?.video ?? []).some((format) => format.toLowerCase() === dstFmt.toLowerCase()));
+  const videoCodecSupported = $derived(!videoOutput ||
+    (formats?.video_codec_formats?.[videoCodec] ?? []).includes(dstFmt.toLowerCase()));
+  const encoderFormatSupported = $derived(videoCodecSupported && (videoEncoder === "software" ||
+    (videoCodec === "h264" || videoCodec === "auto") &&
+    (formats?.hardware_video_formats ?? []).includes(dstFmt.toLowerCase())));
   const validSavePath = $derived(!IS_TAURI || isAbsoluteNativePath(savePath.trim()));
   const previewKey = $derived(JSON.stringify({
     files: entries.map((entry) => entry.path), dst_fmt: dstFmt,
     save_path: savePath.trim(), conflict_policy: conflictPolicy,
+    video_encoder: videoEncoder, video_codec: videoCodec, resolution, quality,
   }));
+  const planReady = $derived(Boolean(preview && previewSnapshotKey === previewKey && preview.jobs.some((job) => job.included)));
+  const qualityOutput = $derived(videoOutput || !["flac", "wav"].includes(dstFmt.toLowerCase()));
 
   function invalidatePreview() {
     previewGeneration.invalidate();
     preview = null;
+    previewSnapshotKey = null;
+    previewSourcesSnapshot = null;
   }
 
   // OpenAI-Codex_Source_Code: preserve the prior output folder on cancel or error.
@@ -227,6 +243,50 @@
     }
   }
 
+  // OpenAI-Codex: add a bounded, non-recursive folder listing for batch review.
+  async function pickFolder() {
+    if (!IS_TAURI || pickingFiles || pickingSaveFolder || $busy) return;
+    pickingFiles = true;
+    try {
+      const folder = await selectConvertFolder();
+      if (folder === null || $busy) return;
+      if (!isAbsoluteNativePath(folder)) {
+        toast(tr("native_path_rejected"), "err");
+        return;
+      }
+      const paths = await scanConvertFolder(folder);
+      if (!paths.every(isAbsoluteNativePath)) throw new Error("Invalid folder scan path.");
+      if (paths.length === 0) {
+        toast(tr("folder_scan_empty"), "info");
+        return;
+      }
+      const existing = new Set(entries.map((entry) => entry.path));
+      const added = paths.filter((path) => !existing.has(path));
+      if (added.length) {
+        invalidatePreview();
+        for (const path of added) entries.push({ path });
+      }
+      toast(tr("folder_scan_added", { n: added.length }), "ok");
+    } catch {
+      toast(tr("folder_scan_failed"), "err");
+    } finally {
+      pickingFiles = false;
+    }
+  }
+
+  function handleOutputFormatChange(event: Event) {
+    const nextFormat = (event.currentTarget as HTMLSelectElement).value;
+    dstFmt = nextFormat;
+    const isVideo = (formats?.video ?? []).some((format) => format.toLowerCase() === nextFormat.toLowerCase());
+    if (!isVideo) {
+      resolution = "source";
+      videoCodec = "auto";
+      videoEncoder = "software";
+    }
+    if (["flac", "wav"].includes(nextFormat.toLowerCase())) quality = "source";
+    invalidatePreview();
+  }
+
   function addTyped() {
     const paths = pathInput.split("\n").map((p) => p.trim()).filter(Boolean);
     if (IS_TAURI && paths.some((path) => !isAbsoluteNativePath(path))) {
@@ -245,9 +305,15 @@
     } catch { return null; }
   }
 
+  function conversionSourceLabel(index: number): string {
+    const path = previewSourcesSnapshot?.[index] ?? "";
+    if (!IS_WEB) return path;
+    return path.split(/[\\/]/).pop() || tr("preview_unavailable");
+  }
+
   async function previewConversion() {
     if (uploading) return;
-    if (pickingSaveFolder || previewing || entries.length === 0 || $busy || !formats || !validSavePath) return;
+    if (pickingSaveFolder || previewing || entries.length === 0 || $busy || !formats || !validSavePath || !encoderFormatSupported) return;
     const key = previewKey;
     const generation = previewGeneration.capture();
     const files = entries.map((entry) => entry.path);
@@ -256,14 +322,20 @@
     try {
       const result = await api.previewConvert({
         files, dst_fmt: dstFmt, save_path: savePath.trim(), conflict_policy: conflictPolicy,
+        video_encoder: videoEncoder, video_codec: videoCodec, resolution, quality,
       });
       const valid = Array.isArray(result?.jobs) && result.jobs.length === files.length &&
-        result.jobs.every((job) => typeof job.src === "string" && typeof job.dst === "string" &&
+        result.jobs.every((job, index) => job.source_index === index &&
+          typeof job.src === "string" && (IS_WEB || job.src === files[index]) && typeof job.dst === "string" &&
           ["exists", "missing", "unknown"].includes(job.existing) &&
           typeof job.batch_duplicate === "boolean" &&
           ["yes", "no", "unknown"].includes(job.source_matches));
       if (!valid) throw new Error(tr("preview_failed"));
-      if (previewGeneration.isCurrent(generation) && key === previewKey) preview = result;
+      if (previewGeneration.isCurrent(generation) && key === previewKey) {
+        preview = { jobs: result.jobs.map((job) => ({ ...job, included: true })) };
+        previewSnapshotKey = key;
+        previewSourcesSnapshot = [...files];
+      }
     } catch (e) {
       if (previewGeneration.isCurrent(generation) && key === previewKey) {
         // OpenAI-Codex_app_ui: retain a localized preview-error label.
@@ -287,10 +359,31 @@
   async function start() {
     // OpenAI-Codex_Fork_Source_Code: extracted mock callers remain software-only.
     const selectedVideoEncoder = typeof videoEncoder === "undefined" ? "software" : videoEncoder;
+    const selectedVideoCodec = typeof videoCodec === "undefined" ? "auto" : videoCodec;
     const selectedEncoderAllowed = typeof encoderFormatSupported === "undefined" || encoderFormatSupported;
+    const activePreview = typeof preview === "undefined" ? null : preview;
+    const activePreviewKey = typeof previewKey === "undefined" ? null : previewKey;
+    const activePreviewSnapshotKey = typeof previewSnapshotKey === "undefined" ? null : previewSnapshotKey;
+    const activeSourceSnapshot = typeof previewSourcesSnapshot === "undefined" ? null : previewSourcesSnapshot;
     if (uploading || pickingSaveFolder) return;
+    if (!activePreview || activePreviewSnapshotKey !== activePreviewKey || !activeSourceSnapshot) {
+      toast(tr("conversion_plan_required"), "info");
+      return;
+    }
+    if (activeSourceSnapshot.length !== activePreview.jobs.length || activeSourceSnapshot.length !== entries.length ||
+      activeSourceSnapshot.some((path, index) => path !== entries[index]?.path) ||
+      activePreview.jobs.some((job, index) => job.source_index !== index)) {
+      invalidatePreview();
+      toast(tr("conversion_plan_invalid"), "err");
+      return;
+    }
     if (entries.length === 0 || $busy || !$eventReady || !formats || !validSavePath || !selectedEncoderAllowed) return;
-    const startedFiles = entries.map((entry) => entry.path);
+    const startedFiles = activePreview.jobs.filter((job) => job.included)
+      .map((job) => activeSourceSnapshot[job.source_index]);
+    if (startedFiles.length === 0) {
+      toast(tr("conversion_plan_empty"), "info");
+      return;
+    }
     const overwriteConfirmed = conflictPolicy === "overwrite" && window.confirm(tr("conflict_overwrite_confirm"));
     if (conflictPolicy === "overwrite" && !overwriteConfirmed) return;
     invalidatePreview();
@@ -307,6 +400,9 @@
         save_path: savePath.trim(),
         conflict_policy: conflictPolicy,
         video_encoder: selectedVideoEncoder,
+        video_codec: selectedVideoCodec,
+        resolution: typeof resolution === "undefined" ? "source" : resolution,
+        quality: typeof quality === "undefined" ? "source" : quality,
         ...(overwriteConfirmed ? { overwrite_confirmed: true } : {}),
       });
       // OpenAI-Codex_engine_cli: never render or report inconsistent results as success.
@@ -369,8 +465,13 @@
 
   <Card title={tr("cv_file_list")}>
     {#if IS_TAURI}
-      <button type="button" class="mb-2 rounded-lg border px-3 py-2 text-sm"
-              onclick={pickFiles} disabled={pickingFiles || $busy}>{tr("btn_add_files")}</button>
+      <div class="mb-2 flex flex-wrap gap-2">
+        <button type="button" class="rounded-lg border px-3 py-2 text-sm"
+                onclick={pickFiles} disabled={pickingFiles || $busy}>{tr("btn_add_files")}</button>
+        <button type="button" class="rounded-lg border px-3 py-2 text-sm disabled:opacity-50"
+                onclick={pickFolder} disabled={pickingFiles || $busy}>{tr("btn_add_folder")}</button>
+      </div>
+      <p class="mb-2 text-xs text-zinc-600 dark:text-zinc-400">{tr("folder_scan_scope")}</p>
     {/if}
     <div class="flex gap-2">
       <textarea
@@ -460,23 +561,51 @@
     <div class="grid grid-cols-2 gap-3">
       <label>
         <span class={labelCls}>{tr("cv_to")}</span>
-        <select class={inputCls} bind:value={dstFmt} onchange={invalidatePreview}>
+        <select class={inputCls} bind:value={dstFmt} onchange={handleOutputFormatChange}>
           {#each allFormats as f}<option>{f}</option>{/each}
         </select>
       </label>
       <label>
-        <span class={labelCls}>{tr("video_encoder_label")}</span>
+        <span class={labelCls}>{tr("video_codec_label")}</span>
+        <select class={inputCls} bind:value={videoCodec} onchange={invalidatePreview} disabled={!videoOutput}
+                aria-invalid={!videoCodecSupported} aria-describedby={videoCodecSupported ? undefined : "video-codec-error"}>
+          {#each formats?.video_codecs ?? fallbackVideoCodecs as codec}
+            <option value={codec} disabled={videoOutput && !(formats?.video_codec_formats?.[codec] ?? []).includes(dstFmt.toLowerCase())}>{tr(`video_codec_${codec}`)}</option>
+          {/each}
+        </select>
+        {#if !videoCodecSupported}
+          <span id="video-codec-error" role="alert" class="mt-1 block text-xs text-red-600 dark:text-red-400">{tr("video_codec_unsupported_format")}</span>
+        {/if}
+      </label>
+      <label>
+        <span class={labelCls}>{tr("video_acceleration_label")}</span>
         <select class={inputCls} bind:value={videoEncoder} onchange={invalidatePreview}
                 aria-invalid={!encoderFormatSupported}
                 aria-describedby={`video-encoder-hint${encoderFormatSupported ? "" : " video-encoder-error"}`}>
           {#each formats?.video_encoders ?? ["software"] as encoder}
-            <option value={encoder} disabled={encoder !== "software" && !(formats?.hardware_video_formats ?? []).includes(dstFmt.toLowerCase())}>{tr(`video_encoder_${encoder}`)}</option>
+            <option value={encoder} disabled={encoder !== "software" && (!(videoCodec === "h264" || videoCodec === "auto") || !(formats?.hardware_video_formats ?? []).includes(dstFmt.toLowerCase()))}>{tr(`video_encoder_${encoder}`)}</option>
           {/each}
         </select>
-        <span id="video-encoder-hint" class="mt-1 block text-xs text-zinc-500 dark:text-zinc-400">{tr("video_encoder_hint")}</span>
-        {#if !encoderFormatSupported}
+        <span id="video-encoder-hint" class="mt-1 block text-xs text-zinc-600 dark:text-zinc-400">{tr("video_encoder_hint")}</span>
+        {#if !videoCodecSupported || !encoderFormatSupported}
           <span id="video-encoder-error" role="alert" class="mt-1 block text-xs text-red-600 dark:text-red-400">{tr("video_encoder_unsupported_format")}</span>
         {/if}
+      </label>
+      <label>
+        <span class={labelCls}>{tr("cv_resolution_label")}</span>
+        <select class={inputCls} bind:value={resolution} onchange={invalidatePreview} disabled={!videoOutput}>
+          {#each formats?.conversion_resolutions ?? ["source", "2160p", "1440p", "1080p", "720p", "480p", "360p"] as item}
+            <option value={item}>{tr(`cv_resolution_${item}`)}</option>
+          {/each}
+        </select>
+      </label>
+      <label>
+        <span class={labelCls}>{tr("cv_quality_label")}</span>
+        <select class={inputCls} bind:value={quality} onchange={invalidatePreview} disabled={!qualityOutput}>
+          {#each formats?.conversion_qualities ?? ["source", "high", "balanced", "compact"] as item}
+            <option value={item}>{tr(`cv_quality_${item}`)}</option>
+          {/each}
+        </select>
       </label>
       <label>
         <span class={labelCls}>{tr("conflict_label")}</span>
@@ -503,13 +632,7 @@
       </div>
     </div>
 
-    <!-- Advanced ffmpeg params — UI shell; engine wiring TODO (documented) -->
-    <details class="mt-3">
-      <summary class="cursor-pointer text-xs text-zinc-500 select-none dark:text-zinc-400">
-        {tr("adv_options")}
-      </summary>
-      <p class="mt-2 text-[11px] text-zinc-400 dark:text-zinc-500">{tr("cv_ffmpeg_notice")}</p>
-    </details>
+    <p class="mt-2 text-xs text-zinc-600 dark:text-zinc-400">{tr("cv_preset_hint")}</p>
   </Card>
 
   <div class="flex gap-2.5">
@@ -517,14 +640,14 @@
       class="flex min-h-11 items-center justify-center rounded-xl border border-zinc-300 px-4 text-sm
              text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
       onclick={previewConversion}
-      disabled={uploading || pickingSaveFolder || previewing || $busy || !formats || !validSavePath || entries.length === 0}
+      disabled={uploading || pickingFiles || pickingSaveFolder || previewing || $busy || !formats || !validSavePath || entries.length === 0 || !encoderFormatSupported}
     >{tr("preview_button")}</button>
     <button
       class="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-500
              text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-600
              active:scale-[0.99] disabled:opacity-50 sm:flex-none sm:px-6"
       onclick={start}
-      disabled={uploading || pickingSaveFolder || $busy || !$eventReady || !formats || !validSavePath || entries.length === 0 || !encoderFormatSupported}
+      disabled={uploading || pickingFiles || pickingSaveFolder || $busy || !$eventReady || !formats || !validSavePath || entries.length === 0 || !encoderFormatSupported || !planReady}
     >
       <Play class="size-4" aria-hidden="true" />{tr("btn_start_convert")}
     </button>
@@ -542,13 +665,19 @@
   {#if preview}
     <Card title={tr("preview_title")}>
       <p class="mb-3 text-xs text-zinc-600 dark:text-zinc-400">{tr("preview_snapshot_hint")}</p>
+      <p class="mb-3 text-xs text-zinc-600 dark:text-zinc-400" aria-live="polite">{tr("conversion_plan_selected", {selected:preview.jobs.filter((job) => job.included).length, total:preview.jobs.length})}</p>
+      {#if !preview.jobs.some((job) => job.included)}<p role="status" class="mb-3 text-xs text-zinc-600 dark:text-zinc-400">{tr("conversion_plan_empty")}</p>{/if}
+      <p class="mb-3 text-xs text-zinc-600 dark:text-zinc-400">{tr("video_codec_label")}: {tr(`video_codec_${videoCodec}`)} · {tr("video_acceleration_label")}: {tr(`video_encoder_${videoEncoder}`)} · {tr("cv_resolution_label")}: {tr(`cv_resolution_${resolution}`)} · {tr("cv_quality_label")}: {tr(`cv_quality_${quality}`)}</p>
       <ul class="space-y-2">
         {#each preview.jobs as job}
-          <li class="rounded-lg bg-zinc-50 p-3 text-xs dark:bg-zinc-950">
-            <p class="break-all">{job.src} → {job.dst}</p>
+          <li class="flex items-start gap-2 rounded-lg bg-zinc-50 p-3 text-xs dark:bg-zinc-950">
+            <input type="checkbox" class="mt-0.5 size-4 accent-indigo-600" bind:checked={job.included} aria-label={tr("conversion_plan_include", {name:conversionSourceLabel(job.source_index)})} />
+            <div class="min-w-0 flex-1">
+            <p class="break-all">{conversionSourceLabel(job.source_index)} → {job.dst}</p>
             <p>{tr("preview_existing")}: {tr(`preview_${job.existing}`)}</p>
             <p>{tr("preview_source_matches")}: {tr(`preview_${job.source_matches}`)}</p>
             {#if job.batch_duplicate}<p class="font-medium text-amber-700 dark:text-amber-400">{tr("preview_batch_duplicate")}</p>{/if}
+            </div>
           </li>
         {/each}
       </ul>

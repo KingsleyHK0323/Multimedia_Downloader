@@ -18,7 +18,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 const result = { jobs: [{
-  src: "synthetic-input", dst: "synthetic-output", existing: "missing",
+  src: "synthetic-input", dst: "synthetic-output", source_index: 0, existing: "missing",
   batch_duplicate: false, source_matches: "no",
 }] };
 function harness({ previewCall = async () => result, stopCall = async () => ({ stopping: true }),
@@ -31,10 +31,13 @@ function harness({ previewCall = async () => result, stopCall = async () => ({ s
     api: { previewConvert: previewCall, stop: stopCall },
     busy: { set: (value) => { state.busy = value; context.$busy = value; } }, // OpenAI-Codex_app_ui
     redactLog: scrub, safeAiErrorText,
-    previewGeneration: generation, previewKey: "synthetic-key", previewing: false, preview: null,
-    uploading: false, pickingSaveFolder, entries: [{ path: "synthetic-input" }], $busy: false,
+    previewGeneration: generation, previewKey: "synthetic-key", preview: null,
+    previewSnapshotKey: null, previewSourcesSnapshot: null,
+    uploading: false, pickingSaveFolder, previewing: false, encoderFormatSupported: true,
+    entries: [{ path: "synthetic-input" }], $busy: false,
     formats: {}, validSavePath: true, dstFmt: "mp4", savePath: "/synthetic",
-    conflictPolicy: "rename", stopping: false, $activeOperation: "convert",
+    conflictPolicy: "rename", stopping: false, $activeOperation: "convert", IS_WEB: false,
+    videoEncoder: "software", videoCodec: "auto", resolution: "source", quality: "source",
     tr: (key) => key,
     toast: (text, kind) => {
       state.notices.push({ text, kind });
@@ -48,7 +51,9 @@ function harness({ previewCall = async () => result, stopCall = async () => ({ s
 {
   const h = harness();
   await h.context.previewConversion();
-  equal(h.context.preview, result, "valid preview is retained");
+  equal(JSON.parse(JSON.stringify(h.context.preview.jobs)), [{...result.jobs[0],included:true}], "valid preview is retained with an editable default selection");
+  equal(h.context.previewSnapshotKey, "synthetic-key", "preview keeps the settings snapshot key");
+  equal(Array.from(h.context.previewSourcesSnapshot), ["synthetic-input"], "preview keeps the original source list");
   equal(h.context.previewing, false, "preview success clears loading");
   equal(h.state.notices, [], "preview success has no error notice");
 }

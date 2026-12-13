@@ -22,20 +22,22 @@ if (selected("ui")) {
   const ai = read("frontend/src/ai/AiPanel.svelte");
   const api = read("frontend/src/api.ts");
   const convertCode = stripTypeScriptTypes(between(conversion, "  async function start() {", "  async function stop() {"), { mode: "strip" });
+  const formatChangeCode = stripTypeScriptTypes(between(conversion, "  function handleOutputFormatChange(", "  function addTyped() {"), { mode: "strip" });
   const queueCode = stripTypeScriptTypes(between(ai, "  async function confirmAndRun() {", "  async function stopQueue() {"), { mode: "strip" });
 
   function convertHarness(input) {
     const factory = new Function("input", [
-      'let uploading=false,pickingSaveFolder=input.pickingSaveFolder ?? false,entries=[{path:"synthetic-input"}],$busy=false,$eventReady=true,formats={},validSavePath=true;',
-      'let conflictPolicy=input.policy,dstFmt="mp4",savePath="synthetic",stopping=false,jobs=[],conversionResultUnreliable=false,conversionError="";',
+      'let uploading=false,pickingSaveFolder=input.pickingSaveFolder ?? false,entries=input.entries ?? input.sourcePaths?.map((path)=>({path})) ?? [{path:"synthetic-input"}],$busy=false,$eventReady=true,formats={},validSavePath=true,encoderFormatSupported=input.encoderFormatSupported ?? true;',
+      'let conflictPolicy=input.policy,dstFmt="mp4",savePath="synthetic",videoEncoder="software",videoCodec="auto",resolution="source",quality="source",stopping=false,jobs=[],conversionResultUnreliable=false,conversionError="";',
+      'let preview={jobs:input.planJobs ?? [{src:"display-only-path",dst:"display-only-output",source_index:0,included:true}]},previewKey="fresh-key",previewSnapshotKey=input.previewSnapshotKey ?? "fresh-key",previewSourcesSnapshot=input.previewSourcesSnapshot ?? input.sourcePaths ?? ["synthetic-input"];',
       'let confirms=0;const calls=[];',
-      'const window={confirm(){confirms++;return input.accept;}},tr=(key)=>key,toast=()=>{};',
+      'const window={confirm(){confirms++;return input.accept;}},messages=[],tr=(key)=>key,toast=(key,kind)=>messages.push({key,kind});',
       'const busy={set(v){$busy=v;}},activeOperation={set(){}},IS_WEB=false;',
       'const api={async startConvert(a){calls.push(a);return null;}};',
       'const isValidConversionResult=()=>false,operationOutcome=()=>"unknown",safeAiErrorText=(fn)=>fn(),redactLog=String;',
-      'function invalidatePreview(){}',
+      'function invalidatePreview(){preview=null;previewSnapshotKey=null;previewSourcesSnapshot=null;}',
       convertCode,
-      'return {start,result:()=>({calls,confirms,busy:$busy})};',
+      'return {start,result:()=>({calls,confirms,busy:$busy,messages,preview,previewSourcesSnapshot})};',
     ].join("\n"));
     return factory(input);
   }
@@ -61,6 +63,68 @@ if (selected("ui")) {
   await folderPickerActive.start();
   equal(folderPickerActive.result().calls.length, 0, "folder selection blocks conversion start");
   equal(folderPickerActive.result().confirms, 0, "folder selection blocks overwrite prompts");
+
+  const selectedSubset = convertHarness({policy:"rename",accept:true,sourcePaths:["first.mkv","second.mkv"],
+    planJobs:[
+      {src:"[hidden first]",dst:"display-a",source_index:0,included:true},
+      {src:"[hidden second]",dst:"display-b",source_index:1,included:false},
+    ]});
+  await selectedSubset.start();
+  equal(selectedSubset.result().calls[0]?.files,["first.mkv"],"execution uses original source subset, not display paths");
+
+  const reorderedPlan = convertHarness({policy:"rename",accept:true,sourcePaths:["first.mkv","second.mkv"],
+    planJobs:[
+      {src:"display-b",dst:"out-b",source_index:1,included:true},
+      {src:"display-a",dst:"out-a",source_index:0,included:true},
+    ]});
+  await reorderedPlan.start();
+  equal(reorderedPlan.result().calls.length,0,"reordered preview rows are rejected");
+  ok(reorderedPlan.result().messages.some((item)=>item.key==="conversion_plan_invalid"),"reordered plan gets a clear diagnostic");
+
+  const emptyPlan = convertHarness({policy:"rename",accept:true,planJobs:[
+    {src:"display-only",dst:"display-output",source_index:0,included:false},
+  ]});
+  await emptyPlan.start();
+  equal(emptyPlan.result().calls.length,0,"an empty selected plan cannot start");
+  ok(emptyPlan.result().messages.some((item)=>item.key==="conversion_plan_empty"),"empty selection is announced");
+
+  const changedSources = convertHarness({policy:"rename",accept:true,
+    entries:[{path:"edited-after-preview.mkv"}],sourcePaths:["original.mkv"]});
+  await changedSources.start();
+  equal(changedSources.result().calls.length,0,"manual source edits invalidate the old plan");
+  ok(changedSources.result().messages.some((item)=>item.key==="conversion_plan_invalid"),"stale source plan is explained");
+
+  const stalePreview = convertHarness({policy:"rename",accept:true,previewSnapshotKey:"old-key"});
+  await stalePreview.start();
+  equal(stalePreview.result().calls.length,0,"settings changed after preview cannot start conversion");
+
+  const incompatibleConfig = convertHarness({policy:"rename",accept:true,encoderFormatSupported:false});
+  await incompatibleConfig.start();
+  equal(incompatibleConfig.result().calls.length,0,"incompatible codec and acceleration cannot be sent");
+
+  function formatChangeHarness(initial) {
+    const factory = new Function("initial", [
+      'let dstFmt=initial.dstFmt,formats={video:["mp4","mkv","mov","webm"]},resolution=initial.resolution,videoCodec=initial.videoCodec,videoEncoder=initial.videoEncoder,quality=initial.quality,preview={jobs:[{}]},previewSnapshotKey="old",previewSourcesSnapshot=["old"];',
+      'function invalidatePreview(){preview=null;previewSnapshotKey=null;previewSourcesSnapshot=null;}',
+      formatChangeCode,
+      'return {change:handleOutputFormatChange,state:()=>({dstFmt,resolution,videoCodec,videoEncoder,quality,preview,previewSnapshotKey,previewSourcesSnapshot})};',
+    ].join("\n"));
+    return factory(initial);
+  }
+  for (const nextFormat of ["flac","wav"]) {
+    const h = formatChangeHarness({dstFmt:"mp4",resolution:"1080p",videoCodec:"h264",videoEncoder:"h264_nvenc",quality:"high"});
+    h.change({currentTarget:{value:nextFormat}});
+    equal(h.state(),{dstFmt:nextFormat,resolution:"source",videoCodec:"auto",videoEncoder:"software",quality:"source",preview:null,previewSnapshotKey:null,previewSourcesSnapshot:null},"video to "+nextFormat+" uses the event's new bound value and resets incompatible controls");
+  }
+  const audioToVideo = formatChangeHarness({dstFmt:"mp3",resolution:"source",videoCodec:"auto",videoEncoder:"software",quality:"balanced"});
+  audioToVideo.change({currentTarget:{value:"mp4"}});
+  equal(audioToVideo.state(),{dstFmt:"mp4",resolution:"source",videoCodec:"auto",videoEncoder:"software",quality:"balanced",preview:null,previewSnapshotKey:null,previewSourcesSnapshot:null},"audio to video applies the selected format and keeps compatible software defaults");
+  ok(/const nextFormat = \(event\.currentTarget as HTMLSelectElement\)\.value;\s*dstFmt = nextFormat;/.test(conversion),"format handler reads and assigns the new select value before bind updates");
+  ok(/video_encoder: videoEncoder, video_codec: videoCodec, resolution, quality/.test(conversion),"preview request includes codec, acceleration and presets");
+  const previewIdentity = conversion.slice(conversion.indexOf("const previewKey"), conversion.indexOf("function invalidatePreview"));
+  for (const setting of ["video_encoder", "video_codec", "resolution", "quality"]) {
+    ok(previewIdentity.includes(setting),"preview identity includes "+setting);
+  }
 
   function queueHarness(input) {
     const factory = new Function("input", [
@@ -129,9 +193,9 @@ if (selected("web")) {
   const convert = between(web, "def api_convert():", '@app.post("/api/preview_convert")');
   const queue = between(web, "def api_run_queue():", '@app.post("/api/ai_plan")');
   const preview = between(web, "def api_preview_convert():", '@app.post("/api/run_queue")');
-  const forwarding = /\*\*\(\{"overwrite_confirmed": True\} if a\.get\("overwrite_confirmed"\) is True else \{\}\)/;
-  ok(/_policy\(a\.get\("conflict_policy"\), a\.get\("overwrite_confirmed"\)\)/.test(convert), "web conversion retains policy validation");
-  ok(/_confine_tasks\(a\.get\("tasks"\), a\.get\("overwrite_confirmed"\)\)/.test(queue), "web queue retains policy validation");
+  const forwarding = /\*\*\(\s*\{"overwrite_confirmed": True\}\s*if a\.get\("overwrite_confirmed"\) is True\s*else \{\}\s*\)/;
+  ok(/_policy\(\s*a\.get\("conflict_policy"\),\s*a\.get\("overwrite_confirmed"\)\s*\)/.test(convert), "web conversion retains policy validation");
+  ok(/_confine_tasks\(\s*a\.get\("tasks"\),\s*a\.get\("overwrite_confirmed"\)\s*\)/.test(queue), "web queue retains policy validation");
   ok(forwarding.test(convert), "web conversion passes only explicit boolean true");
   ok(forwarding.test(queue), "web queue passes only explicit boolean true");
   ok(!preview.includes("overwrite_confirmed"), "preview remains confirmation-free");

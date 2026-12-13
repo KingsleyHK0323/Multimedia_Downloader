@@ -12,6 +12,7 @@
 
 ### Unreleased
 
+- Add a bounded desktop folder scan and an editable, required conversion plan; separate container-compatible codec selection from hardware acceleration, wire resolution/bitrate presets through the engine, and log a compatible software retry when hardware encoding fails. (OpenAI-Codex_Source_Code)
 - Preview media and playlist entries for up to 20 URLs, import local URL text
   lists, select entries or ranges, list up to 256 common subtitle languages
   while limiting each download to 32 selected languages, and offer only

@@ -5,8 +5,10 @@ import yt_dlp
 from yt_dlp.downloader.common import FileDownloader
 import os
 import threading
+import tempfile
 import unittest
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -1028,6 +1030,7 @@ class ReservationTests(unittest.TestCase):
 
 
 class PreviewRoutingTests(unittest.TestCase):
+    # OpenAI-Codex_Source_Code: verify stable source indices and bounded folder scans.
     def test_preview_returns_rows_without_starting_media(self):
         rows = [
             {
@@ -1047,9 +1050,39 @@ class PreviewRoutingTests(unittest.TestCase):
                 }
             )
         self.assertTrue(result["ok"], result)
-        self.assertEqual(result["result"]["jobs"], rows)
+        self.assertEqual(
+            result["result"]["jobs"], [{**rows[0], "source_index": 0}]
+        )
         converter.return_value.preview_batch.assert_called_once_with(["a.mkv"])
         converter.return_value.convert_batch.assert_not_called()
+
+    def test_folder_scan_returns_direct_regular_files_only(self):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "b.mkv").write_bytes(b"b")
+            Path(root, "A.mp4").write_bytes(b"a")
+            Path(root, "child").mkdir()
+            Path(root, "child", "nested.mov").write_bytes(b"nested")
+            result = sc.Sidecar(lambda event: None).dispatch(
+                {
+                    "cmd": "scan_convert_folder",
+                    "args": {"folder": root, "require_absolute_paths": True},
+                }
+            )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(
+            [Path(path).name for path in result["result"]["files"]],
+            ["A.mp4", "b.mkv"],
+        )
+
+    def test_folder_scan_rejects_relative_path(self):
+        result = sc.Sidecar(lambda event: None).dispatch(
+            {
+                "cmd": "scan_convert_folder",
+                "args": {"folder": "relative", "require_absolute_paths": True},
+            }
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("absolute", result["error"])
 
     def test_desktop_preview_rejects_relative_paths_before_constructing_converter(self):
         path = os.path.abspath("output")
@@ -1066,6 +1099,29 @@ class PreviewRoutingTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertIn("absolute path", result["error"])
             converter.assert_not_called()
+
+    def test_preview_rejects_rows_that_do_not_match_source_order(self):
+        row = {
+            "src": "other.mkv",
+            "dst": "out/other.mp4",
+            "existing": "missing",
+            "batch_duplicate": False,
+            "source_matches": "no",
+        }
+        with patch.object(sc, "Converter") as converter:
+            converter.return_value.preview_batch.return_value = [row]
+            result = sc.Sidecar(lambda event: None).dispatch(
+                {
+                    "cmd": "preview_convert",
+                    "args": {
+                        "save_path": "out",
+                        "dst_fmt": "mp4",
+                        "files": ["selected.mkv"],
+                    },
+                }
+            )
+        self.assertFalse(result["ok"])
+        self.assertIn("source order", result["error"])
 
     # OpenAI-Codex_web_ai: queue preview keeps explicit destinations and task IDs.
     def test_queue_preview_forwards_explicit_jobs_without_execution(self):

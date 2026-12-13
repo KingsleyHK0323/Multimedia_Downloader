@@ -59,10 +59,15 @@ import i18n
 from engine import (
     AUDIO_FORMATS,
     BROWSERS,
+    CONVERSION_QUALITIES,
+    CONVERSION_RESOLUTIONS,
     HARDWARE_VIDEO_FORMATS,
     QUALITY_PRESETS,
     VIDEO_ENCODERS,
+    VIDEO_CODECS,
     VIDEO_FORMATS,
+    build_conversion_codec_args,
+    build_conversion_preset_args,
 )
 from engine.options import (
     SUBTITLE_EMBED_VIDEO_FORMATS,
@@ -426,6 +431,27 @@ def _video_encoder_choice(value, output_format=None) -> str:
     ):
         raise UnsafePath("video encoder does not support this output format")
     return value
+
+
+# OpenAI-Codex_Source_Code: validate codec, resolution and quality as one preset.
+def _conversion_preset_values(args, output_format, video_encoder):
+    video_codec = _choice(
+        args.get("video_codec"), set(VIDEO_CODECS), "video codec", "auto"
+    )
+    resolution = _choice(
+        args.get("resolution"), set(CONVERSION_RESOLUTIONS), "resolution", "source"
+    )
+    quality = _choice(
+        args.get("quality"), set(CONVERSION_QUALITIES), "conversion quality", "source"
+    )
+    try:
+        build_conversion_codec_args(output_format, video_codec)
+        build_conversion_preset_args(output_format, resolution, quality)
+        if video_encoder != "software" and video_codec not in ("auto", "h264"):
+            raise ValueError("hardware video encoders require H.264 output")
+    except (TypeError, ValueError) as error:
+        raise UnsafePath(str(error)) from error
+    return video_codec, resolution, quality
 
 
 def _bitrate(value) -> str:
@@ -971,6 +997,7 @@ def api_convert():
         "mp4",
     )
     video_encoder = _video_encoder_choice(a.get("video_encoder", "software"), dst_fmt)
+    video_codec, resolution, quality = _conversion_preset_values(a, dst_fmt, video_encoder)
     args = {
         "files": _confine_all(a.get("files")),
         "dst_fmt": dst_fmt,
@@ -980,6 +1007,9 @@ def api_convert():
         ),
         # OpenAI-Codex_Fork_Source_Code: absent clients retain software default.
         "video_encoder": video_encoder,
+        "video_codec": video_codec,
+        "resolution": resolution,
+        "quality": quality,
         # OpenAI-Codex_app_ui: forward explicit boolean confirmation.
         **(
             {"overwrite_confirmed": True}
@@ -1000,17 +1030,24 @@ def api_preview_convert():
     a = request.get_json() or {}
     if not isinstance(a, dict):
         raise UnsafePath("invalid request")
+    dst_fmt = _choice(
+        a.get("dst_fmt"),
+        set(VIDEO_FORMATS) | set(AUDIO_FORMATS),
+        "output format",
+        "mp4",
+    )
+    video_encoder = _video_encoder_choice(a.get("video_encoder", "software"), dst_fmt)
+    video_codec, resolution, quality = _conversion_preset_values(a, dst_fmt, video_encoder)
     return _dispatch(
         "preview_convert",
         {
             "files": _confine_all(a.get("files")),
-            "dst_fmt": _choice(
-                a.get("dst_fmt"),
-                set(VIDEO_FORMATS) | set(AUDIO_FORMATS),
-                "output format",
-                "mp4",
-            ),
+            "dst_fmt": dst_fmt,
             "save_path": _save_path(a.get("save_path")),
+            "video_encoder": video_encoder,
+            "video_codec": video_codec,
+            "resolution": resolution,
+            "quality": quality,
         },
     )
 

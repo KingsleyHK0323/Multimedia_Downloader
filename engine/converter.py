@@ -20,7 +20,18 @@ from threading import RLock
 from typing import Iterable, Optional
 
 from .errors import ErrorKind, classify
-from .formats import HARDWARE_VIDEO_FORMATS, VIDEO_ENCODERS, ensure_known
+from .formats import (
+    AUDIO_FORMATS,
+    CONVERSION_QUALITIES,
+    CONVERSION_RESOLUTIONS,
+    HARDWARE_VIDEO_FORMATS,
+    VIDEO_CODECS,
+    VIDEO_ENCODERS,
+    VIDEO_FORMATS,
+    build_conversion_codec_args,
+    build_conversion_preset_args,
+    ensure_known,
+)
 from .log_safety import redact_sensitive_urls
 from .options import ConvertJob, JobUpdateCallback, LogCallback, batch_summary
 
@@ -29,6 +40,7 @@ from .options import ConvertJob, JobUpdateCallback, LogCallback, batch_summary
 #: traversal. Anything else means the caller is trying to steer the output path
 #: through the format field.
 _VALID_FMT = re.compile(r"[A-Za-z0-9]{1,8}")
+MAX_CONVERSION_FOLDER_FILES = 1000
 
 
 # OpenAI-Codex_engine_cli: reject concurrent or callback-reentrant operations.
@@ -100,6 +112,9 @@ class Converter:
         conflict_policy: str = "rename",
         protected_paths: Optional[Iterable[str]] = None,
         video_encoder: str = "software",
+        resolution: str = "source",
+        quality: str = "source",
+        video_codec: str = "auto",
     ) -> None:
         if conflict_policy not in ("rename", "skip", "overwrite"):
             raise ValueError("conflict_policy must be rename, skip, or overwrite")
@@ -116,8 +131,24 @@ class Converter:
         self.log_cb = log_cb
         self.job_update_cb = job_update_cb
         self.ffmpeg_bin = ffmpeg_bin
-        # OpenAI-Codex_Fork_Source_Code: hardware is explicit; no detection or fallback.
+        # OpenAI-Codex_Source_Code: acceleration is independent from codec choice.
         self.video_encoder = video_encoder
+        self.video_codec = ensure_known(video_codec, VIDEO_CODECS, "video codec")
+        if video_encoder != "software" and self.video_codec not in ("auto", "h264"):
+            raise ValueError("hardware video encoders require H.264 output")
+        self.resolution = ensure_known(
+            resolution, CONVERSION_RESOLUTIONS, "resolution"
+        )
+        self.quality = ensure_known(quality, CONVERSION_QUALITIES, "conversion quality")
+        # Preserve legacy bare FFmpeg extensions when no new preset was selected.
+        # Non-default choices are validated before a conversion can create output.
+        if (
+            self.video_codec != "auto"
+            or self.resolution != "source"
+            or self.quality != "source"
+        ):
+            build_conversion_codec_args(dst_fmt, self.video_codec)
+            build_conversion_preset_args(dst_fmt, self.resolution, self.quality)
         self.conflict_policy = conflict_policy
         self._stop = False
         # OpenAI-Codex: serialize process cancellation with atomic publication.
@@ -194,6 +225,56 @@ class Converter:
         """Inspect conventionally named destinations without modifying files."""
         sources = list(src_files)
         return self.preview_jobs([self.make_job(src) for src in sources])
+
+    @staticmethod
+    def list_source_files(folder: str) -> list[str]:
+        """List direct regular files in a user-selected folder, without recursion."""
+        if (
+            not isinstance(folder, str)
+            or not folder.strip()
+            or "\x00" in folder
+            or not os.path.isabs(folder)
+            or not os.path.isdir(folder)
+        ):
+            raise ValueError("conversion folder must be an existing absolute directory")
+        files = []
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.is_file(follow_symlinks=False):
+                        files.append(os.path.abspath(entry.path))
+                        if len(files) > MAX_CONVERSION_FOLDER_FILES:
+                            raise ValueError(
+                                f"conversion folder exceeds the {MAX_CONVERSION_FOLDER_FILES}-file limit"
+                            )
+        except OSError as error:
+            raise ValueError("conversion folder could not be read") from error
+        return sorted(files, key=lambda path: (os.path.basename(path).casefold(), path))
+
+    def _build_ffmpeg_command(
+        self,
+        src_path: str,
+        output_path: str,
+        video_encoder: str,
+        software_fallback: bool = False,
+    ) -> list[str]:
+        command = [self.ffmpeg_bin, "-y", "-i", src_path]
+        if self.dst_fmt.lower() in VIDEO_FORMATS or self.dst_fmt.lower() in AUDIO_FORMATS:
+            command.extend(
+                build_conversion_preset_args(
+                    self.dst_fmt, self.resolution, self.quality
+                )
+            )
+        if video_encoder != "software":
+            command.extend(["-c:v", video_encoder])
+        elif self.video_codec != "auto":
+            command.extend(build_conversion_codec_args(self.dst_fmt, self.video_codec))
+        elif software_fallback:
+            # Hardware encoders in this application produce H.264; preserve that
+            # target when "auto" was paired with explicit acceleration.
+            command.extend(["-c:v", "libx264"])
+        command.extend(["-loglevel", "error", output_path])
+        return command
 
     # OpenAI-Codex_web_ai: preserve explicit queue destinations in previews.
     @classmethod
@@ -359,14 +440,19 @@ class Converter:
                 prefix=".mmdl-", suffix="." + extension, dir=directory
             )
             os.close(fd)
-            try:
-                # ffmpeg writes only to our fresh temporary file, never directly
-                # to an existing destination. Arguments are not passed to a shell.
-                command = [self.ffmpeg_bin, "-y", "-i", job.src_path]
-                if self.video_encoder != "software":
-                    command.extend(["-c:v", self.video_encoder])
-                command.extend(["-loglevel", "error", temporary])
+            def run_attempt(encoder: str):
+                nonlocal process, process_waited
+                command = self._build_ffmpeg_command(
+                    job.src_path,
+                    temporary,
+                    encoder,
+                    software_fallback=(
+                        encoder == "software" and self.video_encoder != "software"
+                    ),
+                )
                 with self._process_lock:
+                    process = None
+                    process_waited = False
                     if not self._stop:
                         process = subprocess.Popen(  # noqa: S603
                             command,
@@ -377,43 +463,65 @@ class Converter:
                         cancel_after_start = self._stop
                     else:
                         cancel_after_start = True
+                if process is None:
+                    return None, "", True
+                if cancel_after_start:
+                    self._terminate_process(process)
+
+                stderr_parts: list[str] = []
+                if process.stderr:
+                    for line in process.stderr:
+                        stderr_parts.append(line)
+                        if self.log_cb:
+                            self.log_cb(
+                                "info", "log_ffmpeg_stderr", line=line.rstrip()
+                            )
+                process.wait()
+                process_waited = True
+                stderr = "".join(stderr_parts)
+                with self._process_lock:
+                    if self._active_process is process:
+                        self._active_process = None
+                    cancelled = self._stop
+                return process.returncode, stderr, cancelled
+
+            try:
+                # Every attempt writes to a fresh same-directory temporary file.
+                # argv is passed directly and never through a shell.
+                returncode, stderr, cancelled = run_attempt(self.video_encoder)
+                if cancelled:
+                    self._set_status(job, "skipped")
+                    return job
+                if returncode != 0 and self.video_encoder != "software":
+                    # OpenAI-Codex: retain a visible record of the actual fallback.
+                    self._log(
+                        "warn",
+                        "log_convert_hardware_fallback",
+                        encoder=self.video_encoder,
+                    )
+                    try:
+                        os.unlink(temporary)
+                    except FileNotFoundError:
+                        pass
+                    fd, temporary = tempfile.mkstemp(
+                        prefix=".mmdl-", suffix="." + extension, dir=directory
+                    )
+                    os.close(fd)
+                    returncode, stderr, cancelled = run_attempt("software")
+                    if cancelled:
+                        self._set_status(job, "skipped")
+                        return job
+                if returncode is None:
+                    self._set_status(job, "skipped")
+                    return job
+                if returncode != 0:
+                    raise RuntimeError(stderr[:300] or "ffmpeg error (no output)")
             except FileNotFoundError as e:
                 self._log("err", "log_no_ffmpeg", i=index, t=total)
                 self._set_status(
                     job, "no_ffmpeg", error="ffmpeg not found", kind=classify(e)
                 )
                 return job
-            if process is None:
-                self._set_status(job, "skipped")
-                return job
-            if cancel_after_start:
-                self._terminate_process(process)
-
-            stderr_parts: list[str] = []
-            if process.stderr:
-                for line in process.stderr:
-                    stderr_parts.append(line)
-                    if self.log_cb:
-                        self.log_cb("info", "log_ffmpeg_stderr", line=line.rstrip())
-            process.wait()
-            process_waited = True
-            stderr = "".join(stderr_parts)
-            result = type(
-                "FFmpegResult",
-                (),
-                {"returncode": process.returncode, "stderr": stderr},
-            )()
-
-            with self._process_lock:
-                if self._active_process is process:
-                    self._active_process = None
-                cancelled = self._stop
-            if cancelled:
-                self._set_status(job, "skipped")
-                return job
-
-            if result.returncode != 0:
-                raise RuntimeError(stderr[:300] or "ffmpeg error (no output)")
 
             # OpenAI-Codex_Fork_Source_Code: retain ordinary single-job behavior.
             with self._process_lock:
