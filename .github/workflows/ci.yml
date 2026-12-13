@@ -113,6 +113,13 @@ jobs:
           # OpenAI-Codex_GitHub_REPO_Manager: lint a temporary copy with only the unsupported cache key removed.
           lint_root="$RUNNER_TEMP/actionlint-release-workflows"
           node .github/scripts/prepare-actionlint-release-workflows.mjs "$lint_root"
+          # OpenAI-Codex_GitHub_REPO_Manager: preserve project-aware reusable workflow checks without copying checkout credentials.
+          git -C "$lint_root" init --quiet
+          if [[ -n "$(git -C "$lint_root" remote)" ]] ||
+             git -C "$lint_root" config --local --get-regexp '^credential\.' >/dev/null; then
+            echo '::error::The isolated actionlint project must not contain remotes or credentials.'
+            exit 1
+          fi
           # OpenAI-Codex_health_release_architecture: v1.7.12 predates these documented properties.
           # Only the exact workflow-level cache-mode lines are removed in the temporary tree.
           (

@@ -16,6 +16,7 @@
 - Trigger automatic patch releases from successful trusted Source_Code CI, require current release provenance for new tags, and verify published provenance before accepting historical tags. (OpenAI-Codex_GitHub_REPO_Manager)
 - Remove shared Rust caching from release builds and disable automatic package-manager caching in release and npm publication workflows. (OpenAI-Codex_GitHub_REPO_Manager)
 - Disable GitHub Actions cache access in release workflows and verify event, tag, and Source_Code provenance before checking out release build sources. (OpenAI-Codex_GitHub_REPO_Manager)
+- Initialize the isolated actionlint workflow copy as a local project so reusable workflow metadata remains validated. (OpenAI-Codex_GitHub_REPO_Manager)
 - Treat stale health and patch reconciliation runs as successful no-ops before App-token creation, and run merged-branch cleanup from trusted workflow, scheduled, and manual events. (OpenAI-Codex_GitHub_REPO_Manager)
 - Harden web upload path checks, keep sidecar exception details out of HTTP error responses, and match Douyin/TikTok URLs by parsed host. (OpenAI-Codex)
 
