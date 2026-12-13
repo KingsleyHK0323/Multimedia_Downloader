@@ -479,7 +479,9 @@ class DownloadPreviewTests(unittest.TestCase):
                 with patch.object(downloader, "_preview_url", side_effect=preview):
                     result = downloader.preview_downloads(urls)
 
-                expected_inputs = [index for index in range(1, 4) if index != failed_index]
+                expected_inputs = [
+                    index for index in range(1, 4) if index != failed_index
+                ]
                 self.assertEqual(result["failed_input_indices"], [failed_index])
                 self.assertEqual(
                     [entry["input_index"] for entry in result["entries"]],
@@ -493,7 +495,9 @@ class DownloadPreviewTests(unittest.TestCase):
                 self.assertNotIn("private-token", serialized)
                 self.assertNotIn("extractor failure", serialized)
 
-    def test_preview_downloads_all_failed_sources_and_does_not_swallow_programmer_errors(self):
+    def test_preview_downloads_all_failed_sources_and_does_not_swallow_programmer_errors(
+        self,
+    ):
         urls = ["https://video.example/a", "https://video.example/b"]
         downloader = _make_downloader()
         with patch.object(

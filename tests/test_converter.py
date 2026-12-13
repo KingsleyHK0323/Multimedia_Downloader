@@ -46,9 +46,7 @@ class ConversionFolderAndPresetTests(unittest.TestCase):
         self.assertEqual(
             build_conversion_codec_args("mp4", "h264"), ["-c:v", "libx264"]
         )
-        self.assertEqual(
-            build_conversion_codec_args("mkv", "mpeg4"), ["-c:v", "mpeg4"]
-        )
+        self.assertEqual(build_conversion_codec_args("mkv", "mpeg4"), ["-c:v", "mpeg4"])
         self.assertEqual(
             build_conversion_codec_args("webm", "vp9"), ["-c:v", "libvpx-vp9"]
         )
@@ -471,7 +469,9 @@ class HardwareFallbackTests(unittest.TestCase):
             if len(calls) == 1:
                 Path(args[-1]).write_bytes(b"partial hardware output")
                 return SimpleNamespace(
-                    returncode=1, stderr=["synthetic hardware unavailable\n"], wait=lambda: 1
+                    returncode=1,
+                    stderr=["synthetic hardware unavailable\n"],
+                    wait=lambda: 1,
                 )
             Path(args[-1]).write_bytes(b"software h264 output")
             return SimpleNamespace(returncode=0, stderr=(), wait=lambda: 0)
@@ -501,7 +501,9 @@ class HardwareFallbackTests(unittest.TestCase):
             ):
                 job = converter.convert_batch(["clip.mkv"])[0]
             self.assertEqual(job.status, "done")
-            self.assertEqual(Path(root, "clip.mp4").read_bytes(), b"software h264 output")
+            self.assertEqual(
+                Path(root, "clip.mp4").read_bytes(), b"software h264 output"
+            )
 
         self.assertEqual(len(calls), 2)
         self.assertIn("h264_nvenc", calls[0])
@@ -551,7 +553,9 @@ class HardwareFallbackTests(unittest.TestCase):
             self.assertEqual(job.status, "skipped")
             self.assertTrue(converter.last_summary["cancelled"])
             self.assertFalse(Path(root, "clip.mp4").exists())
-            self.assertEqual(len(calls), 1, "cancellation must prevent a software retry")
+            self.assertEqual(
+                len(calls), 1, "cancellation must prevent a software retry"
+            )
 
     def test_incompatible_hardware_and_codec_pair_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "require H.264"):

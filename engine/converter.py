@@ -136,9 +136,7 @@ class Converter:
         self.video_codec = ensure_known(video_codec, VIDEO_CODECS, "video codec")
         if video_encoder != "software" and self.video_codec not in ("auto", "h264"):
             raise ValueError("hardware video encoders require H.264 output")
-        self.resolution = ensure_known(
-            resolution, CONVERSION_RESOLUTIONS, "resolution"
-        )
+        self.resolution = ensure_known(resolution, CONVERSION_RESOLUTIONS, "resolution")
         self.quality = ensure_known(quality, CONVERSION_QUALITIES, "conversion quality")
         # Preserve legacy bare FFmpeg extensions when no new preset was selected.
         # Non-default choices are validated before a conversion can create output.
@@ -259,7 +257,10 @@ class Converter:
         software_fallback: bool = False,
     ) -> list[str]:
         command = [self.ffmpeg_bin, "-y", "-i", src_path]
-        if self.dst_fmt.lower() in VIDEO_FORMATS or self.dst_fmt.lower() in AUDIO_FORMATS:
+        if (
+            self.dst_fmt.lower() in VIDEO_FORMATS
+            or self.dst_fmt.lower() in AUDIO_FORMATS
+        ):
             command.extend(
                 build_conversion_preset_args(
                     self.dst_fmt, self.resolution, self.quality
@@ -440,6 +441,7 @@ class Converter:
                 prefix=".mmdl-", suffix="." + extension, dir=directory
             )
             os.close(fd)
+
             def run_attempt(encoder: str):
                 nonlocal process, process_waited
                 command = self._build_ffmpeg_command(
@@ -473,9 +475,7 @@ class Converter:
                     for line in process.stderr:
                         stderr_parts.append(line)
                         if self.log_cb:
-                            self.log_cb(
-                                "info", "log_ffmpeg_stderr", line=line.rstrip()
-                            )
+                            self.log_cb("info", "log_ffmpeg_stderr", line=line.rstrip())
                 process.wait()
                 process_waited = True
                 stderr = "".join(stderr_parts)

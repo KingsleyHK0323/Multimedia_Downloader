@@ -839,8 +839,9 @@ class ReservationTests(unittest.TestCase):
                 captured["queue_log"]("info", "queue")
                 captured["queue_update"](tasks[0])
 
-        with patch.object(sc, "Converter", MemoryConverter), patch.object(
-            sc, "TaskQueue", MemoryQueue
+        with (
+            patch.object(sc, "Converter", MemoryConverter),
+            patch.object(sc, "TaskQueue", MemoryQueue),
         ):
             conversion = self.prepare("convert")
             result = self.side.dispatch(
@@ -1152,9 +1153,7 @@ class PreviewRoutingTests(unittest.TestCase):
                 }
             )
         self.assertTrue(result["ok"], result)
-        self.assertEqual(
-            result["result"]["jobs"], [{**rows[0], "source_index": 0}]
-        )
+        self.assertEqual(result["result"]["jobs"], [{**rows[0], "source_index": 0}])
         converter.return_value.preview_batch.assert_called_once_with(["a.mkv"])
         converter.return_value.convert_batch.assert_not_called()
 
@@ -1381,9 +1380,10 @@ class DesktopPathTests(unittest.TestCase):
             [],
             os.path.abspath("cookies.txt") + "\x00suffix",
         )
-        with patch.object(sc, "Downloader") as downloader, patch.object(
-            sc, "TaskQueue"
-        ) as queue:
+        with (
+            patch.object(sc, "Downloader") as downloader,
+            patch.object(sc, "TaskQueue") as queue,
+        ):
             for cookie_file in invalid:
                 options = {"save_path": native_path, "cookie_file": cookie_file}
                 requests = [
@@ -1452,9 +1452,10 @@ class DesktopPathTests(unittest.TestCase):
                     )
                     if required is not None:
                         args["require_absolute_paths"] = required
-                    with patch.object(sc, "Downloader") as downloader, patch.object(
-                        sc, "TaskQueue"
-                    ) as queue:
+                    with (
+                        patch.object(sc, "Downloader") as downloader,
+                        patch.object(sc, "TaskQueue") as queue,
+                    ):
                         downloader.return_value.download_batch.return_value = []
                         result = sc.Sidecar(lambda event: None).dispatch(
                             {"cmd": cmd, "args": args}
@@ -1522,8 +1523,9 @@ class SidecarProgressProtocolTests(unittest.TestCase):
             downloader._finish_multiline_status()
             return 0
 
-        with redirect_stdout(output), patch.object(
-            yt_dlp.YoutubeDL, "download", report_progress
+        with (
+            redirect_stdout(output),
+            patch.object(yt_dlp.YoutubeDL, "download", report_progress),
         ):
             sc.main(inp=io.StringIO(json.dumps(request) + "\n"), out=output)
 

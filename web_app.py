@@ -1002,7 +1002,9 @@ def api_convert():
         "mp4",
     )
     video_encoder = _video_encoder_choice(a.get("video_encoder", "software"), dst_fmt)
-    video_codec, resolution, quality = _conversion_preset_values(a, dst_fmt, video_encoder)
+    video_codec, resolution, quality = _conversion_preset_values(
+        a, dst_fmt, video_encoder
+    )
     args = {
         "files": _confine_all(a.get("files")),
         "dst_fmt": dst_fmt,
@@ -1042,7 +1044,9 @@ def api_preview_convert():
         "mp4",
     )
     video_encoder = _video_encoder_choice(a.get("video_encoder", "software"), dst_fmt)
-    video_codec, resolution, quality = _conversion_preset_values(a, dst_fmt, video_encoder)
+    video_codec, resolution, quality = _conversion_preset_values(
+        a, dst_fmt, video_encoder
+    )
     return _dispatch(
         "preview_convert",
         {

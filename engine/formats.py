@@ -78,9 +78,7 @@ CONVERSION_VIDEO_BITRATES = {"high": "8M", "balanced": "5M", "compact": "2500k"}
 CONVERSION_AUDIO_BITRATES = {"high": "320k", "balanced": "192k", "compact": "128k"}
 LOSSLESS_AUDIO_FORMATS = frozenset({"flac", "wav"})
 _RESOLUTION_HEIGHTS = {
-    value: int(value[:-1])
-    for value in CONVERSION_RESOLUTIONS
-    if value != "source"
+    value: int(value[:-1]) for value in CONVERSION_RESOLUTIONS if value != "source"
 }
 
 BROWSERS: list[str] = [

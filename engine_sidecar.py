@@ -543,8 +543,10 @@ class Sidecar:
 
     def _cmd_preview_convert(self, args: dict) -> dict:
         files = args.get("files")
-        if not isinstance(files, list) or not files or any(
-            not isinstance(source, str) or not source for source in files
+        if (
+            not isinstance(files, list)
+            or not files
+            or any(not isinstance(source, str) or not source for source in files)
         ):
             raise ValueError("conversion preview requires a non-empty file list")
         if args.get("require_absolute_paths"):
@@ -566,9 +568,7 @@ class Sidecar:
         ):
             raise ValueError("conversion preview did not preserve source order")
         return {
-            "jobs": [
-                {**job, "source_index": index} for index, job in enumerate(jobs)
-            ]
+            "jobs": [{**job, "source_index": index} for index, job in enumerate(jobs)]
         }
 
     # OpenAI-Codex_web_ai: preview reviewed queue pairs without starting work.
