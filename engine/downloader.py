@@ -233,7 +233,6 @@ class Downloader:
                 break
             truncated = truncated or result["truncated"]
         total_entries = min(max(declared_total, len(entries)), (1 << 53) - 1)
-        truncated = truncated or total_entries > len(entries)
         title = source_titles[0] if len(source_titles) == 1 else "Download preview"
         return {
             "kind": "batch",

@@ -513,6 +513,107 @@ class DownloadPreviewTests(unittest.TestCase):
             with self.assertRaisesRegex(TypeError, "bug"):
                 downloader.preview_downloads(urls)
 
+    def test_preview_downloads_keeps_unavailable_and_failed_sources_separate_from_truncation(
+        self,
+    ):
+        def preview(title, entries, total_entries, unavailable=0, truncated=False):
+            return {
+                "kind": "playlist",
+                "title": title,
+                "entries": entries,
+                "total_entries": total_entries,
+                "unavailable_entries": unavailable,
+                "truncated": truncated,
+                "preview_limit": 500,
+            }
+
+        playlist_entries = [
+            {
+                "entry_id": f"playlist:{index}",
+                "index": index,
+                "title": f"Playlist item {index}",
+                "url": f"https://media.example/playlist-{index}",
+            }
+            for index in range(1, 5)
+        ]
+        final_entry = {
+            "entry_id": "media:final",
+            "index": 1,
+            "title": "Final source item",
+            "url": "https://media.example/final",
+        }
+        downloader = _make_downloader()
+        with patch.object(
+            downloader,
+            "_preview_url",
+            side_effect=[
+                preview("Playlist", playlist_entries, 5, unavailable=1),
+                ValueError("source unavailable"),
+                preview("Final", [final_entry], 1),
+            ],
+        ):
+            result = downloader.preview_downloads(
+                [
+                    "https://video.example/playlist",
+                    "https://video.example/unavailable-source",
+                    "https://video.example/final",
+                ]
+            )
+
+        self.assertEqual(len(result["entries"]), 5)
+        self.assertEqual(result["total_entries"], 6)
+        self.assertEqual(result["unavailable_entries"], 1)
+        self.assertEqual(result["failed_input_indices"], [2])
+        self.assertFalse(result["truncated"])
+
+    def test_preview_downloads_reports_only_real_source_or_batch_limit_truncation(self):
+        def preview(entries, total_entries, truncated=False):
+            return {
+                "kind": "playlist",
+                "title": "Bounded preview",
+                "entries": entries,
+                "total_entries": total_entries,
+                "unavailable_entries": 0,
+                "truncated": truncated,
+                "preview_limit": 500,
+            }
+
+        entries = [
+            {
+                "entry_id": f"item:{index}",
+                "index": index,
+                "title": f"Item {index}",
+                "url": f"https://media.example/item-{index}",
+            }
+            for index in range(1, 4)
+        ]
+        downloader = _make_downloader()
+        with (
+            patch("engine.downloader._DOWNLOAD_PREVIEW_TOTAL_LIMIT", 3),
+            patch.object(
+                downloader,
+                "_preview_url",
+                side_effect=[preview(entries, 3), preview(entries[:1], 1)],
+            ) as preview_call,
+        ):
+            total_limited = downloader.preview_downloads(
+                ["https://video.example/first", "https://video.example/second"]
+            )
+        self.assertTrue(total_limited["truncated"])
+        self.assertEqual(len(total_limited["entries"]), 3)
+        self.assertEqual(preview_call.call_count, 1)
+
+        with patch.object(
+            downloader,
+            "_preview_url",
+            return_value=preview(entries[:1], 5, truncated=True),
+        ):
+            source_limited = downloader.preview_downloads(
+                ["https://video.example/truncated-playlist"]
+            )
+        self.assertTrue(source_limited["truncated"])
+        self.assertEqual(source_limited["preview_limit"], 500)
+
     def test_download_metadata_options_map_to_yt_dlp_and_reject_invalid_values(self):
         options = DownloadOptions(
             save_path=".",

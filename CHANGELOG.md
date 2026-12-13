@@ -20,6 +20,8 @@
   preview or an explicit preview clear; failed and invalidated previews cannot
   fall back to the full URL list. Individual source preview failures are
   reported by input number; only successful, selected entries remain runnable.
+  Unavailable entries remain a separate count, and the limit notice appears
+  only when the bounded preview omits entries.
   Detail inspection preserves the original
   entry and rejects mismatched media. (OpenAI-Codex_Source_Code)
 - Add a native folder chooser to desktop download and conversion output controls while preserving server-relative web paths. (OpenAI-Codex_Source_Code)
