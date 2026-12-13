@@ -1,9 +1,10 @@
 // OpenAI-Codex_health_release_architecture: verify the connected staged patch workflow uses reviewed code.
+// OpenAI-Codex_GitHub_REPO_Manager: normalize checkout line endings before comparing embedded helpers.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const read = name => readFileSync('.github/' + name, 'utf8');
+const read = name => readFileSync('.github/' + name, 'utf8').replaceAll('\r\n', '\n');
 const workflow = read('workflows/auto-patch-staged.yml');
 const exact = name => read('scripts/' + name).replace(/^export /gm, '')
   .replace(/^import .*;\n/gm, '').trimEnd();

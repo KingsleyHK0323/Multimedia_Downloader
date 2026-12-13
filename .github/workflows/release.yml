@@ -31,6 +31,10 @@ on:
       - .github/scripts/verify-version-at-commit.mjs
       - .github/scripts/verify-version-at-commit.test.mjs
       - .github/scripts/release-input-guard.test.mjs
+      - .github/scripts/verify-release-build-source.mjs
+      - .github/scripts/verify-release-build-source.test.mjs
+      - .github/scripts/prepare-actionlint-release-workflows.mjs
+      - .github/scripts/prepare-actionlint-release-workflows.test.mjs
       - .github/scripts/release-commit-notes.test.mjs
       - .github/scripts/verify-release-assets.mjs
       - .github/scripts/release-commit-notes.mjs
@@ -69,7 +73,9 @@ on:
         default: all
         type: string
 
+# OpenAI-Codex_GitHub_REPO_Manager: disable shared cache access for every release job.
 permissions: {}
+cache-mode: none
 
 concurrency:
   group: release-${{ inputs.tag || github.event.inputs.tag || github.ref_name }}
@@ -305,6 +311,7 @@ jobs:
     with:
       platform: 'ubuntu-22.04'
       source_sha: ${{ needs.metadata.outputs.source_sha }}
+      source_tag: ${{ needs.metadata.outputs.tag }}
       verify_only: ${{ needs.metadata.outputs.verify_only == 'true' }}
 
   build-macos:
@@ -318,6 +325,7 @@ jobs:
     with:
       platform: 'macos-15'
       source_sha: ${{ needs.metadata.outputs.source_sha }}
+      source_tag: ${{ needs.metadata.outputs.tag }}
       verify_only: ${{ needs.metadata.outputs.verify_only == 'true' }}
 
   build-windows:
@@ -331,6 +339,7 @@ jobs:
     with:
       platform: 'windows-latest'
       source_sha: ${{ needs.metadata.outputs.source_sha }}
+      source_tag: ${{ needs.metadata.outputs.tag }}
       verify_only: ${{ needs.metadata.outputs.verify_only == 'true' }}
 
   # OpenAI-Codex: verify the same build jobs without changing a release.

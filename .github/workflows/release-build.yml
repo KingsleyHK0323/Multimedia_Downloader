@@ -1,6 +1,8 @@
 # OpenAI-Codex_artifact_fix: pin reviewed artifact action upgrades.
 # OpenAI-Codex_format_architecture: reusable, read-only release build.
 name: Release platform build
+# OpenAI-Codex_GitHub_REPO_Manager: build only a verified immutable source with no shared cache access.
+cache-mode: none
 
 on:
   workflow_call:
@@ -11,6 +13,10 @@ on:
       source_sha:
         type: string
         required: true
+      source_tag:
+        type: string
+        required: false
+        default: ''
       verify_only:
         type: boolean
         default: false
@@ -69,13 +75,9 @@ jobs:
           printf 'id=%s\n' "$JOB_ID" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.validate.outputs.source_sha }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
 
       # OpenAI-Codex_GitHub_REPO_Manager: do not share package-manager caches with release source checkouts.
       - name: Set up Node
@@ -83,6 +85,53 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
+
+      # Verify event, caller, tag, and branch ancestry before selecting any product source.
+      - name: Verify trusted release build source
+        id: provenance
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_SHA: ${{ github.sha }}
+          CALLER_WORKFLOW_REF: ${{ github.workflow_ref }}
+          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
+          SOURCE_TAG: ${{ inputs.source_tag }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          PLATFORM: ${{ needs.validate.outputs.platform }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name }}
+          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+          PR_SENDER_ID: ${{ github.event.sender.id }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_RUN_WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          WORKFLOW_RUN_PATH: ${{ github.event.workflow_run.path }}
+          WORKFLOW_RUN_EVENT: ${{ github.event.workflow_run.event }}
+          WORKFLOW_RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WORKFLOW_RUN_REPOSITORY: ${{ github.event.workflow_run.repository.full_name }}
+        run: node .github/scripts/verify-release-build-source.mjs
+
+      # Only the validated immutable SHA reaches git checkout; actions/checkout never receives a source input.
+      - name: Checkout verified release source
+        env:
+          VERIFIED_SOURCE_SHA: ${{ steps.provenance.outputs.source_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERIFIED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git checkout --detach "$VERIFIED_SOURCE_SHA"
+          [[ "$(git rev-parse HEAD)" == "$VERIFIED_SOURCE_SHA" ]]
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
