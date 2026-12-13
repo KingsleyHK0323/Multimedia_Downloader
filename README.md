@@ -1,57 +1,50 @@
 # Multimedia Downloader Website
 
-The official project guide for Multimedia Downloader. It explains the app, points visitors to its releases and user manual, and includes a browser-only simulation of common workflows.
+The official guide and resource entry point for Multimedia Downloader. Visitors can review the project, reach the desktop app releases and documentation, and explore a browser-only sample workspace.
 
-The simulation uses fictional URLs, files, progress, and outputs. It does not contact media services, access local files, download or convert media, call the app engine, or make API requests. Use the project’s release page and user manual for the real app.
+## What the sample workspace does
 
-## What this website provides
+The page demonstrates video, audio, conversion, activity, and settings flows with temporary fictional values. Its sample playlist can be previewed and selected before queuing; conversion batches show their planned outputs before confirmation. The expanded workbench uses the same page state as the compact view. Source choices use reserved example domains, and file choices come from a fixed fictional list. Every queue entry, progress value, and output name is a simulation.
 
-- A concise overview of the project and its confirmed workflows.
-- An interactive, browser-only walkthrough of download, conversion, queue, and AI plan review screens.
-- Direct links to the source repository, releases, user manual, API reference, and Discord community.
-- English, Traditional Chinese, and Simplified Chinese page copy.
-- Footer links to localized terms, privacy, cookies, disclaimer, copyright, and accessibility sections.
-- Self-hosted League Spartan and Figtree variable fonts under the SIL Open Font License 1.1.
+The sample does not accept arbitrary URLs, credentials, or file paths. It does not open the device file picker, access local files, send media or AI requests, set cookies, use browser storage, or call the desktop app. Playlist selection, conversion review, progress, interruption, retry, and activity records are local simulations. Reset clears only the current page state. Use the installed application for actual media work.
 
-## Privacy and policies
+## Languages and access
 
-The website has no account, contact, newsletter, or payment forms. Its application code does not include analytics, advertising, or media-service API integrations, and it does not set cookies or write the simulation state or selected language to browser storage. GitHub Pages hosts the site and states that it logs and stores visitor IP addresses for security purposes. See the in-page policies and [GitHub's Privacy Statement](https://github.com/site/privacy) for the separate hosting-platform practices.
+The interface has 18 locales: English, Traditional Chinese, Simplified Chinese, Japanese, Korean, Spanish, French, German, Brazilian Portuguese, Italian, Dutch, Russian, Ukrainian, Polish, Turkish, Indonesian, Vietnamese, and Arabic. Arabic uses a right-to-left interface direction. The language selector uses each language's native name; Alt+Shift+L cycles locales and Ctrl+K opens the local task-plan dialog. The expanded workbench supports keyboard focus containment and Escape to return to the page.
+
+Policy text is preserved in English, Traditional Chinese, and Simplified Chinese. Other interface locales show the English policy text, with the policy section's language and direction marked explicitly. The website provides keyboard focus styling, a skip link, reduced-motion support, and semantic headings. WCAG 2.2 AA is a design target; the site has not received a complete independent accessibility audit or certification.
 
 ## Project resources
 
-- [Source repository](https://github.com/KingsleyHK0323/Multimedia_Downloader)
-- [Releases](https://github.com/KingsleyHK0323/Multimedia_Downloader/releases)
-- [User manual](https://github.com/KingsleyHK0323/Multimedia_Downloader/wiki)
-- [API reference](https://kingsleyhk0323.github.io/Multimedia_Downloader/api/)
-- [Discord community](https://discord.gg/aaUQVJeCgC)
+- Releases: https://github.com/KingsleyHK0323/Multimedia_Downloader/releases
+- User manual: https://github.com/KingsleyHK0323/Multimedia_Downloader/wiki
+- API reference: https://kingsleyhk0323.github.io/Multimedia_Downloader/api/
+- Source repository: https://github.com/KingsleyHK0323/Multimedia_Downloader
+- GitHub profile: https://github.com/KingsleyHK0323
+- Discord community: https://discord.gg/aaUQVJeCgC
+- Maintainer: kingsleygithub@outlook.com
+
+Links to GitHub, Discord, and email open only after the visitor chooses them. The page does not send messages.
+
+## Design references
+
+The page takes broad product-design cues from [Raycast](https://www.raycast.com/), [HandBrake](https://handbrake.fr/), and [Linear](https://linear.app/): fast access to a useful interaction, a clear route to the real product, and a strong editorial hierarchy. Its own page layout, typography, copy, and sample UI were created for this project. The preview workbench uses a zinc-gray surface and indigo selected tabs to echo the desktop app's hierarchy; the surrounding site keeps its mineral paper, sea-glass, and coral palette. No source code, images, or text were copied from those references.
 
 ## Development
 
 Requirements: Node.js 20.19 or newer, or 22.12 or newer, and npm.
 
-```bash
-npm ci
-npm run dev
-```
+Install dependencies with npm ci. Run npm run dev for local development. Run npm run build to create the static website in dist/. npm run preview serves that build locally.
 
-Create a production build or serve it locally:
-
-```bash
-npm run build
-npm run preview
-```
-
-The build uses the repository project path `/Multimedia_Downloader/` for GitHub Pages. The website workflow builds `dist/` and publishes it through the GitHub Pages deployment environment when the `Multimedia_Downloader_Website` branch is pushed.
-
-Owner pull requests from `automation/protected-workflows` can be applied automatically after the required website build succeeds. Changes to automation or build configuration require separate review.
+The build keeps the GitHub Pages project path /Multimedia_Downloader/. Third-party runtime license notices are available at /Multimedia_Downloader/licenses/THIRD_PARTY_NOTICES.txt and in THIRD_PARTY_NOTICES.md. The bundled font license is in public/licenses/OFL.txt.
 
 ## Licenses
 
 Copyright (c) Kingsley.
 
-- Website code is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE).
-- Original website text, translations, and visuals are licensed under [CC BY-NC-SA 4.0](LICENSE-CONTENT.txt).
-- Third-party materials keep their own license terms. See [Third-Party Notices](THIRD_PARTY_NOTICES.md) for the bundled fonts.
+- Website code is source-available under the PolyForm Noncommercial License 1.0.0 in LICENSE.
+- Original website text, translations, and visuals use CC BY-NC-SA 4.0 in LICENSE-CONTENT.txt.
+- Third-party materials retain their own license terms. See THIRD_PARTY_NOTICES.md and the bundled license text page.
+- The official PolyForm Noncommercial 1.0.0 license is linked at https://polyformproject.org/licenses/noncommercial/1.0.0.
 
-<!-- OpenAI-Codex: rewrote the website README for its project-guide role. -->
-<!-- OpenAI-Codex_Website: documented the localized policy section and hosting privacy boundary. -->
+<!-- OpenAI-Codex: documented the shared-state workbench, sample playlist, batch review, and fictional boundary. -->

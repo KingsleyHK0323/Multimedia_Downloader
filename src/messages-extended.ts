@@ -1,0 +1,156 @@
+// OpenAI-Codex: localized controls for the shared full-size demo and sample batch review.
+import type { Locale } from "./messages";
+
+export const extendedMessages: Record<Locale, {
+  expandDemo: string;
+  returnDemo: string;
+  playlistPreview: string;
+  playlistHelp: string;
+  batchReview: string;
+  batchConfirm: string;
+}> = {
+  en: {
+    expandDemo: "Expand demo",
+    returnDemo: "Return to page",
+    playlistPreview: "Preview sample playlist",
+    playlistHelp: "Choose built-in items. The next simulated download uses only the selected samples.",
+    batchReview: "Review conversion batch",
+    batchConfirm: "Confirm sample conversion",
+  },
+  "zh-Hant": {
+    expandDemo: "展開示範",
+    returnDemo: "返回頁面",
+    playlistPreview: "預覽範例播放清單",
+    playlistHelp: "選取內建項目；下一次模擬下載只會使用已選範例。",
+    batchReview: "檢查批次轉檔",
+    batchConfirm: "確認模擬轉檔",
+  },
+  "zh-Hans": {
+    expandDemo: "展开演示",
+    returnDemo: "返回页面",
+    playlistPreview: "预览示例播放列表",
+    playlistHelp: "选择内置项目；下一次模拟下载只会使用已选示例。",
+    batchReview: "检查批量转换",
+    batchConfirm: "确认模拟转换",
+  },
+  ja: {
+    expandDemo: "デモを拡大",
+    returnDemo: "ページに戻る",
+    playlistPreview: "サンプル再生リストをプレビュー",
+    playlistHelp: "組み込み項目を選択します。次の模擬ダウンロードでは選択した例のみ使用します。",
+    batchReview: "変換バッチを確認",
+    batchConfirm: "サンプル変換を確認",
+  },
+  ko: {
+    expandDemo: "데모 확장",
+    returnDemo: "페이지로 돌아가기",
+    playlistPreview: "샘플 재생 목록 미리 보기",
+    playlistHelp: "내장 항목을 선택하세요. 다음 모의 다운로드에는 선택한 샘플만 사용됩니다.",
+    batchReview: "일괄 변환 검토",
+    batchConfirm: "샘플 변환 확인",
+  },
+  es: {
+    expandDemo: "Ampliar demo",
+    returnDemo: "Volver a la página",
+    playlistPreview: "Vista previa de lista de ejemplo",
+    playlistHelp: "Elige elementos integrados. La próxima descarga simulada solo usará las muestras seleccionadas.",
+    batchReview: "Revisar conversión por lotes",
+    batchConfirm: "Confirmar conversión de ejemplo",
+  },
+  fr: {
+    expandDemo: "Agrandir la démo",
+    returnDemo: "Retour à la page",
+    playlistPreview: "Aperçu de la liste exemple",
+    playlistHelp: "Choisissez des éléments intégrés. Le prochain téléchargement simulé utilisera uniquement les exemples sélectionnés.",
+    batchReview: "Vérifier le lot de conversion",
+    batchConfirm: "Confirmer la conversion exemple",
+  },
+  de: {
+    expandDemo: "Demo vergrößern",
+    returnDemo: "Zur Seite zurückkehren",
+    playlistPreview: "Beispiel-Wiedergabeliste ansehen",
+    playlistHelp: "Wähle integrierte Einträge aus. Der nächste simulierte Download verwendet nur die ausgewählten Beispiele.",
+    batchReview: "Stapelkonvertierung prüfen",
+    batchConfirm: "Beispielkonvertierung bestätigen",
+  },
+  "pt-BR": {
+    expandDemo: "Ampliar demonstração",
+    returnDemo: "Voltar à página",
+    playlistPreview: "Pré-visualizar lista de exemplo",
+    playlistHelp: "Escolha itens incluídos. O próximo download simulado usará apenas os exemplos selecionados.",
+    batchReview: "Revisar conversão em lote",
+    batchConfirm: "Confirmar conversão de exemplo",
+  },
+  it: {
+    expandDemo: "Espandi demo",
+    returnDemo: "Torna alla pagina",
+    playlistPreview: "Anteprima della playlist di esempio",
+    playlistHelp: "Scegli gli elementi integrati. Il prossimo download simulato userà solo gli esempi selezionati.",
+    batchReview: "Rivedi la conversione in batch",
+    batchConfirm: "Conferma la conversione di esempio",
+  },
+  nl: {
+    expandDemo: "Demo vergroten",
+    returnDemo: "Terug naar de pagina",
+    playlistPreview: "Voorbeeldafspeellijst bekijken",
+    playlistHelp: "Kies ingebouwde items. De volgende gesimuleerde download gebruikt alleen de geselecteerde voorbeelden.",
+    batchReview: "Conversiebatch bekijken",
+    batchConfirm: "Voorbeeldconversie bevestigen",
+  },
+  ru: {
+    expandDemo: "Развернуть демо",
+    returnDemo: "Вернуться на страницу",
+    playlistPreview: "Предпросмотр примера плейлиста",
+    playlistHelp: "Выберите встроенные элементы. Следующая пробная загрузка использует только выбранные примеры.",
+    batchReview: "Проверить пакет конвертации",
+    batchConfirm: "Подтвердить пробную конвертацию",
+  },
+  uk: {
+    expandDemo: "Розгорнути демо",
+    returnDemo: "Повернутися на сторінку",
+    playlistPreview: "Переглянути приклад списку відтворення",
+    playlistHelp: "Виберіть вбудовані елементи. Наступне пробне завантаження використає лише вибрані приклади.",
+    batchReview: "Перевірити пакет конвертації",
+    batchConfirm: "Підтвердити пробну конвертацію",
+  },
+  pl: {
+    expandDemo: "Rozwiń demo",
+    returnDemo: "Wróć do strony",
+    playlistPreview: "Podgląd przykładowej playlisty",
+    playlistHelp: "Wybierz wbudowane elementy. Następne symulowane pobieranie użyje tylko wybranych przykładów.",
+    batchReview: "Sprawdź konwersję wsadową",
+    batchConfirm: "Potwierdź przykładową konwersję",
+  },
+  tr: {
+    expandDemo: "Demoyu genişlet",
+    returnDemo: "Sayfaya dön",
+    playlistPreview: "Örnek oynatma listesini ön izle",
+    playlistHelp: "Yerleşik öğeleri seçin. Sonraki benzetimli indirme yalnızca seçilen örnekleri kullanır.",
+    batchReview: "Toplu dönüştürmeyi incele",
+    batchConfirm: "Örnek dönüştürmeyi onayla",
+  },
+  id: {
+    expandDemo: "Perbesar demo",
+    returnDemo: "Kembali ke halaman",
+    playlistPreview: "Pratinjau daftar putar contoh",
+    playlistHelp: "Pilih item bawaan. Unduhan simulasi berikutnya hanya menggunakan contoh yang dipilih.",
+    batchReview: "Tinjau konversi batch",
+    batchConfirm: "Konfirmasi konversi contoh",
+  },
+  vi: {
+    expandDemo: "Mở rộng bản demo",
+    returnDemo: "Quay lại trang",
+    playlistPreview: "Xem trước danh sách phát mẫu",
+    playlistHelp: "Chọn mục có sẵn. Lượt tải mô phỏng tiếp theo chỉ dùng các mẫu đã chọn.",
+    batchReview: "Xem lại lô chuyển đổi",
+    batchConfirm: "Xác nhận chuyển đổi mẫu",
+  },
+  ar: {
+    expandDemo: "توسيع العرض التجريبي",
+    returnDemo: "العودة إلى الصفحة",
+    playlistPreview: "معاينة قائمة تشغيل تجريبية",
+    playlistHelp: "اختر عناصر مضمّنة. سيستخدم التنزيل المحاكى التالي العينات المحددة فقط.",
+    batchReview: "مراجعة دفعة التحويل",
+    batchConfirm: "تأكيد التحويل التجريبي",
+  },
+};
