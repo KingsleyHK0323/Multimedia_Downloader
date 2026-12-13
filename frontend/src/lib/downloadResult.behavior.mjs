@@ -63,7 +63,7 @@ function harness(reply, reject = false, pickingSaveFolder = false) {
   let startCalls = 0;
   const ctx = createContext({
     urlList: expected, $busy: false, $eventReady: true, formats: {}, validSavePath: true, validCookieFile: true,
-    pickingSaveFolder,
+    pickingSaveFolder, previewNeedsRefresh: false,
     downloadResultUnreliable: true, mode: "video", videoFmt: "mp4", audioFmt: "mp3", quality: "best",
     savePath: "/synthetic", browser: "none", cookieFile: "", bitrate: "192", stopping: false,
     downloadItems: { set: (items) => { state.items = items; }, update: (fn) => { state.updates++; state.items = fn(state.items); } },

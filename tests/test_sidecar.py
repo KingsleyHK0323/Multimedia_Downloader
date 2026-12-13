@@ -100,6 +100,26 @@ class RoutingTests(unittest.TestCase):
             )
         )
 
+    # OpenAI-Codex_Source_Code: preserve the preview command while accepting URL batches.
+    def test_preview_playlist_command_forwards_urls_batch(self):
+        urls = ["https://video.example/one", "https://video.example/two"]
+        expected = {"kind": "batch", "entries": [], "total_entries": 0}
+        with patch.object(sc, "Downloader") as downloader:
+            downloader.return_value.preview_downloads.return_value = expected
+            response = self.side.dispatch(
+                {
+                    "id": "preview-batch",
+                    "cmd": "preview_playlist",
+                    "args": {
+                        "urls": urls,
+                        "options": {"save_path": ""},
+                    },
+                }
+            )
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["result"], expected)
+        downloader.return_value.preview_downloads.assert_called_once_with(urls)
+
     # OpenAI-Codex_bili65_review: desktop selections reach Downloader unchanged.
     def test_desktop_download_forwards_selected_url_and_options(self):
         urls = ["https://www.bilibili.com/video/BV1synthetic"]

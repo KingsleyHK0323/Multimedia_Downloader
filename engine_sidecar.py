@@ -466,6 +466,7 @@ class Sidecar:
         }
 
     def _cmd_preview_playlist(self, args: dict) -> dict:
+        # OpenAI-Codex_Source_Code: keep the legacy single-URL command wire compatible.
         options = args.get("options")
         if not isinstance(options, dict):
             raise ValueError("playlist preview options must be an object")
@@ -476,6 +477,11 @@ class Sidecar:
         clean_options = dict(options)
         clean_options.setdefault("save_path", "")
         downloader = Downloader(DownloadOptions(**clean_options))
+        urls = args.get("urls")
+        if urls is not None:
+            if args.get("url") not in (None, ""):
+                raise ValueError("provide either url or urls, not both")
+            return downloader.preview_downloads(urls)
         return downloader.preview_playlist(args.get("url"))
 
     def _cmd_preview_convert(self, args: dict) -> dict:
@@ -757,6 +763,13 @@ class Sidecar:
         "bitrate",
         # OpenAI-Codex_Fork_Source_Code: preserve single-entry playlist selection.
         "noplaylist",
+        # OpenAI-Codex: forward reviewed metadata and subtitle selections.
+        "write_subtitles",
+        "embed_subtitles",
+        "subtitle_languages",
+        "embed_chapters",
+        "embed_thumbnail",
+        "embed_metadata",
     )
 
     @classmethod

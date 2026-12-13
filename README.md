@@ -53,6 +53,16 @@ built with [Tauri](https://tauri.app), and as a deployable web app.
   Chinese; switchable at runtime.
 - **Form state** — download and conversion inputs remain when switching tabs;
   refreshing or closing the app resets unsaved form state.
+- **Download preview** — inspect up to 20 URLs without downloading, import a
+  local `.txt` URL list, review available formats, choose playlist entries or
+  ranges, and enable metadata options only when the inspected media reports
+  support. Flat playlist entries remain unconfirmed until one matching media
+  item is inspected. The preview lists up to 256 common subtitle languages and
+  limits each download to 32 selected languages. Only compatible video and
+  audio containers offer subtitle or cover embedding.
+  Changing download settings requires a fresh preview or an explicit preview
+  clear before downloading.
+  <!-- OpenAI-Codex_Source_Code -->
   <!-- OpenAI-Codex_Fork_GitHub_REPO -->
 - **Cookie support** — read from an installed browser, or supply a
   `cookies.txt` for Douyin / Instagram / login-gated platforms.

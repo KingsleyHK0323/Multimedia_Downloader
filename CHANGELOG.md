@@ -12,6 +12,13 @@
 
 ### Unreleased
 
+- Preview media and playlist entries for up to 20 URLs, import local URL text
+  lists, select entries or ranges, list up to 256 common subtitle languages
+  while limiting each download to 32 selected languages, and offer only
+  supported embedding formats. Changing download settings requires a fresh
+  preview or an explicit preview clear; failed and invalidated previews cannot
+  fall back to the full URL list. Detail inspection preserves the original
+  entry and rejects mismatched media. (OpenAI-Codex_Source_Code)
 - Add a native folder chooser to desktop download and conversion output controls while preserving server-relative web paths. (OpenAI-Codex_Source_Code)
 - Trigger automatic patch releases from successful trusted Source_Code CI, require current release provenance for new tags, and verify published provenance before accepting historical tags. (OpenAI-Codex_GitHub_REPO_Manager)
 - Remove shared Rust caching from release builds and disable automatic package-manager caching in release and npm publication workflows. (OpenAI-Codex_GitHub_REPO_Manager)

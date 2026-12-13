@@ -152,7 +152,7 @@ const fakeApi = {
 };
 function mountSynthetic(mode, urls, pickingSaveFolder = false) {
   const vm = createContext({
-    urlList: urls, formats: {}, validSavePath: true, validCookieFile: true, mode, pickingSaveFolder,
+    urlList: urls, formats: {}, validSavePath: true, validCookieFile: true, mode, pickingSaveFolder, previewNeedsRefresh: false,
     downloadResultUnreliable: false, videoFmt: "mp4", audioFmt: "mp3", quality: "best",
     savePath: "/synthetic", browser: "none", cookieFile: "", bitrate: "192", stopping: false,
     api: fakeApi, isValidDownloadResult, operationOutcome, redactLog: (value) => value,

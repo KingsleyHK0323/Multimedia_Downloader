@@ -463,6 +463,7 @@ async fn preview_playlist(app: tauri::AppHandle, args: Value) -> Result<Value, S
     tauri::async_runtime::spawn_blocking(move || {
         one_shot(&app, "preview_playlist", json!({
             "url": args.get("url"),
+            "urls": args.get("urls"),
             "options": {
                 "save_path": "",
                 "mode": args.get("mode").cloned().unwrap_or_else(|| json!("video")),
@@ -498,6 +499,12 @@ async fn start_download(app: tauri::AppHandle, args: Value) -> Result<Value, Str
             "bitrate": args.get("bitrate").and_then(Value::as_str).unwrap_or("192"),
             // OpenAI-Codex_Fork_Source_Code: selected playlist entries stay individual.
             "noplaylist": args.get("noplaylist").cloned().unwrap_or(Value::Bool(false)),
+            "write_subtitles": args.get("write_subtitles").cloned().unwrap_or(Value::Bool(false)),
+            "embed_subtitles": args.get("embed_subtitles").cloned().unwrap_or(Value::Bool(false)),
+            "subtitle_languages": args.get("subtitle_languages").cloned().unwrap_or_else(|| json!([])),
+            "embed_chapters": args.get("embed_chapters").cloned().unwrap_or(Value::Bool(false)),
+            "embed_thumbnail": args.get("embed_thumbnail").cloned().unwrap_or(Value::Bool(false)),
+            "embed_metadata": args.get("embed_metadata").cloned().unwrap_or(Value::Bool(false)),
         });
         streaming(&app, &engine, "download",
             json!({ "urls": args.get("urls"), "options": options, "require_absolute_paths": true }),

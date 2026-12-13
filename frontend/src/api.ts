@@ -55,6 +55,12 @@ export type DownloadArgs = {
   bitrate?: string;
   /** Selected playlist entries must be downloaded as individual videos. */
   noplaylist?: boolean;
+  write_subtitles?: boolean;
+  embed_subtitles?: boolean;
+  subtitle_languages?: string[];
+  embed_chapters?: boolean;
+  embed_thumbnail?: boolean;
+  embed_metadata?: boolean;
 };
 
 export type PlaylistPreviewArgs = {
@@ -68,21 +74,59 @@ export type PlaylistPreviewArgs = {
   bitrate?: string;
 };
 
+// OpenAI-Codex_Source_Code: the metadata-only preview accepts bounded URL batches.
+export type DownloadPreviewArgs = Omit<PlaylistPreviewArgs, "url"> & { urls: string[] };
+
+export type Availability = "supported" | "unsupported" | "unknown";
+export type PreviewCapability = { status: Availability; languages?: string[] };
+export type PreviewFormat = {
+  format_id: string;
+  ext: string | null;
+  resolution: string | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  vcodec: string | null;
+  acodec: string | null;
+  filesize: number | null;
+};
+
 export type PlaylistPreviewEntry = {
   entry_id: string;
+  media_id?: string | null;
   index: number;
   url: string;
   title: string;
   duration_seconds: number | null;
+  input_index?: number;
+  selection_index?: number;
+  detail_status?: "complete" | "unknown";
+  extractor?: string | null;
+  uploader?: string | null;
+  upload_date?: string | null;
+  view_count?: number | null;
+  width?: number | null;
+  height?: number | null;
+  formats_status?: Availability;
+  formats?: PreviewFormat[];
+  capabilities?: {
+    subtitles: PreviewCapability;
+    chapters: PreviewCapability;
+    thumbnail: PreviewCapability;
+    metadata: PreviewCapability;
+  };
 };
 
 export type PlaylistPreview = {
+  kind?: "media" | "playlist" | "batch";
   title: string;
   entries: PlaylistPreviewEntry[];
   total_entries: number;
   unavailable_entries: number;
   truncated: boolean;
   preview_limit: number;
+  input_count?: number;
+  ffmpeg_available?: boolean;
 };
 
 export type ConvertArgs = {
@@ -155,6 +199,7 @@ export interface Api {
   getLocales(): Promise<Record<string, string>>;
   startDownload(args: DownloadArgs): Promise<DownloadResult>;
   previewPlaylist(args: PlaylistPreviewArgs): Promise<PlaylistPreview>;
+  previewDownloads(args: DownloadPreviewArgs): Promise<PlaylistPreview>;
   startConvert(args: ConvertArgs): Promise<ConvertResult>;
   previewConvert(args: ConvertArgs): Promise<ConversionPreview>;
   previewQueue(tasks: QueuePreviewTask[]): Promise<QueueConversionPreview>;
@@ -174,6 +219,7 @@ interface Transport extends ReservationTransport {
   getLocales(): Promise<Record<string, string>>;
   startDownload(args: DownloadRequest): Promise<DownloadResult>;
   previewPlaylist(args: PlaylistPreviewArgs): Promise<PlaylistPreview>;
+  previewDownloads(args: DownloadPreviewArgs): Promise<PlaylistPreview>;
   startConvert(args: ConvertRequest): Promise<ConvertResult>;
   previewConvert(args: ConvertArgs): Promise<ConversionPreview>;
   previewQueue(tasks: QueuePreviewTask[]): Promise<QueueConversionPreview>;
@@ -207,6 +253,7 @@ class TauriApi implements Transport {
   status(operationId: string) { return this.invoke<OperationStatus>("operation_status", { args: { operation_id: operationId } }); }
   startDownload(args: DownloadRequest) { return this.invoke<DownloadResult>("start_download", { args }); }
   previewPlaylist(args: PlaylistPreviewArgs) { return this.invoke<PlaylistPreview>("preview_playlist", { args }); }
+  previewDownloads(args: DownloadPreviewArgs) { return this.invoke<PlaylistPreview>("preview_playlist", { args }); }
   startConvert(args: ConvertRequest) { return this.invoke<ConvertResult>("start_convert", { args }); }
   previewConvert(args: ConvertArgs) { return this.invoke<ConversionPreview>("preview_convert", { args }); }
   previewQueue(tasks: QueuePreviewTask[]) { return this.invoke<QueueConversionPreview>("preview_queue", { args: { tasks } }); }
@@ -304,6 +351,7 @@ class WebApi implements Transport {
   status(operationId: string) { return this.post<OperationStatus>("/api/operations/status", { operation_id: operationId }); }
   startDownload(args: DownloadRequest) { return this.post<DownloadResult>("/api/download", args); }
   previewPlaylist(args: PlaylistPreviewArgs) { return this.post<PlaylistPreview>("/api/preview_playlist", args); }
+  previewDownloads(args: DownloadPreviewArgs) { return this.post<PlaylistPreview>("/api/preview_playlist", args); }
   startConvert(args: ConvertRequest) { return this.post<ConvertResult>("/api/convert", args); }
   previewConvert(args: ConvertArgs) { return this.post<ConversionPreview>("/api/preview_convert", args); }
   previewQueue(tasks: QueuePreviewTask[]) { return this.post<QueueConversionPreview>("/api/preview_queue", { tasks }); }
@@ -428,6 +476,9 @@ class MockApi implements Transport {
 
   previewPlaylist(_args: PlaylistPreviewArgs): Promise<PlaylistPreview> {
     return Promise.reject(new Error("Playlist metadata preview is unavailable in the browser mock."));
+  }
+  previewDownloads(_args: DownloadPreviewArgs): Promise<PlaylistPreview> {
+    return Promise.reject(new Error("Download metadata preview is unavailable in the browser mock."));
   }
 
   async startConvert(args: ConvertRequest): Promise<ConvertResult> {
@@ -617,6 +668,7 @@ class CoordinatedApi implements Api {
     return this.operations.run("download", (operation_id) => this.transport.startDownload({ ...args, operation_id }));
   }
   previewPlaylist(args: PlaylistPreviewArgs) { return this.transport.previewPlaylist(args); }
+  previewDownloads(args: DownloadPreviewArgs) { return this.transport.previewDownloads(args); }
   startConvert(args: ConvertArgs) {
     return this.operations.run("convert", (operation_id) => this.transport.startConvert({ ...args, operation_id }));
   }
