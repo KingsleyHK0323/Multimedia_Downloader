@@ -308,14 +308,42 @@ class OverwriteConfirmationTests(unittest.TestCase):
                 self.assertEqual(status["result"]["state"], "completed")
                 self.assertTrue(status["result"]["idle"])
 
-    # OpenAI-Codex_engine_cli: preview and pre-cancelled queue contracts.
+    # OpenAI-Codex: preview rows must match their requested sources.
     def test_convert_preview_needs_no_overwrite_confirmation(self):
         args = self.convert_args("overwrite")
+        preview_row = {
+            "src": args["files"][0],
+            "dst": "out/synthetic.mp4",
+            "existing": "missing",
+            "batch_duplicate": False,
+            "source_matches": "no",
+        }
         with patch.object(sc, "Converter") as converter:
-            converter.return_value.preview_batch.return_value = [{}]
+            converter.return_value.preview_batch.return_value = [preview_row]
             response = self.side.dispatch({"cmd": "preview_convert", "args": args})
             self.assertTrue(response["ok"], response)
-            converter.return_value.preview_batch.assert_called_once()
+            self.assertEqual(
+                response["result"]["jobs"],
+                [{**preview_row, "source_index": 0}],
+            )
+            converter.return_value.preview_batch.assert_called_once_with(args["files"])
+            converter.return_value.convert_batch.assert_not_called()
+
+    # OpenAI-Codex: reject preview rows without their requested source.
+    def test_convert_preview_rejects_row_without_source(self):
+        args = self.convert_args("overwrite")
+        preview_row = {
+            "dst": "out/synthetic.mp4",
+            "existing": "missing",
+            "batch_duplicate": False,
+            "source_matches": "no",
+        }
+        with patch.object(sc, "Converter") as converter:
+            converter.return_value.preview_batch.return_value = [preview_row]
+            response = self.side.dispatch({"cmd": "preview_convert", "args": args})
+            self.assertFalse(response["ok"], response)
+            self.assertIn("source order", response["error"])
+            converter.return_value.preview_batch.assert_called_once_with(args["files"])
             converter.return_value.convert_batch.assert_not_called()
 
     def test_pre_cancelled_queue_confirmation_and_reservation_state(self):
