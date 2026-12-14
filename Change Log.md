@@ -1,5 +1,9 @@
 # Change Log
 
+## 2026-12-14
+
+- Replaced the site and sample-workbench colors with a midnight-blue, ice-blue, and amber system across light, dark, and system themes; aligned controls, status colors, focus states, dialog portals, and the browser theme color. (OpenAI-Codex)
+
 ## 2026-12-13
 
 - Refined the expanded desktop sample with a full-width amber simulation notice, centered zinc tab pill, and single-column 72rem workspace; kept output settings, activity, and conversion preview in the app's form order. (OpenAI-Codex)
