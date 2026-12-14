@@ -28,7 +28,7 @@ Links to GitHub, Discord, and email open only after the visitor chooses them. Th
 
 ## Design references
 
-The page takes broad product-design cues from [Raycast](https://www.raycast.com/), [HandBrake](https://handbrake.fr/), and [Linear](https://linear.app/): fast access to a useful interaction, a clear route to the real product, and a strong editorial hierarchy. Its own page layout, typography, copy, and sample UI were created for this project. The preview workbench uses a zinc-gray surface and indigo selected tabs to echo the desktop app's hierarchy; the surrounding site keeps its mineral paper, sea-glass, and coral palette. No source code, images, or text were copied from those references.
+The page takes broad product-design cues from [Raycast](https://www.raycast.com/), [HandBrake](https://handbrake.fr/), and [Linear](https://linear.app/): fast access to a useful interaction, a clear route to the real product, and a strong editorial hierarchy. Its own page layout, typography, copy, and sample UI were created for this project. A midnight-blue and ice-blue palette with amber highlights now connects the guide and preview workbench; the sample tabs use the same ice-blue accent in both views. No source code, images, or text were copied from those references.
 
 ## Development
 

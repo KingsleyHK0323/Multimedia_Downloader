@@ -132,9 +132,17 @@
     document.documentElement.lang = locale;
     document.documentElement.dir = direction;
     document.documentElement.dataset.theme = themeMode;
-    const systemDark = themeMode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", themeMode === "dark" || systemDark ? "#17211d" : "#f3f5ef");
+    const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
+    const updateThemeColor = () => {
+      const systemDark = themeMode === "system" && colorScheme.matches;
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", themeMode === "dark" || systemDark ? "#071522" : "#F2F6F8");
+    };
+    updateThemeColor();
     document.title = `${t.heroTitle} — Multimedia Downloader`;
+    if (themeMode === "system") {
+      colorScheme.addEventListener("change", updateThemeColor);
+      return () => colorScheme.removeEventListener("change", updateThemeColor);
+    }
   });
 
   $effect(() => {

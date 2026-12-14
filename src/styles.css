@@ -67,7 +67,7 @@ html[data-theme=light] .app-window .ai-tool{color:#4338ca}
 
 /* OpenAI-Codex: make sample task progress perceptible without motion dependence. */
 @keyframes sample-task-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
-@keyframes sample-task-pulse{0%,100%{outline-color:rgba(99,102,241,0)}50%{outline-color:rgba(99,102,241,.4)}}
+@keyframes sample-task-pulse{0%,100%{outline-color:color-mix(in srgb,var(--teal) 0%,transparent)}50%{outline-color:color-mix(in srgb,var(--teal) 40%,transparent)}}
 @keyframes sample-task-spin{to{transform:rotate(360deg)}}
 .activity-item{animation:sample-task-enter .2s ease-out both}
 .mini-sample.job-running{outline:1px solid transparent;animation:sample-task-pulse 1.8s ease-in-out infinite}
@@ -128,4 +128,172 @@ html[data-theme=light] .app-window,html[data-theme=light] .dialog-card{--app-qui
   .demo-expanded .task-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
   .demo-expanded .mini-queue,.demo-expanded .media-preview,.demo-expanded .conversion-preview{width:100%;min-width:0;padding:16px;background:var(--app-surface);border:1px solid var(--app-line);border-radius:12px}
   .demo-expanded .app-bottomline{max-width:72rem}
+}
+
+/* OpenAI-Codex: midnight-blue, ice-blue, and amber palette for every theme and demo surface. */
+:root{
+  color:#132B3A;
+  background:#F2F6F8;
+  --paper:#F2F6F8;
+  --raised:#FFFFFF;
+  --warm:#E7EFF3;
+  --ink:#132B3A;
+  --muted:#4B6574;
+  --quiet:#596F7B;
+  --line:#CBD8DE;
+  --line-strong:#718C9A;
+  --teal:#0B6882;
+  --teal-dark:#084F65;
+  --teal-soft:#D9EEF4;
+  --coral:#815300;
+  --focus:#075F79;
+  --action-ink:#FFFFFF;
+  --warning-ink:#815300;
+  --warning-surface:#FFF0CF;
+  --warning-mark-bg:#815300;
+  --warning-mark-text:#FFF0CF;
+  --status-running:#815300;
+  --status-done:#0B6882;
+  --status-failed:#B42318;
+  --selection-ink:#FFFFFF;
+  --app-base:#071522;
+  --app-surface-base:#102638;
+  --app-raised-base:#173448;
+  --app-ink-base:#EFF8FC;
+  --app-muted-base:#C2D2DB;
+  --app-quiet-base:#A0B3BD;
+  --app-line-base:#718C9A;
+  --app-control-base:#0B1F2E;
+  --app-focus-base:#FFD087;
+  color-scheme:light;
+}
+html{color:var(--ink);background:var(--paper)}
+html[data-theme=light]{
+  color-scheme:light;
+  --paper:#F2F6F8;--raised:#FFFFFF;--warm:#E7EFF3;--ink:#132B3A;--muted:#4B6574;--quiet:#596F7B;
+  --line:#CBD8DE;--line-strong:#718C9A;--teal:#0B6882;--teal-dark:#084F65;--teal-soft:#D9EEF4;--coral:#815300;--focus:#075F79;
+  --action-ink:#FFFFFF;--warning-ink:#815300;--warning-surface:#FFF0CF;--warning-mark-bg:#815300;--warning-mark-text:#FFF0CF;
+  --status-running:#815300;--status-done:#0B6882;--status-failed:#B42318;--selection-ink:#FFFFFF;
+  --app-base:#F2F6F8;--app-surface-base:#FFFFFF;--app-raised-base:#E5EEF2;--app-ink-base:#132B3A;--app-muted-base:#4B6574;
+  --app-quiet-base:#596F7B;--app-line-base:#718C9A;--app-control-base:#FFFFFF;--app-focus-base:#075F79;
+}
+html[data-theme=dark]{
+  color-scheme:dark;
+  --paper:#071522;--raised:#102638;--warm:#173448;--ink:#EFF8FC;--muted:#C2D2DB;--quiet:#A0B3BD;
+  --line:#294151;--line-strong:#718C9A;--teal:#8BE1F2;--teal-dark:#B4EDF7;--teal-soft:#173B4B;--coral:#FFD087;--focus:#FFD087;
+  --action-ink:#06212B;--warning-ink:#FFD087;--warning-surface:#4B3518;--warning-mark-bg:#FFD087;--warning-mark-text:#4B3518;
+  --status-running:#FFD087;--status-done:#8BE1F2;--status-failed:#FFB4AB;--selection-ink:#06212B;
+  --app-base:#071522;--app-surface-base:#102638;--app-raised-base:#173448;--app-ink-base:#EFF8FC;--app-muted-base:#C2D2DB;
+  --app-quiet-base:#A0B3BD;--app-line-base:#718C9A;--app-control-base:#0B1F2E;--app-focus-base:#FFD087;
+}
+@media(prefers-color-scheme:dark){
+  html[data-theme=system]{
+    color-scheme:dark;
+    --paper:#071522;--raised:#102638;--warm:#173448;--ink:#EFF8FC;--muted:#C2D2DB;--quiet:#A0B3BD;
+    --line:#294151;--line-strong:#718C9A;--teal:#8BE1F2;--teal-dark:#B4EDF7;--teal-soft:#173B4B;--coral:#FFD087;--focus:#FFD087;
+    --action-ink:#06212B;--warning-ink:#FFD087;--warning-surface:#4B3518;--warning-mark-bg:#FFD087;--warning-mark-text:#4B3518;
+    --status-running:#FFD087;--status-done:#8BE1F2;--status-failed:#FFB4AB;--selection-ink:#06212B;
+    --app-base:#071522;--app-surface-base:#102638;--app-raised-base:#173448;--app-ink-base:#EFF8FC;--app-muted-base:#C2D2DB;
+    --app-quiet-base:#A0B3BD;--app-line-base:#718C9A;--app-control-base:#0B1F2E;--app-focus-base:#FFD087;
+  }
+}
+::selection{color:var(--selection-ink);background:var(--teal)}
+.skip-link{color:var(--action-ink);background:var(--teal)}
+.site-nav-cta,.button-primary{color:var(--action-ink);background:var(--teal)}
+.site-nav-cta:hover,.button-primary:hover{background:var(--teal-dark)}
+.hero .button-secondary{color:var(--ink);background:var(--raised);border-color:var(--line-strong)}
+.hero .button-secondary:hover{background:var(--warm);border-color:var(--teal)}
+.button-quiet{color:var(--ink);border-color:var(--line-strong)}
+.button-quiet:hover{background:var(--warm);border-color:var(--teal)}
+.app-window,.dialog-card{
+  color:var(--app-ink-base);background:var(--app-base);border-color:var(--app-line-base);
+  --app:var(--app-base);--app-surface:var(--app-surface-base);--app-raised:var(--app-raised-base);
+  --app-ink:var(--app-ink-base);--app-muted:var(--app-muted-base);--app-quiet:var(--app-quiet-base);
+  --app-line:var(--app-line-base);--app-control:var(--app-control-base);--app-focus:var(--app-focus-base);
+  color-scheme:dark;
+}
+html[data-theme=light] .app-window,html[data-theme=light] .dialog-card{
+  color:var(--app-ink-base);background:var(--app-base);border-color:var(--app-line-base);
+  --app:var(--app-base);--app-surface:var(--app-surface-base);--app-raised:var(--app-raised-base);
+  --app-ink:var(--app-ink-base);--app-muted:var(--app-muted-base);--app-quiet:var(--app-quiet-base);
+  --app-line:var(--app-line-base);--app-control:var(--app-control-base);--app-focus:var(--app-focus-base);
+  color-scheme:light;
+}
+@media(prefers-color-scheme:light){
+  html[data-theme=system] .app-window,html[data-theme=system] .dialog-card{
+    color:var(--app-ink-base);background:var(--app-base);border-color:var(--app-line-base);
+    --app:var(--app-base);--app-surface:var(--app-surface-base);--app-raised:var(--app-raised-base);
+    --app-ink:var(--app-ink-base);--app-muted:var(--app-muted-base);--app-quiet:var(--app-quiet-base);
+    --app-line:var(--app-line-base);--app-control:var(--app-control-base);--app-focus:var(--app-focus-base);
+    color-scheme:light;
+  }
+}
+.app-window .app-tab-list,.demo-expanded .app-tab-list{background:var(--app-surface);border-color:var(--app-line)}
+.app-window .app-tab{color:var(--app-quiet)}
+.app-window .app-tab[data-state=active],.app-window .app-tab[data-active],.demo-expanded .app-tab[data-state=active],.demo-expanded .app-tab[data-active]{color:var(--action-ink);background:var(--teal)}
+.app-tab[data-state=active]::after,.app-tab[data-active]::after{background:var(--teal)}
+.app-window{border-color:var(--app-line-base)}
+.tool-button{color:var(--app-muted)}
+.tool-button:hover{color:var(--app-ink);background:var(--app-raised);border-color:var(--app-line)}
+.ai-tool{color:var(--warning-ink)}
+.secondary-button,.app-window .button-secondary,.app-window .retry-button,.dialog-card .secondary-button,.dialog-card .button-secondary,.dialog-card .retry-button{
+  color:var(--app-ink);background:var(--app-raised);border-color:var(--app-line)
+}
+.secondary-button:hover,.app-window .button-secondary:hover,.app-window .retry-button:hover,.dialog-card .secondary-button:hover,.dialog-card .button-secondary:hover,.dialog-card .retry-button:hover{
+  color:var(--app-ink);background:color-mix(in srgb,var(--app-raised) 70%,var(--app-surface));border-color:var(--teal)
+}
+.check-row input,.file-choice-list input,.theme-picker input,.mini-job-copy progress,.activity-main progress{accent-color:var(--teal)}
+.empty-wave i,.mini-sample>svg,.queue-dot,.preview-wave i,.conversion-arrow,.sample-file-list svg,.dialog-title svg,.file-choice-list svg,.manual-sections section>svg{color:var(--teal);background-color:transparent}
+.empty-wave i,.queue-dot,.preview-wave i,.log-mark{background-color:var(--teal)}
+.preview-icon{color:var(--app-ink);background:var(--app-raised)}
+.state-running{color:var(--status-running)}
+.state-done{color:var(--status-done)}
+.state-failed{color:var(--status-failed)}
+.log-mark[data-status=failed],.log-mark[data-status=stopped]{background:var(--status-failed)}
+.log-mark[data-status=complete]{background:var(--status-done)}
+.inline-notice{color:var(--warning-ink);background:var(--warning-surface);border-inline-start-color:var(--warning-ink)}
+.compare-section{color:#EFF8FC;background:#071522}
+.compare-heading .section-overline{color:#C2D2DB}
+.preset-switch{background:#102638;border-color:#718C9A}
+.preset-switch button{color:#C2D2DB}
+.preset-switch button[aria-pressed=true]{color:#06212B;background:#8BE1F2}
+.comparison-line{border-color:#718C9A}
+.comparison-side span,.comparison-side small{color:#C2D2DB}
+.comparison-connector{color:#8BE1F2}
+.comparison-connector span{background:#718C9A}
+.comparison-try.button-secondary,.compare-section .button-secondary{color:#EFF8FC;background:#102638;border-color:#718C9A}
+.comparison-try.button-secondary:hover,.compare-section .button-secondary:hover{color:#EFF8FC;background:#173448;border-color:#8BE1F2}
+.compare-section :focus-visible{outline-color:#FFD087}
+.dialog-overlay{background:rgba(7,21,34,.76)}
+.plan-check{color:var(--action-ink);background:var(--teal)}
+.plan-review code{color:var(--teal)}
+.expand-toggle{color:var(--app-focus)}
+.batch-review-list li>svg{color:var(--app-focus)}
+.demo-expanded .demo-warning{color:var(--warning-ink);background:var(--warning-surface);border-block-color:var(--warning-ink)}
+.demo-expanded .demo-warning-mark{color:var(--warning-mark-text);background:var(--warning-mark-bg)}
+html[data-theme=dark] .skip-link{color:var(--action-ink);background:var(--teal)}
+html[data-theme=dark] .site-nav-cta,html[data-theme=dark] .button-primary{color:var(--action-ink);background:var(--teal)}
+@media(prefers-color-scheme:dark){
+  html[data-theme=system] .skip-link{color:var(--action-ink);background:var(--teal)}
+  html[data-theme=system] .site-nav-cta,html[data-theme=system] .button-primary{color:var(--action-ink);background:var(--teal)}
+}
+html[data-theme=light] .app-window{border-color:var(--app-line-base)}
+@media(prefers-color-scheme:light){html[data-theme=system] .app-window{border-color:var(--app-line-base)}}
+html[data-theme=light] .app-window .app-tab-list,html[data-theme=light] .demo-expanded .app-tab-list{background:var(--app-surface);border-color:var(--app-line)}
+html[data-theme=light] .app-window .app-tab{color:var(--app-quiet)}
+html[data-theme=light] .app-window .tool-button{color:var(--app-muted)}
+html[data-theme=light] .app-window .tool-button:hover{color:var(--app-ink)}
+html[data-theme=light] .app-window .app-tab[data-state=active],html[data-theme=light] .app-window .app-tab[data-active],html[data-theme=light] .demo-expanded .app-tab[data-state=active],html[data-theme=light] .demo-expanded .app-tab[data-active]{color:var(--action-ink);background:var(--teal)}
+html[data-theme=light] .app-window .secondary-button,html[data-theme=light] .app-window .button-secondary,html[data-theme=light] .app-window .retry-button,html[data-theme=light] .dialog-card .secondary-button,html[data-theme=light] .dialog-card .button-secondary,html[data-theme=light] .dialog-card .retry-button{color:var(--app-ink);background:var(--app-raised);border-color:var(--app-line)}
+html[data-theme=light] .app-window .secondary-button:hover,html[data-theme=light] .app-window .button-secondary:hover,html[data-theme=light] .app-window .retry-button:hover,html[data-theme=light] .dialog-card .secondary-button:hover,html[data-theme=light] .dialog-card .button-secondary:hover,html[data-theme=light] .dialog-card .retry-button:hover{color:var(--app-ink);background:color-mix(in srgb,var(--app-raised) 70%,var(--app-surface));border-color:var(--teal)}
+html[data-theme=light] .app-window .ai-tool{color:var(--warning-ink)}
+@media(prefers-color-scheme:light){
+  html[data-theme=system] .app-window .app-tab-list,html[data-theme=system] .demo-expanded .app-tab-list{background:var(--app-surface);border-color:var(--app-line)}
+  html[data-theme=system] .app-window .app-tab{color:var(--app-quiet)}
+  html[data-theme=system] .app-window .tool-button{color:var(--app-muted)}
+  html[data-theme=system] .app-window .tool-button:hover{color:var(--app-ink)}
+  html[data-theme=system] .app-window .app-tab[data-state=active],html[data-theme=system] .app-window .app-tab[data-active],html[data-theme=system] .demo-expanded .app-tab[data-state=active],html[data-theme=system] .demo-expanded .app-tab[data-active]{color:var(--action-ink);background:var(--teal)}
+  html[data-theme=system] .app-window .secondary-button,html[data-theme=system] .app-window .button-secondary,html[data-theme=system] .app-window .retry-button,html[data-theme=system] .dialog-card .secondary-button,html[data-theme=system] .dialog-card .button-secondary,html[data-theme=system] .dialog-card .retry-button{color:var(--app-ink);background:var(--app-raised);border-color:var(--app-line)}
+  html[data-theme=system] .app-window .secondary-button:hover,html[data-theme=system] .app-window .button-secondary:hover,html[data-theme=system] .app-window .retry-button:hover,html[data-theme=system] .dialog-card .secondary-button:hover,html[data-theme=system] .dialog-card .button-secondary:hover,html[data-theme=system] .dialog-card .retry-button:hover{color:var(--app-ink);background:color-mix(in srgb,var(--app-raised) 70%,var(--app-surface));border-color:var(--teal)}
+  html[data-theme=system] .app-window .ai-tool{color:var(--warning-ink)}
 }
