@@ -188,4 +188,50 @@ for (const badTranslation of [
   equal(h.state.notices, [{ text: "Stop error: [redacted]", kind: "err" }], "fallback keeps context");
   equal(h.state.busy, true, "fallback preserves busy");
 }
+// OpenAI-Codex_Source_Code_3: present resolved outcomes using localized messages.
+for (const notice of ["result_lost", "not_started", "result_unknown", "response_error"]) {
+  const failure = Object.assign(new Error("synthetic safe detail"), { operationNotice: notice });
+  const h = harness({ startCall: async () => { throw failure; } });
+  await h.context.startDownload();
+  const key = {
+    result_lost: "operation_result_lost", not_started: "operation_not_started",
+    result_unknown: "operation_result_unknown", response_error: "operation_response_error",
+  }[notice];
+  equal(h.state.notices, [{ text: key + (notice === "response_error" ? " synthetic safe detail" : ""), kind: "err" }],
+    notice + " uses the localized outcome and retains only confirmed error detail");
+}
+
+// OpenAI-Codex_Source_Code_3: recovery clears both global notices.
+{
+  const app = readFileSync(new URL("../App.svelte", import.meta.url), "utf8");
+  const subscription = app.match(/const offUncertain = api\.onOperationUncertain\(\(notice\) => \{[\s\S]*?\r?\n    \}\);/)?.[0];
+  assert.ok(subscription, "global operation subscription exists");
+  let notify;
+  const context = createContext({
+    disposed: false, operationUncertain: false, operationOutcome: null,
+    api: { onOperationUncertain: (callback) => { notify = callback; return () => {}; } },
+  });
+  runInContext(subscription, context);
+  notify("uncertain");
+  equal(context.operationUncertain, true, "uncertain notice is visible");
+  notify("result_lost");
+  equal(context.operationOutcome, "result_lost", "resolved outcome is retained");
+  notify("recovered");
+  equal(context.operationUncertain, false, "recovery clears uncertainty");
+  equal(context.operationOutcome, null, "recovery clears the old outcome");
+  const busyEffect = app.match(/let wasBusy = false;\s*\$effect\(\(\) => \{[\s\S]*?\n  \}\);/)?.[0];
+  assert.ok(busyEffect, "new work clears stale outcomes");
+  let update;
+  const busyContext = createContext({
+    $busy: false, operationOutcome: "result_lost", operationUncertain: true,
+    $effect: (callback) => { update = callback; },
+  });
+  runInContext(busyEffect, busyContext);
+  update();
+  busyContext.$busy = true;
+  update();
+  equal(busyContext.operationOutcome, null, "new work clears the previous outcome");
+  equal(busyContext.operationUncertain, true, "new work cannot clear an unresolved safety warning");
+}
+
 console.log("Download error presentation: " + checks + " synthetic checks passed.");

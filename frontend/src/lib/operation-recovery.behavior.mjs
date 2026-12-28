@@ -23,7 +23,8 @@ function timers() {
 {
   const clock = timers(), start = deferred(), outcomes = [];
   const states = [
-    { state: "completed", instance_id: "restarted", idle: true, confirmed_error: "wrong instance" },
+    { state: "completed", instance_id: "restarted", idle: true, confirmed_error: "wrong instance",
+      download_outcome: { operation_id: "A", items: [true] } },
     { state: "unknown", instance_id: "restarted", idle: true },
     { state: "unknown", instance_id: "instance-A", idle: false },
     { state: "unknown", idle: true },
@@ -35,7 +36,8 @@ function timers() {
     status: async () => states.shift(),
     release: async () => ({ released: false }),
   }, { ...clock, timeoutMs: 20, onLostOutcome: (outcome) => outcomes.push(outcome) });
-  const run = coordinator.run("download", () => start.promise);
+  let recoveries = 0;
+  const run = coordinator.run("download", () => start.promise, () => { recoveries++; return "wrong"; });
   const settled = run.then(() => null, (error) => error);
   await flush();
   start.reject(new Error("network interrupted"));
@@ -51,6 +53,7 @@ function timers() {
   assert.match(result.message, /network interrupted/);
   assert.doesNotMatch(result.message, /wrong instance/);
   assert.deepEqual(outcomes, ["unknown_idle"]);
+  assert.equal(recoveries, 0);
 }
 
 // A concrete HTTP error is retained only after operation state is safe.
@@ -251,4 +254,42 @@ for (const confirmed of [true, false]) {
   statusGate.resolve({ state: "completed", instance_id: "instance-A", idle: true });
   assert.equal(await settled, "rejected");
 }
+
+// OpenAI-Codex_Source_Code_2: recover a verified terminal response without restarting.
+{
+  let starts = 0;
+  const outcomes = [];
+  const coordinator = new OperationCoordinator({
+    prepare: async () => ({ operation_id: "A", instance_id: "instance-A", command: "download", expires_in: 120 }),
+    stop: async () => ({ stopping: true }),
+    release: async () => ({ released: false }),
+    status: async () => ({
+      state: "completed", instance_id: "instance-A", idle: true,
+      download_outcome: { operation_id: "A", items: [true] },
+    }),
+  }, { onLostOutcome: (outcome) => outcomes.push(outcome) });
+  const result = await coordinator.run("download", async () => {
+    starts++;
+    throw new Error("response lost");
+  }, (status, id) => status.download_outcome?.operation_id === id ? "recovered result" : undefined);
+  assert.equal(result, "recovered result");
+  assert.equal(starts, 1);
+  assert.deepEqual(outcomes, ["recovered"]);
+}
+
+// OpenAI-Codex_Source_Code_2: a legacy reservation without a command cannot authorize recovery.
+{
+  const coordinator = new OperationCoordinator({
+    prepare: async () => ({ operation_id: "A", instance_id: "I", expires_in: 120 }),
+    stop: async () => ({ stopping: true }),
+    release: async () => ({ released: false }),
+    status: async () => ({ state: "completed", instance_id: "I", idle: true }),
+  });
+  let recoveries = 0;
+  const error = await coordinator.run("download", async () => { throw new Error("lost"); },
+    () => { recoveries++; return "unverified"; }).then(() => null, (failure) => failure);
+  assert.match(error.message, /final result was lost/);
+  assert.equal(recoveries, 0);
+}
+
 console.log("Lost-response recovery checks passed.");

@@ -44,6 +44,14 @@
 
   const tr = $derived($t);
 
+  // OpenAI-Codex_Source_Code_3: a new operation supersedes the previous outcome.
+  let wasBusy = false;
+  $effect(() => {
+    const currentBusy = $busy;
+    if (currentBusy && !wasBusy) operationOutcome = null;
+    wasBusy = currentBusy;
+  });
+
   function loadFormats() {
     formatError = false;
     api.getFormats().then((f) => (formats = f)).catch(() => { formatError = true; });
@@ -62,7 +70,10 @@
     });
     const offUncertain = api.onOperationUncertain((notice) => {
       if (disposed) return;
-      if (notice === "uncertain") operationUncertain = true;
+      if (notice === "recovered") {
+        operationUncertain = false;
+        operationOutcome = null;
+      } else if (notice === "uncertain") operationUncertain = true;
       else { operationUncertain = false; operationOutcome = notice; }
     });
 

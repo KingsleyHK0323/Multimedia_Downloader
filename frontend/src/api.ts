@@ -21,8 +21,12 @@
  */
 
 import type { OperationSummary } from "./lib/operation";
-import { HttpResponseError, OperationCoordinator, type OperationCommand, type OperationState, type OperationStatus, type Reservation, type ReservationTransport } from "./lib/operationCoordinator";
+import { HttpResponseError, OperationCoordinator, type OperationCommand, type OperationState, type OperationStatus, type Reservation, type ReservationTransport, type ResolvedOperationNotice } from "./lib/operationCoordinator";
 import { SharedEventStream, type ConnectionState } from "./lib/eventStream";
+// OpenAI-Codex_Source_Code_2: share the UI's terminal-result contracts.
+import { isValidDownloadResult } from "./lib/downloadResult";
+import { isValidConversionResult } from "./lib/convertResult";
+import { isValidQueueResult } from "./lib/queueResult";
 
 export type Formats = {
   video: string[];
@@ -211,7 +215,36 @@ export type EngineDiagnostics = {
   yt_dlp: DependencyDiagnostic;
   ffmpeg: DependencyDiagnostic;
 };
-export type OperationNotice = "uncertain" | "result_lost" | "not_started" | "result_unknown" | "response_error";
+export type OperationNotice = "uncertain" | "recovered" | ResolvedOperationNotice;
+
+// OpenAI-Codex_Source_Code_2: reconstruct only the bounded, validated download summary.
+function decodeDownloadOutcome(status: OperationStatus, id: string, urls: readonly string[]): DownloadResult | undefined {
+  const value = status.download_outcome;
+  if (!value || typeof value !== "object" || !urls.length || urls.length > 4096 ||
+      urls.some((url) => typeof url !== "string")) return undefined;
+  const outcome = value as Record<string, unknown>;
+  if (Object.keys(outcome).some((key) => !["operation_id", "items", "summary"].includes(key)) ||
+      outcome.operation_id !== id || !Array.isArray(outcome.items) ||
+      !outcome.summary || typeof outcome.summary !== "object") return undefined;
+  const summary = outcome.summary as Record<string, unknown>;
+  const keys = ["total", "succeeded", "failed", "skipped", "cancelled"];
+  if (Object.keys(summary).some((key) => !keys.includes(key))) return undefined;
+  const { total, succeeded, failed, skipped, cancelled } = summary;
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= 4096;
+  if (!count(total) || !count(succeeded) || !count(failed) || !count(skipped) ||
+      typeof cancelled !== "boolean" || total !== urls.length ||
+      succeeded + failed + skipped !== total || outcome.items.length !== succeeded + failed) return undefined;
+  const results: Array<[string, boolean, string]> = [];
+  let successes = 0;
+  for (let i = 0; i < outcome.items.length; i++) {
+    const item: unknown = outcome.items[i];
+    if (!Object.prototype.hasOwnProperty.call(outcome.items, i) || typeof item !== "boolean") return undefined;
+    if (item) successes++;
+    results.push([urls[i], item, ""]);
+  }
+  if (successes !== succeeded || results.length - successes !== failed) return undefined;
+  return { results, summary: { total, succeeded, failed, skipped, cancelled } };
+}
 
 export interface Api {
   getFormats(): Promise<Formats>;
@@ -689,35 +722,63 @@ class CoordinatedApi implements Api {
   private readonly operations: OperationCoordinator;
   private readonly transport: Transport;
   private readonly uncertainListeners = new Set<(notice: OperationNotice) => void>();
+  private hasUncertainNotice = false;
+
+  private notify(notice: OperationNotice): void {
+    this.uncertainListeners.forEach((listener) => {
+      try { listener(notice); } catch { /* Observers cannot change the operation result. */ }
+    });
+  }
 
   constructor(transport: Transport) {
     this.transport = transport;
     let eventsOpen = false;
     transport.onConnectionState((state) => { eventsOpen = state === "open"; });
     this.operations = new OperationCoordinator(transport, {
-      onUncertain: () => this.uncertainListeners.forEach((listener) => listener("uncertain")),
-      onLostOutcome: (outcome, recognizedError) => this.uncertainListeners.forEach((listener) => listener(
-        outcome === "not_started" ? "not_started" : outcome === "unknown_idle" ? "result_unknown" : recognizedError ? "response_error" : "result_lost",
-      )),
+      onUncertain: () => {
+        this.hasUncertainNotice = true;
+        this.notify("uncertain");
+      },
+      onLostOutcome: (outcome, recognizedError) => {
+        this.hasUncertainNotice = false;
+        this.notify(outcome === "recovered" ? "recovered" : outcome === "not_started" ? "not_started" : recognizedError ? "response_error" : outcome === "unknown_idle" ? "result_unknown" : "result_lost");
+      },
       canStart: () => eventsOpen,
     });
+  }
+  // OpenAI-Codex_Source_Code_2: resolve a pending warning only after a valid result.
+  private confirmResult<T>(result: T, valid: (value: T) => boolean): T {
+    if (this.hasUncertainNotice && valid(result)) {
+      this.hasUncertainNotice = false;
+      this.notify("recovered");
+    }
+    return result;
   }
   getFormats() { return this.transport.getFormats(); }
   getDiagnostics() { return this.transport.getDiagnostics(); }
   getLocales() { return this.transport.getLocales(); }
   startDownload(args: DownloadArgs) {
-    return this.operations.run("download", (operation_id) => this.transport.startDownload({ ...args, operation_id }));
+    const urls = [...args.urls];
+    return this.operations.run("download",
+      (operation_id) => this.transport.startDownload({ ...args, urls, operation_id }),
+      (status, id) => decodeDownloadOutcome(status, id, urls)).then((result) => {
+        return this.confirmResult(result, (value) => isValidDownloadResult(urls, value));
+      });
   }
   previewPlaylist(args: PlaylistPreviewArgs) { return this.transport.previewPlaylist(args); }
   previewDownloads(args: DownloadPreviewArgs) { return this.transport.previewDownloads(args); }
   startConvert(args: ConvertArgs) {
-    return this.operations.run("convert", (operation_id) => this.transport.startConvert({ ...args, operation_id }));
+    const files = [...args.files];
+    return this.operations.run("convert", (operation_id) => this.transport.startConvert({ ...args, files, operation_id }))
+      .then((result) => this.confirmResult(result, (value) => isValidConversionResult(value, files, !IS_WEB)));
   }
   previewConvert(args: ConvertArgs) { return this.transport.previewConvert(args); }
   previewQueue(tasks: QueuePreviewTask[]) { return this.transport.previewQueue(tasks); }
   aiPlan(apiKey: string, prompt: string, context: AiContext) { return this.transport.aiPlan(apiKey, prompt, context); }
   runQueue(tasks: AiTask[], overwriteConfirmed = false) {
-    return this.operations.run("run_queue", (id) => this.transport.runQueue(tasks, overwriteConfirmed, id));
+    const expected = tasks.map(({ task_id, kind }) => ({ task_id, kind }));
+    return this.operations.run("run_queue", (id) => this.transport.runQueue(tasks, overwriteConfirmed, id))
+      .then((result) => this.confirmResult(result, (value) => isValidQueueResult(expected, value)));
   }
   stop() { return this.operations.stop(); }
   onEvent(cb: (e: EngineEvent) => void) {
