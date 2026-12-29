@@ -18,6 +18,9 @@ await mod.link((specifier) => {
   const files = {
     "./lib/operationCoordinator": "./operationCoordinator.ts",
     "./lib/eventStream": "./eventStream.ts",
+    "./lib/downloadResult": "./downloadResult.ts",
+    "./lib/convertResult": "./convertResult.ts",
+    "./lib/queueResult": "./queueResult.ts",
   };
   if (!files[specifier]) throw new Error(`Unexpected runtime import: ${specifier}`);
   return new SourceTextModule(stripTypeScriptTypes(readFileSync(new URL(files[specifier], import.meta.url), "utf8")), { context });

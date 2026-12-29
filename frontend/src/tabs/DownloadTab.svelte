@@ -52,6 +52,8 @@
   // OpenAI-Codex_Fork_Source_Code: prevent stale previews from stacking requests.
   let playlistPreviewInFlight = $state(false);
   let playlistPreviewError = $state("");
+  // OpenAI-Codex_Source_Code_3: distinguish a bounded wait from a preview failure.
+  let playlistPreviewTimedOut = $state(false);
   let playlistSelectedEntryIds = $state<string[]>([]);
   let playlistRangeStart = $state(1);
   let playlistRangeEnd = $state(1);
@@ -69,6 +71,8 @@
   let loadedPlaylistPreviewKey = $state("");
   let activePlaylistPreviewKey = $state("");
   let playlistPreviewRequestId = 0;
+  // OpenAI-Codex_Source_Code_3: cancel only the UI wait, never the backend request.
+  let cancelPlaylistPreviewWait: (() => void) | null = null;
   let observedPlaylistPreviewInputKey = "";
   let observedDownloadBatch: object | null = null;
 
@@ -156,12 +160,15 @@
     if (observedPlaylistPreviewInputKey && observedPlaylistPreviewInputKey !== key) {
       if (playlistPreview || loadedPlaylistPreviewKey) previewRequiresRefresh = true;
       playlistPreviewRequestId++;
+      cancelPlaylistPreviewWait?.();
+      cancelPlaylistPreviewWait = null;
       activePlaylistPreviewKey = "";
       playlistPreviewLoading = false;
       loadedPlaylistPreviewKey = "";
       playlistPreview = null;
       playlistSelectedEntryIds = [];
       playlistPreviewError = "";
+      playlistPreviewTimedOut = false;
     }
     observedPlaylistPreviewInputKey = key;
   });
@@ -169,6 +176,7 @@
   async function previewPlaylist() {
     if (IS_MOCK || !urlList.length || playlistPreviewLoading || playlistPreviewInFlight || $busy || !$eventReady || !validCookieFile) return;
     previewRequiresRefresh = true;
+    playlistPreviewTimedOut = false;
     let requestedUrls: string[];
     try {
       requestedUrls = parseUrlListText(urls);
@@ -189,12 +197,37 @@
     playlistPreviewLoading = true;
     playlistPreviewInFlight = true;
     playlistPreviewError = "";
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     try {
-      const result = await api.previewDownloads({
-        urls: requestedUrls, mode,
-        video_fmt: videoFmt, audio_fmt: audioFmt, quality,
-        browser, cookie_file: cookieFile, bitrate,
+      // OpenAI-Codex_Source_Code_3: bound the UI wait and discard late replies.
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          reject(new Error("Preview timed out"));
+        }, 60000);
+        cancelPlaylistPreviewWait = () => {
+          if (timer !== undefined) clearTimeout(timer);
+          reject(new Error("Preview wait cancelled"));
+        };
       });
+      let request: Promise<PlaylistPreview>;
+      try {
+        request = api.previewDownloads({
+          urls: requestedUrls, mode,
+          video_fmt: videoFmt, audio_fmt: audioFmt, quality,
+          browser, cookie_file: cookieFile, bitrate,
+        });
+      } catch (e) {
+        playlistPreviewInFlight = false;
+        throw e;
+      }
+      // OpenAI-Codex_Source_Code_3: hold the lock until the actual request settles.
+      const tracked = Promise.resolve(request).then(
+        (result) => { playlistPreviewInFlight = false; return result; },
+        (error: unknown) => { playlistPreviewInFlight = false; throw error; },
+      );
+      const result = await Promise.race([tracked, timeout]);
       if (requestId !== playlistPreviewRequestId || key !== playlistPreviewInputKey) return;
       playlistPreview = result;
       loadedPlaylistPreviewKey = key;
@@ -208,10 +241,13 @@
       playlistPreview = null;
       loadedPlaylistPreviewKey = "";
       playlistSelectedEntryIds = [];
-      playlistPreviewError = safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
+      playlistPreviewTimedOut = timedOut;
+      playlistPreviewError = timedOut ? tr("download_preview_timeout")
+        : safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
     } finally {
-      playlistPreviewInFlight = false;
+      if (timer !== undefined) clearTimeout(timer);
       if (requestId === playlistPreviewRequestId) {
+        cancelPlaylistPreviewWait = null;
         activePlaylistPreviewKey = "";
         playlistPreviewLoading = false;
       }
@@ -335,6 +371,8 @@
 
   function clearPlaylistPreview() {
     playlistPreviewRequestId++;
+    cancelPlaylistPreviewWait?.();
+    cancelPlaylistPreviewWait = null;
     activePlaylistPreviewKey = "";
     playlistPreviewLoading = false;
     loadedPlaylistPreviewKey = "";
@@ -345,6 +383,7 @@
     lastPreviewSelectionIndex = null;
     previewDetailLoadingIds = [];
     playlistPreviewError = "";
+    playlistPreviewTimedOut = false;
   }
 
   async function start() {
@@ -421,10 +460,17 @@
       toast(tr(`operation_${outcome}`, result?.summary), outcome === "succeeded" ? "ok" : outcome === "cancelled" ? "info" : "err");
     } catch (e) {
       if (!isCurrentDownloadBatch(batchToken)) return;
-      setDownloadBatchPhase(batchToken, "unknown");
+      const notice = e && typeof e === "object" && "operationNotice" in e ? e.operationNotice : undefined;
+      const noticeKey = notice === "result_lost" ? "operation_result_lost"
+        : notice === "not_started" ? "operation_not_started"
+        : notice === "result_unknown" ? "operation_result_unknown"
+        : notice === "response_error" ? "operation_response_error" : null;
+      setDownloadBatchPhase(batchToken, noticeKey ? "resolved" : "unknown");
       if (!isCurrentDownloadBatch(batchToken)) return;
       downloadResultUnreliable = true;
-      toast(safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e))), "err");
+      // OpenAI-Codex_Source_Code_3: only confirmed errors may include safe detail.
+      const detail = () => safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
+      toast(noticeKey ? (notice === "response_error" ? `${tr(noticeKey)} ${detail()}` : tr(noticeKey)) : detail(), "err");
     } finally {
       if (isCurrentDownloadBatch(batchToken)) {
       busy.set(false);
@@ -503,7 +549,7 @@
         onclick={previewPlaylist}
         disabled={IS_MOCK || playlistPreviewLoading || playlistPreviewInFlight || $busy || !$eventReady || urlList.length === 0 || !validCookieFile}
       >
-        {#if playlistPreviewLoading || playlistPreviewInFlight}<Loader2 class="mr-1 inline size-3.5 animate-spin" aria-hidden="true" />{/if}
+        {#if playlistPreviewLoading}<Loader2 class="mr-1 inline size-3.5 animate-spin" aria-hidden="true" />{/if}
         {tr("playlist_preview_button")}
       </button>
       <span class="text-xs text-zinc-500 dark:text-zinc-400">{tr("playlist_preview_hint")}</span>
@@ -512,10 +558,12 @@
       <p role="alert" class="mt-2 text-xs text-red-600 dark:text-red-400">{urlImportError}</p>
     {/if}
     {#if previewNeedsRefresh}
-      <p role="alert" class="mt-2 flex flex-wrap items-center gap-2 text-xs text-amber-700 dark:text-amber-400">
-        <span>{tr("download_preview_refresh_required")}</span>
+      <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-amber-700 dark:text-amber-400">
+        {#if !playlistPreviewLoading && !playlistPreviewTimedOut}
+          <span role="alert">{tr("download_preview_refresh_required")}</span>
+        {/if}
         <button type="button" class="min-h-9 rounded-lg border border-amber-700 px-2.5 font-medium dark:border-amber-400" onclick={clearPlaylistPreview}>{tr("playlist_preview_clear")}</button>
-      </p>
+      </div>
     {/if}
     {#if IS_MOCK}
       <p class="mt-2 text-xs text-amber-700 dark:text-amber-400">{tr("playlist_preview_mock_unavailable")}</p>
@@ -523,7 +571,10 @@
       <p class="mt-2 text-xs text-amber-700 dark:text-amber-400">{tr("download_preview_url_limit", { limit: 20 })}</p>
     {/if}
     {#if playlistPreviewError}
-      <p role="alert" class="mt-2 text-xs text-red-600 dark:text-red-400">{tr("playlist_preview_failed")} {playlistPreviewError}</p>
+      <p role="alert" class="mt-2 text-xs text-red-600 dark:text-red-400">{#if playlistPreviewTimedOut}{playlistPreviewError}{:else}{tr("playlist_preview_failed")} {playlistPreviewError}{/if}</p>
+    {/if}
+    {#if playlistPreviewInFlight && !playlistPreviewLoading && !playlistPreviewError}
+      <p role="status" class="mt-2 text-xs text-zinc-600 dark:text-zinc-400">{tr("download_preview_pending")}</p>
     {/if}
   </Card>
 

@@ -138,9 +138,12 @@ function deferred() {
 }
 function previewHarness(previewDownloads) {
   const context = createContext({
+    // OpenAI-Codex_Source_Code_3: provide the preview deadline timers.
+    setTimeout, clearTimeout,
     IS_MOCK: false, urlList: ["https://video.example/one"], urls: "https://video.example/one",
     playlistPreviewLoading: false, playlistPreviewInFlight: false, $busy: false, $eventReady: true,
-    validCookieFile: true, previewRequiresRefresh: false, playlistPreviewError: "",
+    cancelPlaylistPreviewWait: null,
+    validCookieFile: true, previewRequiresRefresh: false, playlistPreviewError: "", playlistPreviewTimedOut: false,
     playlistPreviewRequestId: 0, playlistPreviewInputKey: "preview-key", activePlaylistPreviewKey: "",
     playlistPreview: { kind: "batch", entries: [{ entry_id: "old" }] }, loadedPlaylistPreviewKey: "preview-key",
     playlistSelectedEntryIds: ["subset"], lastPreviewSelectionIndex: 2, previewDetailLoadingIds: [],
@@ -217,5 +220,133 @@ function previewHarness(previewDownloads) {
   await context.start();
   assert.equal(called, false, "start refuses the full input URL list while preview state is stale");
 }
+
+// OpenAI-Codex_Source_Code_3: expire a preview and ignore its late response.
+{
+  const pending = deferred();
+  const timers = new Map();
+  let nextTimer = 0;
+  const context = previewHarness(() => pending.promise);
+  context.setTimeout = (callback, ms) => {
+    assert.ok(ms > 0 && ms <= 120000, "preview wait is bounded");
+    timers.set(++nextTimer, callback);
+    return nextTimer;
+  };
+  context.clearTimeout = (id) => timers.delete(id);
+  const first = context.preview();
+  assert.equal(timers.size, 1, "a pending preview has a deadline");
+  [...timers.values()][0]();
+  await first;
+  assert.equal(context.playlistPreviewLoading, false);
+  const fresh = { kind: "batch", entries: [{ entry_id: "fresh" }] };
+  let calls = 0;
+  context.api = { previewDownloads: async () => { calls++; return fresh; } };
+  await context.preview();
+  assert.equal(calls, 0, "timeout cannot submit a second backend request");
+  assert.equal(context.playlistPreviewInFlight, true, "the backend request still owns the lock");
+  assert.equal(context.playlistPreviewError, "download_preview_timeout");
+  assert.equal(context.playlistPreviewTimedOut, true, "timeout has its own presentation");
+  assert.equal(context.previewRequiresRefresh, true, "timeout blocks full-list fallback");
+  pending.resolve({ kind: "batch", entries: [{ entry_id: "late" }] });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(context.playlistPreview, null, "a late response cannot install a preview");
+  assert.equal(context.playlistPreviewInFlight, false);
+  assert.equal(timers.size, 0, "the UI deadline is cleared");
+  await context.preview();
+  assert.equal(calls, 1, "a settled request permits a new preview");
+  assert.equal(context.playlistPreview, fresh);
+  assert.equal(context.playlistPreviewTimedOut, false, "a new preview clears the timeout presentation");
+}
+
+// OpenAI-Codex_Source_Code_3: clearing stops the UI while the backend lock remains held.
+for (const reject of [false, true]) {
+  const old = deferred();
+  const timers = new Map();
+  const context = previewHarness(() => old.promise);
+  context.setTimeout = (callback) => { timers.set(1, callback); return 1; };
+  context.clearTimeout = (id) => timers.delete(id);
+  const first = context.preview();
+  context.clearPreview();
+  assert.equal(context.playlistPreviewLoading, false);
+  assert.equal(context.playlistPreviewInFlight, true, "clear must retain the backend lock");
+  assert.equal(context.previewRequiresRefresh, false, "explicit clear permits a direct download");
+  let starts = 0;
+  context.pickingSaveFolder = false;
+  context.previewNeedsRefresh = false;
+  context.activePlaylistPreview = null;
+  context.formats = {};
+  context.validSavePath = true;
+  context.beginDownloadBatch = () => { starts++; return null; };
+  runInContext(`${stripTypeScriptTypes(startSource)}\nthis.start = start;`, context);
+  assert.equal(starts, 0, "clearing never starts a download");
+  await context.start();
+  assert.equal(starts, 1, "explicit start remains available after clear");
+  let calls = 0;
+  context.api = { previewDownloads: async () => { calls++; return { kind: "batch", entries: [] }; } };
+  await context.preview();
+  assert.equal(calls, 0, "clear cannot stack requests");
+  if (reject) old.reject(new Error("late failure"));
+  else old.resolve({ kind: "batch", entries: [{ entry_id: "old" }] });
+  await first;
+  assert.equal(context.playlistPreview, null);
+  assert.equal(context.playlistPreviewError, "");
+  assert.equal(context.playlistPreviewInFlight, false);
+  assert.equal(timers.size, 0, "invalidated UI timer is cleared");
+  await context.preview();
+  assert.equal(calls, 1);
+}
+
+// OpenAI-Codex_Source_Code_3: input changes stop the UI wait without releasing the backend lock.
+{
+  const effect = component.match(/\$effect\(\(\) => \{\s*const key = playlistPreviewInputKey;[\s\S]*?\r?\n  \}\);/)?.[0];
+  assert.ok(effect, "preview input invalidation exists");
+  const old = deferred();
+  const timers = new Map();
+  let calls = 0;
+  const context = previewHarness(() => { calls++; return old.promise; });
+  context.setTimeout = (callback) => { timers.set(1, callback); return 1; };
+  context.clearTimeout = (id) => timers.delete(id);
+  context.observedPlaylistPreviewInputKey = "preview-key";
+  let invalidate;
+  context.$effect = (callback) => { invalidate = callback; };
+  runInContext(effect, context);
+  const first = context.preview();
+  context.playlistPreviewInputKey = "changed";
+  invalidate();
+  await first;
+  assert.equal(context.playlistPreviewLoading, false);
+  assert.equal(context.playlistPreviewInFlight, true);
+  assert.equal(timers.size, 0);
+  await context.preview();
+  assert.equal(calls, 1, "changed input cannot stack another request");
+  old.reject(new Error("late failure"));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(context.playlistPreviewInFlight, false);
+  assert.equal(context.playlistPreviewError, "");
+}
+
+// OpenAI-Codex_Source_Code_3: synchronous API failures release the lock and timer.
+{
+  const timers = new Map();
+  const context = previewHarness(() => { throw new Error("synthetic sync failure"); });
+  context.setTimeout = (callback) => { timers.set(1, callback); return 1; };
+  context.clearTimeout = (id) => timers.delete(id);
+  await context.preview();
+  assert.equal(context.playlistPreviewLoading, false);
+  assert.equal(context.playlistPreviewInFlight, false);
+  assert.equal(timers.size, 0);
+  context.api = { previewDownloads: async () => ({ kind: "batch", entries: [] }) };
+  await context.preview();
+  assert.equal(context.previewRequiresRefresh, false);
+}
+
+// OpenAI-Codex_Source_Code_3: only the current preview displays a spinner.
+assert.match(component, /\{#if playlistPreviewLoading\}<Loader2[^\n]*animate-spin/);
+assert.match(component, /\{#if playlistPreviewInFlight && !playlistPreviewLoading && !playlistPreviewError\}[\s\S]*?tr\("download_preview_pending"\)/);
+assert.match(component, /\{#if !playlistPreviewLoading && !playlistPreviewTimedOut\}[\s\S]*?tr\("download_preview_refresh_required"\)/);
+assert.match(component, /\{#if playlistPreviewTimedOut\}\{playlistPreviewError\}\{:else\}\{tr\("playlist_preview_failed"\)\} \{playlistPreviewError\}\{\/if\}/);
+assert.match(component, /onclick=\{previewPlaylist\}\s*disabled=\{IS_MOCK \|\| playlistPreviewLoading \|\| playlistPreviewInFlight/);
 
 console.log("Download preview import, range, and availability checks passed.");

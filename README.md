@@ -68,14 +68,24 @@ built with [Tauri](https://tauri.app), and as a deployable web app.
   Unavailable playlist entries are counted separately; the truncation notice
   appears only when a preview limit omits entries.
   Changing download settings requires a fresh preview or an explicit preview
-  clear before downloading.
+  clear before downloading. After 60 seconds, the UI stops the preview spinner
+  and ignores late replies. In the same tab, another preview must wait for the
+  previous request to finish. Explicitly clearing the preview allows downloading
+  directly from the URL list.
   <!-- OpenAI-Codex_Source_Code -->
   <!-- OpenAI-Codex_Fork_GitHub_REPO -->
 - **Cookie support** — read from an installed browser, or supply a
   `cookies.txt` for Douyin / Instagram / login-gated platforms.
 - **Download results** — the desktop/Web download form reports success only
-  after receiving a complete matching result; missing or malformed replies are
-  shown as unconfirmed. This does not resolve start/stop races.
+  after validating matching per-item results and counts. If the response is
+  interrupted, it checks the same backend for the original download without
+  submitting it again. If the result cannot be confirmed, check the output
+  folder and logs before deciding whether to retry. The new recovery summary
+  excludes source URLs, paths, and free-form error text. It supports up to 4,096
+  items and is retained for five minutes or until evicted from the 128 most
+  recently completed operations, whichever comes first. A backend restart also
+  makes the retained summary unavailable.
+  <!-- OpenAI-Codex_Wiki_Documentation_Writer -->
   <!-- OpenAI-Codex_Fork_GitHub_REPO -->
 - **Batch queue** — download or convert many items in one go, with live
   per-item progress and a run log. Transient download failures use the batch

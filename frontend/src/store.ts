@@ -95,7 +95,8 @@ export function markDownloadItem(index: number, status: DownloadItem["status"]):
 }
 
 // OpenAI-Codex_app_ui: keep batch identity, mode, and trust with the item data.
-type DownloadBatchPhase = "live" | "finalizing" | "terminal" | "unknown" | "superseded";
+// OpenAI-Codex_Source_Code_3: resolved notices do not imply a running batch.
+type DownloadBatchPhase = "live" | "finalizing" | "terminal" | "unknown" | "resolved" | "superseded";
 // OpenAI-Codex: preserve the validated terminal summary across tab remounts.
 type DownloadBatchMeta = { token: object; mode: "video" | "audio"; phase: DownloadBatchPhase; summary?: import("./lib/operation").OperationSummary };
 const downloadBatchMarker: unique symbol = Symbol("download-batch");

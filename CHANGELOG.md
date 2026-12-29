@@ -12,6 +12,17 @@
 
 ### Unreleased
 
+- Recover validated per-item download summaries from the same backend without
+  resubmitting. Summaries cover up to 4,096 items, exclude URLs, paths, and
+  free-form errors, and expire after five minutes or eviction from the latest
+  128 completed operations. Check the output folder and logs for unconfirmed
+  results. (OpenAI-Codex_Wiki_Documentation_Writer)
+- Stop the preview spinner after 60 seconds and ignore late replies. Wait for
+  the previous request to finish before previewing again in the same tab, or
+  clear the preview to download directly. Fix UTF-8 handling on the Windows
+  sidecar pipes.
+  (OpenAI-Codex_Wiki_Documentation_Writer)
+
 ### [4.3.28] — 2026-12-14
 
 - Add a bounded desktop folder scan and an editable, required conversion plan; separate container-compatible codec selection from hardware acceleration, wire resolution/bitrate presets through the engine, and log a compatible software retry when hardware encoding fails. (OpenAI-Codex_Source_Code)

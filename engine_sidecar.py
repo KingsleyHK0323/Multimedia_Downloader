@@ -80,6 +80,7 @@ from engine import (
 
 Emit = Callable[[dict], None]
 _LIVE_SIDECARS = weakref.WeakSet()
+_SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 def _reset_sidecars_after_fork() -> None:
@@ -93,6 +94,49 @@ if hasattr(os, "register_at_fork"):
 
 class _BusyError(RuntimeError):
     pass
+
+
+# OpenAI-Codex_Source_Code: retain only validated, bounded download outcomes.
+def _download_outcome(operation_id: str, urls: tuple, result: dict) -> Optional[dict]:
+    if not urls or not isinstance(result, dict):
+        return None
+    rows, summary = result.get("results"), result.get("summary")
+    if (
+        not isinstance(rows, list)
+        or not isinstance(summary, dict)
+        or len(rows) > len(urls)
+    ):
+        return None
+    counts = ("total", "succeeded", "failed", "skipped")
+    if any(type(summary.get(key)) is not int or summary[key] < 0 for key in counts):
+        return None
+    if type(summary.get("cancelled")) is not bool or summary["total"] != len(urls):
+        return None
+    items = []
+    for url, row in zip(urls, rows):
+        if (
+            not isinstance(row, (list, tuple))
+            or len(row) != 3
+            or type(row[0]) is not str
+            or row[0] != url
+            or type(row[1]) is not bool
+            or type(row[2]) is not str
+            or (row[1] and row[2] != "")
+        ):
+            return None
+        items.append(row[1])
+    succeeded = sum(items)
+    if (
+        summary["succeeded"] != succeeded
+        or summary["failed"] != len(items) - succeeded
+        or summary["skipped"] != len(urls) - len(items)
+    ):
+        return None
+    return {
+        "operation_id": operation_id,
+        "items": items,
+        "summary": {key: summary[key] for key in (*counts, "cancelled")},
+    }
 
 
 def resolve_ffmpeg() -> str:
@@ -221,6 +265,7 @@ class Sidecar:
         self._current_operation_id: Optional[str] = None
         self._reservation: Optional[dict] = None
         self._completed: dict[str, float] = {}
+        self._download_outcomes: dict[str, dict] = {}
         self._released: dict[str, float] = {}
         self._stop_requested = False
 
@@ -238,6 +283,7 @@ class Sidecar:
     _RESERVATION_TTL = 120
     _COMPLETED_TTL = 300
     _COMPLETED_LIMIT = 128
+    _DOWNLOAD_OUTCOME_LIMIT = 4096
     _RELEASED_TTL = 300
     _RELEASED_LIMIT = 128
 
@@ -252,6 +298,7 @@ class Sidecar:
             for operation_id, recorded_at in list(records.items()):
                 if now - recorded_at >= ttl:
                     del records[operation_id]
+                    self._download_outcomes.pop(operation_id, None)
 
     # ── Dispatch ──────────────────────────────────────────────────────────────
     def dispatch(self, req: dict, _started: Optional[threading.Event] = None) -> dict:
@@ -318,6 +365,17 @@ class Sidecar:
                 self._stop_requested = cancelled_on_claim
         if _started is not None:
             _started.set()
+        download_outcome = None
+        # Snapshot the request only for validation. URLs never enter history.
+        requested_urls = None
+        if cmd == "download" and operation_id and isinstance(args, dict):
+            urls = args.get("urls")
+            if (
+                isinstance(urls, (list, tuple))
+                and 0 < len(urls) <= self._DOWNLOAD_OUTCOME_LIMIT
+                and all(type(url) is str for url in urls)
+            ):
+                requested_urls = tuple(urls)
         try:
             handler = getattr(self, f"_cmd_{cmd}", None)
             if handler is None:
@@ -336,6 +394,10 @@ class Sidecar:
                 if cmd in self._STOPPABLE_COMMANDS
                 else handler(args)
             )
+            if requested_urls is not None:
+                download_outcome = _download_outcome(
+                    operation_id, requested_urls, result
+                )
             return {"id": rid, "ok": True, "result": result}
         except _BusyError as e:
             return {"id": rid, "ok": False, "error_code": "busy", "error": str(e)}
@@ -347,8 +409,14 @@ class Sidecar:
                     if self._current_operation_id is not None:
                         self._expire_reservation_locked()
                         self._completed[self._current_operation_id] = time.monotonic()
+                        if download_outcome is not None:
+                            self._download_outcomes[self._current_operation_id] = (
+                                download_outcome
+                            )
                         while len(self._completed) > self._COMPLETED_LIMIT:
-                            del self._completed[next(iter(self._completed))]
+                            oldest = next(iter(self._completed))
+                            del self._completed[oldest]
+                            self._download_outcomes.pop(oldest, None)
                     self._active = None
                     self._current_command = None
                     self._current_operation_id = None
@@ -791,7 +859,15 @@ class Sidecar:
             ):
                 return snapshot("running")
             if operation_id in self._completed:
-                return snapshot("completed")
+                result = snapshot("completed")
+                outcome = self._download_outcomes.get(operation_id)
+                if outcome is not None:
+                    result["download_outcome"] = {
+                        "operation_id": operation_id,
+                        "items": list(outcome["items"]),
+                        "summary": dict(outcome["summary"]),
+                    }
+                return result
             if operation_id in self._released:
                 return snapshot("released")
             return snapshot("unknown")
@@ -893,6 +969,11 @@ def main(inp=None, out=None) -> None:
 
     def emit(obj: dict) -> None:
         line = json.dumps(obj, ensure_ascii=False)
+        # OpenAI-Codex_Source_Code: repair only lines containing surrogate code points.
+        if _SURROGATE.search(line):
+            line = line.encode("utf-16-le", "surrogatepass").decode(
+                "utf-16-le", "replace"
+            )
         with lock:
             out.write(line + "\n")
             out.flush()
@@ -933,6 +1014,9 @@ def main(inp=None, out=None) -> None:
 
 
 if __name__ == "__main__":
+    # OpenAI-Codex_Source_Code: configure only the CLI's actual stdio pipes.
+    sys.stdin.reconfigure(encoding="utf-8", errors="strict")
+    sys.stdout.reconfigure(encoding="utf-8", errors="strict", newline="\n")
     main()
 
 # Updated by OpenAI-Codex_Fork_Source_Code.

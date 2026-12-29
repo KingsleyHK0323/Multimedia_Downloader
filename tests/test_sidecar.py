@@ -4,6 +4,8 @@ from contextlib import redirect_stdout
 import yt_dlp
 from yt_dlp.downloader.common import FileDownloader
 import os
+import subprocess
+import sys
 import threading
 import tempfile
 import unittest
@@ -882,6 +884,180 @@ class ReservationTests(unittest.TestCase):
         self.assertEqual(self.actions, [])
         self.prepare()
 
+    # OpenAI-Codex_Source_Code: recover only validated, private-data-free outcomes.
+    def test_completed_download_status_returns_only_validated_outcome(self):
+        urls = ["synthetic-a", "synthetic-b", "synthetic-c"]
+        summary = {
+            "total": 3,
+            "succeeded": 1,
+            "failed": 1,
+            "skipped": 1,
+            "cancelled": True,
+        }
+
+        def download_batch(downloader, requested):
+            downloader.last_summary = {**summary, "private": "secret"}
+            return [(requested[0], True, ""), (requested[1], False, "private error")]
+
+        operation_id = self.prepare()
+        request = self.request(operation_id)
+        request["args"]["urls"] = urls
+        with patch.object(sc.Downloader, "download_batch", download_batch):
+            self.assertTrue(self.side.dispatch(request)["ok"])
+        status = self.side.dispatch(
+            {"cmd": "status", "args": {"operation_id": operation_id}}
+        )["result"]
+        self.assertEqual(status["state"], "completed")
+        self.assertEqual(
+            status["download_outcome"],
+            {"operation_id": operation_id, "items": [True, False], "summary": summary},
+        )
+        self.assertNotIn("private", json.dumps(status))
+        self.assertNotIn("synthetic", json.dumps(status))
+
+    def test_completed_download_status_rejects_inconsistent_results(self):
+        cases = (
+            (
+                [("other", True, "")],
+                {
+                    "total": 1,
+                    "succeeded": 1,
+                    "failed": 0,
+                    "skipped": 0,
+                    "cancelled": False,
+                },
+            ),
+            (
+                [("url", 1, "")],
+                {
+                    "total": 1,
+                    "succeeded": 1,
+                    "failed": 0,
+                    "skipped": 0,
+                    "cancelled": False,
+                },
+            ),
+            (
+                [("url", True, "")],
+                {
+                    "total": 1,
+                    "succeeded": 0,
+                    "failed": 1,
+                    "skipped": 0,
+                    "cancelled": False,
+                },
+            ),
+            (
+                [("url", True, "")],
+                {
+                    "total": True,
+                    "succeeded": 1,
+                    "failed": 0,
+                    "skipped": 0,
+                    "cancelled": False,
+                },
+            ),
+            (
+                [],
+                {
+                    "total": 1,
+                    "succeeded": 1,
+                    "failed": 0,
+                    "skipped": 1,
+                    "cancelled": False,
+                },
+            ),
+        )
+        for rows, summary in cases:
+            with self.subTest(rows=rows, summary=summary):
+
+                def download_batch(downloader, _requested):
+                    downloader.last_summary = summary
+                    return rows
+
+                operation_id = self.prepare()
+                with patch.object(sc.Downloader, "download_batch", download_batch):
+                    self.assertTrue(
+                        self.side.dispatch(self.request(operation_id))["ok"]
+                    )
+                status = self.side.dispatch(
+                    {"cmd": "status", "args": {"operation_id": operation_id}}
+                )["result"]
+                self.assertEqual(status["state"], "completed")
+                self.assertNotIn("download_outcome", status)
+
+    def test_download_outcome_preserves_uncancelled_skipped_items(self):
+        urls = ["synthetic-a", "synthetic-b", "synthetic-c"]
+        summary = {
+            "total": 3,
+            "succeeded": 1,
+            "failed": 1,
+            "skipped": 1,
+            "cancelled": False,
+        }
+
+        def download_batch(downloader, requested):
+            downloader.last_summary = summary
+            return [(requested[0], True, ""), (requested[1], False, "")]
+
+        operation_id = self.prepare()
+        request = self.request(operation_id)
+        request["args"]["urls"] = urls
+        with patch.object(sc.Downloader, "download_batch", download_batch):
+            self.assertTrue(self.side.dispatch(request)["ok"])
+        status = self.side.dispatch(
+            {"cmd": "status", "args": {"operation_id": operation_id}}
+        )["result"]
+        self.assertEqual(
+            status["download_outcome"],
+            {"operation_id": operation_id, "items": [True, False], "summary": summary},
+        )
+
+    def test_download_outcome_obeys_history_and_input_limits(self):
+        def download_batch(downloader, urls):
+            downloader.last_summary = {
+                "total": len(urls),
+                "succeeded": len(urls),
+                "failed": 0,
+                "skipped": 0,
+                "cancelled": False,
+            }
+            return [(url, True, "") for url in urls]
+
+        with patch.object(sc.Downloader, "download_batch", download_batch):
+            ids = []
+            for count in (4096, 4097):
+                operation_id = self.prepare()
+                request = self.request(operation_id)
+                request["args"]["urls"] = ["synthetic"] * count
+                self.assertTrue(self.side.dispatch(request)["ok"])
+                ids.append(operation_id)
+
+            def status(operation_id):
+                return self.side.dispatch(
+                    {"cmd": "status", "args": {"operation_id": operation_id}}
+                )["result"]
+
+            self.assertEqual(len(status(ids[0])["download_outcome"]["items"]), 4096)
+            self.assertNotIn("download_outcome", status(ids[1]))
+            with patch.object(sc.Sidecar, "_COMPLETED_LIMIT", 1):
+                last = self.prepare()
+                self.assertTrue(self.side.dispatch(self.request(last))["ok"])
+            self.assertEqual(status(ids[0])["state"], "unknown")
+            self.assertNotIn("download_outcome", status(ids[0]))
+
+    def test_failed_download_has_no_recoverable_outcome(self):
+        operation_id = self.prepare()
+        with patch.object(
+            sc.Downloader, "download_batch", side_effect=ValueError("private")
+        ):
+            self.assertFalse(self.side.dispatch(self.request(operation_id))["ok"])
+        status = self.side.dispatch(
+            {"cmd": "status", "args": {"operation_id": operation_id}}
+        )["result"]
+        self.assertEqual(status["state"], "completed")
+        self.assertNotIn("download_outcome", status)
+
     def test_status_identifies_running_work_even_if_start_response_is_lost(self):
         started = threading.Event()
         finish = threading.Event()
@@ -1486,6 +1662,54 @@ if __name__ == "__main__":
 
 
 class SidecarProgressProtocolTests(unittest.TestCase):
+    # OpenAI-Codex_Source_Code: exercise the actual CLI pipes under a legacy encoding.
+    def test_cli_utf8_jsonl_overrides_legacy_stdio_encoding(self):
+        env = os.environ.copy()
+        env.update(
+            PYTHONIOENCODING="cp1252",
+            PYTHONUTF8="0",
+            PYTHONPATH=os.pathsep.join(sys.path),
+        )
+        request = {"id": "測試😀", "cmd": "繁中😀"}
+        completed = subprocess.run(  # noqa: S603
+            [sys.executable, "-B", str(Path(sc.__file__).resolve())],
+            input=(json.dumps(request, ensure_ascii=False) + "\n").encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            timeout=15,
+            check=False,
+        )
+        self.assertEqual(
+            completed.returncode, 0, completed.stderr.decode("utf-8", "replace")
+        )
+        lines = completed.stdout.decode("utf-8").splitlines()
+        self.assertEqual(len(lines), 1)
+        response = json.loads(lines[0])
+        self.assertEqual(response["id"], request["id"])
+        self.assertIn("繁中😀", response["error"])
+        self.assertFalse(response["ok"])
+
+    # OpenAI-Codex_Source_Code: terminal JSON must contain Unicode scalar values.
+    def test_injected_streams_replace_isolated_surrogates_in_jsonl(self):
+        output = io.StringIO()
+        sc.main(inp=io.StringIO('{"id":"\\ud800","cmd":"ping"}\n'), out=output)
+        encoded = output.getvalue().encode("utf-8")
+        self.assertEqual(len(encoded.splitlines()), 1)
+        self.assertEqual(json.loads(encoded)["id"], "\ufffd")
+
+    def test_terminal_error_preserves_unicode_and_replaces_isolated_surrogates(self):
+        output = io.StringIO()
+        with patch.object(
+            sc.Sidecar, "_cmd_ping", side_effect=ValueError("繁中😀\ud800文字\udfff")
+        ):
+            sc.main(inp=io.StringIO('{"id":"test","cmd":"ping"}\n'), out=output)
+        encoded = output.getvalue().encode("utf-8", "strict")
+        response = json.loads(encoded)
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"], "繁中😀\ufffd文字\ufffd")
+        response["error"].encode("utf-8", "strict")
+
     # OpenAI-Codex: use yt-dlp's real progress reporter on the sidecar's stdout.
     def test_downloading_and_finished_events_remain_valid_json_lines(self):
         output = io.StringIO()
