@@ -24,7 +24,11 @@ async function loadApi(globals, env, dynamicImport) {
     importModuleDynamically: (specifier) => dynamicImport(specifier, context),
   });
   await mod.link((specifier) => {
-    const files = { "./lib/operationCoordinator": "./operationCoordinator.ts", "./lib/eventStream": "./eventStream.ts" };
+    const files = {
+      "./lib/operationCoordinator": "./operationCoordinator.ts", "./lib/eventStream": "./eventStream.ts",
+      "./lib/downloadResult": "./downloadResult.ts", "./lib/convertResult": "./convertResult.ts",
+      "./lib/queueResult": "./queueResult.ts",
+    };
     if (!files[specifier]) throw new Error(`Unexpected import: ${specifier}`);
     return new SourceTextModule(stripTypeScriptTypes(readFileSync(new URL(files[specifier], import.meta.url), "utf8")), { context });
   });
@@ -230,4 +234,223 @@ async function loadApi(globals, env, dynamicImport) {
   assert.equal(listener, undefined);
   assert.equal(timers.size, 0);
 }
+// OpenAI-Codex_Source_Code_2: recover only a matching, consistent download outcome.
+for (const scenario of [
+  { name: "success", items: [true, false], summary: { total: 2, succeeded: 1, failed: 1, skipped: 0, cancelled: false }, expected: [["a", true, ""], ["b", false, ""]] },
+  { name: "cancelled", items: [true], summary: { total: 2, succeeded: 1, failed: 0, skipped: 1, cancelled: true }, expected: [["a", true, ""]] },
+  { name: "wrong id", id: "other", items: [true, true], summary: { total: 2, succeeded: 2, failed: 0, skipped: 0, cancelled: false }, notice: "result_lost" },
+  { name: "wrong type", items: [true, 1], summary: { total: 2, succeeded: 2, failed: 0, skipped: 0, cancelled: false }, notice: "result_lost" },
+  { name: "wrong counts", items: [true, false], summary: { total: 2, succeeded: 2, failed: 0, skipped: 0, cancelled: false }, notice: "result_lost" },
+  { name: "confirmed error", items: [true, true], summary: { total: 2, succeeded: 2, failed: 0, skipped: 0, cancelled: false }, error: "Rejected", notice: "response_error" },
+  { name: "HTTP error", items: [true, true], summary: { total: 2, succeeded: 2, failed: 0, skipped: 0, cancelled: false }, http: true, notice: "response_error" },
+  { name: "HTTP error with unknown idle", state: "unknown", items: [true, true], summary: { total: 2, succeeded: 2, failed: 0, skipped: 0, cancelled: false }, http: true, notice: "response_error" },
+  { name: "502 with valid result", items: [true, true], summary: { total: 2, succeeded: 2, failed: 0, skipped: 0, cancelled: false }, http: 502, expected: [["a", true, ""], ["b", true, ""]] },
+  { name: "504 with valid result", items: [true, false], summary: { total: 2, succeeded: 1, failed: 1, skipped: 0, cancelled: false }, http: 504, expected: [["a", true, ""], ["b", false, ""]] },
+  { name: "502 unknown", state: "unknown", http: 502, notice: "result_unknown" },
+  { name: "504 without outcome", http: 504, noOutcome: true, notice: "result_lost" },
+  { name: "502 confirmed error", http: 502, error: "Rejected", notice: "response_error" },
+]) {
+  let source, starts = 0;
+  const notices = [];
+  class Events {
+    constructor() { source = this; }
+    close() {}
+  }
+  const api = await loadApi({
+    window: {}, EventSource: Events, setTimeout, clearTimeout,
+    fetch: async (path) => {
+      if (path === "/api/operations") return response({ operation_id: "A", instance_id: "I", command: "download", expires_in: 120 });
+      if (path === "/api/download") {
+        starts++;
+        if (scenario.http) return { ok: false, status: scenario.http === true ? 400 : scenario.http, json: async () => ({ error: "HTTP rejected" }) };
+        throw new Error("IPC lost");
+      }
+      if (path === "/api/operations/status") return response({
+        state: scenario.state ?? "completed", instance_id: "I", idle: true,
+        ...(scenario.error ? { confirmed_error: scenario.error } : {}),
+        ...(scenario.noOutcome ? {} : { download_outcome: { operation_id: scenario.id ?? "A", items: scenario.items, summary: scenario.summary } }),
+      });
+      throw new Error(`Unexpected path ${path}`);
+    },
+  }, { VITE_BACKEND: "web" }, () => { throw new Error("Unexpected dynamic import"); });
+  const offNotice = api.onOperationUncertain((notice) => notices.push(notice));
+  const off = await api.onEvent(() => {});
+  source.onopen();
+  const request = { ...args, urls: ["a", "b"] };
+  const pending = api.startDownload(request);
+  request.urls[0] = "changed";
+  const result = await pending.then((value) => ({ value }), (error) => ({ error }));
+  assert.equal(starts, 1, scenario.name);
+  if (scenario.expected) {
+    assert.equal(JSON.stringify(result.value.results), JSON.stringify(scenario.expected), scenario.name);
+    assert.equal(notices.at(-1), "recovered", scenario.name);
+  } else {
+    assert.equal(result.error.operationNotice, scenario.notice, scenario.name);
+    if (scenario.error) assert.equal(result.error.message, scenario.error);
+    assert.equal(notices.at(-1), scenario.notice, scenario.name);
+  }
+  off();
+  offNotice();
+}
+
+// OpenAI-Codex_Source_Code_2: recover the actual Tauri status shape without starting twice.
+{
+  const calls = [], notices = [];
+  const exportsByName = {
+    "@tauri-apps/api/core": { invoke: async (command, payload) => {
+      calls.push({ command, payload });
+      if (command === "prepare_operation") return { operation_id: "desktop-A", instance_id: "desktop-I", command: "download", expires_in: 120 };
+      if (command === "start_download") throw new Error("IPC lost");
+      if (command === "operation_status") return {
+        state: "completed", instance_id: "desktop-I", idle: true,
+        download_outcome: { operation_id: "desktop-A", items: [true, true],
+          summary: { total: 2, succeeded: 2, failed: 0, skipped: 0, cancelled: false } },
+      };
+      throw new Error(`Unexpected command ${command}`);
+    } },
+    "@tauri-apps/api/event": { listen: async () => () => {} },
+  };
+  const dynamicImport = async (specifier, context) => {
+    const values = exportsByName[specifier];
+    if (!values) throw new Error(`Unexpected import ${specifier}`);
+    const module = new SyntheticModule(Object.keys(values), function () {
+      for (const [key, value] of Object.entries(values)) this.setExport(key, value);
+    }, { context });
+    await module.link(() => {});
+    await module.evaluate();
+    return module;
+  };
+  const api = await loadApi({ window: { __TAURI_INTERNALS__: {} }, setTimeout, clearTimeout }, {}, dynamicImport);
+  const offNotice = api.onOperationUncertain((notice) => notices.push(notice));
+  const off = await api.onEvent(() => {});
+  const result = await api.startDownload({ ...args, urls: ["a", "b"] });
+  assert.equal(JSON.stringify(result.results), JSON.stringify([["a", true, ""], ["b", true, ""]]));
+  assert.equal(calls.filter((call) => call.command === "start_download").length, 1);
+  assert.equal(calls.find((call) => call.command === "operation_status").payload.args.operation_id, "desktop-A");
+  assert.deepEqual(notices, ["uncertain", "recovered"]);
+  off();
+  offNotice();
+}
+
+// OpenAI-Codex_Source_Code_2: clear an earlier warning only after a valid download result.
+{
+  let source, prepares = 0, downloads = 0;
+  const notices = [];
+  class Events { constructor() { source = this; } close() {} }
+  const api = await loadApi({
+    window: {}, EventSource: Events, setTimeout, clearTimeout,
+    fetch: async (path) => {
+      if (path === "/api/operations") {
+        if (++prepares === 1) throw new Error("prepare disconnected");
+        return response({ operation_id: `A-${prepares}`, instance_id: "I", command: "download", expires_in: 120 });
+      }
+      if (path === "/api/download") {
+        downloads++;
+        return response(downloads === 1 ? { results: [], summary: {} } :
+          { results: [[args.urls[0], true, ""]], summary: { total: 1, succeeded: 1, failed: 0, skipped: 0, cancelled: false } });
+      }
+      if (path === "/api/operations/release") return response({ released: false });
+      throw new Error(`Unexpected path ${path}`);
+    },
+  }, { VITE_BACKEND: "web" }, () => { throw new Error("Unexpected dynamic import"); });
+  const offNotice = api.onOperationUncertain((notice) => notices.push(notice));
+  const offBroken = api.onOperationUncertain((notice) => {
+    if (notice === "recovered") throw new Error("observer failed");
+  });
+  const off = await api.onEvent(() => {});
+  source.onopen();
+  await assert.rejects(api.startDownload(args));
+  await api.startDownload(args);
+  assert.deepEqual(notices, ["uncertain"]);
+  await api.startDownload(args);
+  assert.deepEqual(notices, ["uncertain", "recovered"]);
+  await api.startDownload(args);
+  assert.deepEqual(notices, ["uncertain", "recovered"]);
+  off();
+  offNotice();
+  offBroken();
+}
+
+// OpenAI-Codex_Source_Code_2: sparse results cannot clear an earlier warning.
+{
+  let source, prepares = 0, downloads = 0;
+  const notices = [];
+  class Events { constructor() { source = this; } close() {} }
+  const summary = { total: 1, succeeded: 1, failed: 0, skipped: 0, cancelled: false };
+  const row = [args.urls[0], true, ""];
+  delete row[0];
+  Object.setPrototypeOf(row, Object.assign(Object.create(Array.prototype), { 0: args.urls[0] }));
+  const api = await loadApi({
+    window: {}, EventSource: Events, setTimeout, clearTimeout,
+    fetch: async (path) => {
+      if (path === "/api/operations") {
+        if (++prepares === 1) throw new Error("prepare disconnected");
+        return response({ operation_id: `A-${prepares}`, instance_id: "I", command: "download", expires_in: 120 });
+      }
+      if (path === "/api/download") {
+        downloads++;
+        return response({ results: downloads === 1 ? [row] : [[args.urls[0], true, ""]], summary });
+      }
+      if (path === "/api/operations/release") return response({ released: false });
+      throw new Error(`Unexpected path ${path}`);
+    },
+  }, { VITE_BACKEND: "web" }, () => { throw new Error("Unexpected dynamic import"); });
+  const offNotice = api.onOperationUncertain((notice) => notices.push(notice));
+  const off = await api.onEvent(() => {});
+  source.onopen();
+  await assert.rejects(api.startDownload(args));
+  await api.startDownload(args);
+  assert.deepEqual(notices, ["uncertain"]);
+  await api.startDownload(args);
+  assert.deepEqual(notices, ["uncertain", "recovered"]);
+  off();
+  offNotice();
+}
+
+// OpenAI-Codex_Source_Code_2: valid conversion and queue results resolve a prior warning.
+for (const command of ["convert", "run_queue"]) {
+  let source, prepares = 0, starts = 0;
+  const notices = [], final = deferred();
+  const summary = { total: 1, succeeded: 1, failed: 0, skipped: 0, cancelled: false };
+  const tasks = [{ task_id: "task-1", kind: "convert", label: "item", src_path: "/a.mkv", dst_path: "/a.mp4" }];
+  const valid = command === "convert"
+    ? { jobs: [{ src: "/a.mkv", dst: "/a.mp4", status: "done", error: "" }], summary }
+    : { tasks: [{ task_id: "task-1", kind: "convert", label: "item", dst_path: "/a.mp4", status: "done", error: "" }], summary };
+  class Events { constructor() { source = this; } close() {} }
+  const api = await loadApi({
+    window: {}, EventSource: Events, setTimeout, clearTimeout,
+    fetch: async (path) => {
+      if (path === "/api/operations") {
+        if (++prepares === 1) throw new Error("prepare disconnected");
+        return response({ operation_id: `A-${prepares}`, instance_id: "I", command, expires_in: 120 });
+      }
+      if (path === `/api/${command}`) {
+        starts++;
+        return starts === 1 ? response({ ...valid, summary: { ...summary, succeeded: 0 } }) : final.promise;
+      }
+      if (path === "/api/operations/release") return response({ released: true });
+      throw new Error(`Unexpected path ${path}`);
+    },
+  }, { VITE_BACKEND: "web" }, () => { throw new Error("Unexpected dynamic import"); });
+  const offNotice = api.onOperationUncertain((notice) => notices.push(notice));
+  const off = await api.onEvent(() => {});
+  source.onopen();
+  const run = () => command === "convert"
+    ? api.startConvert({ files: ["/a.mkv"], dst_fmt: "mp4", save_path: "/" })
+    : api.runQueue(tasks);
+  await assert.rejects(run());
+  await run();
+  assert.deepEqual(notices, ["uncertain"]);
+  const pending = run();
+  await flush();
+  assert.deepEqual(notices, ["uncertain"]);
+  final.resolve(response(valid));
+  await pending;
+  assert.deepEqual(notices, ["uncertain", "recovered"]);
+  await run();
+  assert.deepEqual(notices, ["uncertain", "recovered"]);
+  off();
+  offNotice();
+}
+
 console.log("Web and Tauri transport wiring checks passed.");

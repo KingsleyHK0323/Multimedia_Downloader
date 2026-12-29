@@ -49,7 +49,8 @@ for (const result of [
 
 const source = readFileSync(new URL("../tabs/DownloadTab.svelte", import.meta.url), "utf8");
 assert.match(source, /if \(!isValidDownloadResult\(startedUrls, result\)\)/);
-assert.match(source, /catch \(e\) \{\s*(?:if \(!isCurrentDownloadBatch\(batchToken\)\) return;\s*setDownloadBatchPhase\(batchToken, "unknown"\);\s*if \(!isCurrentDownloadBatch\(batchToken\)\) return;\s*)downloadResultUnreliable = true;\s*toast\(/);
+// OpenAI-Codex_Source_Code_3: unclassified failures still mark the batch unknown.
+assert.match(source, /catch \(e\) \{[\s\S]*?setDownloadBatchPhase\(batchToken, noticeKey \? "resolved" : "unknown"\);[\s\S]*?downloadResultUnreliable = true;/);
 assert.match(source, /downloadResultUnreliable = false;\s*const startedUrls/);
 assert.match(source, /\{#if !downloadResultUnreliable\}\s*<!-- Per-item batch status -->/);
 assert.match(source, /\{#if downloadResultUnreliable && \$downloadMode === mode\}[\s\S]*?tr\("operation_state_unknown"\)/);

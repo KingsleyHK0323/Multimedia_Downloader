@@ -3,8 +3,16 @@ export type OperationCommand = "download" | "convert" | "run_queue";
 export type StopReply = { stopping: boolean };
 export type Reservation = { operation_id: string; instance_id: string; expires_in: number; command?: string };
 export type OperationState = "reserved" | "running" | "completed" | "released" | "unknown";
-export type LostOutcome = "completed" | "not_started" | "unknown_idle";
-export type OperationStatus = { state: OperationState; instance_id: string; idle: boolean; confirmed_error?: string };
+// OpenAI-Codex_Source_Code_2: recover only a verified terminal download response.
+export type LostOutcome = "completed" | "not_started" | "unknown_idle" | "recovered";
+export type ResolvedOperationNotice = "result_lost" | "not_started" | "result_unknown" | "response_error";
+export type OperationStatus = {
+  state: OperationState;
+  instance_id: string;
+  idle: boolean;
+  confirmed_error?: string;
+  download_outcome?: unknown;
+};
 
 export class HttpResponseError extends Error {
   readonly status: number;
@@ -43,6 +51,7 @@ type Operation = {
   expired?: () => boolean;
   cleanupComplete?: boolean;
   instanceId?: string;
+  commandConfirmed?: boolean;
 };
 
 export class OperationCoordinator {
@@ -92,16 +101,18 @@ export class OperationCoordinator {
     } catch { this.uncertain("release"); return false; }
   }
 
-  private async waitForLostOutcome(id: string, instanceId: string): Promise<{ outcome: LostOutcome; confirmedError?: string }> {
+  private async waitForLostOutcome(id: string, instanceId: string): Promise<{ outcome: LostOutcome; status?: OperationStatus; confirmedError?: string }> {
     const setTimer = this.options.setTimer ?? ((callback: () => void, ms: number) => setTimeout(callback, ms));
     let retryDelay = 1000;
     for (;;) {
       let state: OperationState | undefined;
       let idle = false;
       let confirmedError: string | undefined;
+      let status: OperationStatus | undefined;
       try {
         const result = await this.bounded(Promise.resolve().then(() => this.transport.status(id)), "status");
         if (result?.instance_id === instanceId) {
+          status = result;
           state = result.state;
           idle = result.idle === true;
           if (result.state === "completed" && typeof result.confirmed_error === "string" && result.confirmed_error.trim()) {
@@ -109,7 +120,7 @@ export class OperationCoordinator {
           }
         }
       } catch { /* An unavailable status cannot establish completion. */ }
-      if (state === "completed") return { outcome: "completed", confirmedError };
+      if (state === "completed") return { outcome: "completed", status, confirmedError };
       if (state === "released") return { outcome: "not_started" };
       if (state === "unknown" && idle) return { outcome: "unknown_idle" };
       if (state === "reserved" && await this.release(id)) return { outcome: "not_started" };
@@ -118,7 +129,8 @@ export class OperationCoordinator {
     }
   }
 
-  run<T>(command: OperationCommand, start: (id: string) => Promise<T>): Promise<T> {
+  run<T>(command: OperationCommand, start: (id: string) => Promise<T>,
+    recover?: (status: OperationStatus, id: string) => T | undefined): Promise<T> {
     if (this.active) return Promise.reject(new Error("Another operation is already running"));
     const operation: Operation = { id: null, prepared: null as unknown as Promise<string>, started: false, terminal: false };
     this.active = operation;
@@ -141,6 +153,7 @@ export class OperationCoordinator {
         throw new Error("Invalid operation reservation");
       }
       operation.instanceId = reservation.instance_id;
+      operation.commandConfirmed = reservation.command === command;
       operation.expired = () => Math.max(0, now() - requestedAt, monotonicNow() - monotonicRequestedAt) >= expiresMs;
       return reservation.operation_id;
     }).catch((error: unknown) => {
@@ -148,10 +161,11 @@ export class OperationCoordinator {
       throw error;
     });
     void rawPrepare.then((reservation) => { if (prepareTimedOut) void this.release(reservation.operation_id); }, () => {});
-    return this.execute(operation, start);
+    return this.execute(operation, command, start, recover);
   }
 
-  private async execute<T>(operation: Operation, start: (id: string) => Promise<T>): Promise<T> {
+  private async execute<T>(operation: Operation, command: OperationCommand, start: (id: string) => Promise<T>,
+    recover?: (status: OperationStatus, id: string) => T | undefined): Promise<T> {
     let lostOutcome: LostOutcome | undefined;
     let recognizedError = false;
     try {
@@ -169,17 +183,32 @@ export class OperationCoordinator {
         this.uncertain("start");
         const resolved = await this.waitForLostOutcome(id, operation.instanceId!);
         const outcome = resolved.outcome;
-        recognizedError = error instanceof HttpResponseError || Boolean(resolved.confirmedError);
+        // OpenAI-Codex_Source_Code_2: gateway/server timeouts do not establish rejection.
+        const rejected = error instanceof HttpResponseError && error.status >= 400 && error.status < 500 && error.status !== 408;
+        recognizedError = rejected || Boolean(resolved.confirmedError);
         lostOutcome = outcome;
         operation.cleanupComplete = true;
-        if (resolved.confirmedError) throw new Error(resolved.confirmedError);
-        if (error instanceof HttpResponseError || outcome === "not_started") {
-          throw error instanceof Error ? error : new Error(String(error));
+        const fail = (cause: unknown, notice: ResolvedOperationNotice): never => {
+          const failure = cause instanceof Error ? cause : new Error(String(cause));
+          if (command === "download") Object.assign(failure, { operationNotice: notice });
+          throw failure;
+        };
+        if (resolved.confirmedError) return fail(new Error(resolved.confirmedError), "response_error");
+        if (rejected || outcome === "not_started") {
+          return fail(error, outcome === "not_started" ? "not_started" : "response_error");
+        }
+        if (command === "download" && operation.commandConfirmed && outcome === "completed" && resolved.status && recover) {
+          const result = recover(resolved.status, id);
+          if (result !== undefined) {
+            lostOutcome = "recovered";
+            return result;
+          }
         }
         const diagnostic = error instanceof Error ? error.message : String(error);
-        throw new Error(outcome === "completed"
+        return fail(new Error(outcome === "completed"
           ? "The operation terminated but its final result was lost; success cannot be confirmed."
-          : `The backend is idle, but the operation result is unknown; success cannot be confirmed. Diagnostic: ${diagnostic}`);
+          : `The backend is idle, but the operation result is unknown; success cannot be confirmed. Diagnostic: ${diagnostic}`),
+          outcome === "completed" ? "result_lost" : "result_unknown");
       }
     } finally {
       operation.terminal = true;

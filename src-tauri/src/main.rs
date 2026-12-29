@@ -40,6 +40,8 @@ struct TerminalRecord {
     id: String,
     expires_at: Instant,
     confirmed_error: Option<String>,
+    // OpenAI-Codex_Source_Code_5: retain only validated, private-data-free results.
+    download_outcome: Option<Value>,
 }
 
 #[derive(Default)]
@@ -200,7 +202,18 @@ impl EngineLifecycle {
             .and_then(|record| record.confirmed_error.as_deref())
     }
 
+    // OpenAI-Codex_Source_Code_5: expose only the matching retained result.
+    fn download_outcome(&self, id: &str) -> Option<&Value> {
+        self.completed.iter().find(|record| record.id == id)
+            .filter(|record| record.confirmed_error.is_none())
+            .and_then(|record| record.download_outcome.as_ref())
+    }
+
     fn finish(&mut self, id: Option<&str>, confirmed_error: Option<&str>) {
+        self.finish_with_outcome(id, confirmed_error, None);
+    }
+
+    fn finish_with_outcome(&mut self, id: Option<&str>, confirmed_error: Option<&str>, outcome: Option<Value>) {
         if matches!(&self.phase, OperationPhase::Running(active) if active.as_deref() == id)
             || matches!(&self.phase, OperationPhase::Starting { id: active, .. } if active.as_deref() == id)
         {
@@ -209,6 +222,8 @@ impl EngineLifecycle {
                     id: id.to_string(),
                     expires_at: Instant::now() + COMPLETED_TTL,
                     confirmed_error: confirmed_error.map(|message| message.chars().take(2048).collect()),
+                    download_outcome: outcome.filter(|value| confirmed_error.is_none()
+                        && value.get("operation_id").and_then(Value::as_str) == Some(id)),
                 });
                 while self.completed.len() > COMPLETED_LIMIT {
                     let _ = self.completed.pop_front();
@@ -322,6 +337,55 @@ fn finish_stream(result: Option<Result<Value, String>>) -> Result<Value, String>
     result.unwrap_or_else(|| Err("sidecar closed without a terminal response".into()))
 }
 
+// OpenAI-Codex_Source_Code_5: validate against the original request before
+// discarding all URLs and error text. Only this compact result may be retained.
+fn validated_download_outcome(id: &str, urls: &Value, result: &Value) -> Option<Value> {
+    const MAX_DOWNLOAD_OUTCOME_INPUTS: usize = 4096;
+    let urls = urls.as_array()?;
+    if id.is_empty() || urls.is_empty() || urls.len() > MAX_DOWNLOAD_OUTCOME_INPUTS
+        || urls.iter().any(|url| url.as_str().is_none())
+    {
+        return None;
+    }
+    let rows = result.get("results")?.as_array()?;
+    let summary = result.get("summary")?;
+    let count = |key: &str| summary.get(key)?.as_u64().filter(|n| *n <= urls.len() as u64);
+    let total = count("total")?;
+    let succeeded = count("succeeded")?;
+    let failed = count("failed")?;
+    let skipped = count("skipped")?;
+    let cancelled = summary.get("cancelled")?.as_bool()?;
+    if total != urls.len() as u64 || succeeded + failed + skipped != total
+        || rows.len() as u64 != succeeded + failed
+    {
+        return None;
+    }
+    let mut items = Vec::with_capacity(rows.len());
+    for (index, row) in rows.iter().enumerate() {
+        let row = row.as_array()?;
+        if row.len() != 3 || row[0].as_str() != urls[index].as_str() {
+            return None;
+        }
+        let success = row[1].as_bool()?;
+        let error = row[2].as_str()?;
+        if success && !error.is_empty() {
+            return None;
+        }
+        items.push(success);
+    }
+    if items.iter().filter(|success| **success).count() as u64 != succeeded {
+        return None;
+    }
+    Some(json!({
+        "operation_id": id,
+        "items": items,
+        "summary": {
+            "total": total, "succeeded": succeeded, "failed": failed,
+            "skipped": skipped, "cancelled": cancelled
+        }
+    }))
+}
+
 fn streaming(app: &tauri::AppHandle, engine: &Engine, cmd: &str, args: Value, operation_id: Option<&str>)
     -> Result<Value, String>
 {
@@ -395,7 +459,17 @@ fn streaming(app: &tauri::AppHandle, engine: &Engine, cmd: &str, args: Value, op
     } else {
         None
     };
-    state.lifecycle.finish(operation_id, confirmed_error);
+    // OpenAI-Codex_Source_Code_5: never infer success from EOF or a malformed reply.
+    let download_outcome = if cmd == "download" && confirmed_reply {
+        operation_id.and_then(|id| {
+            let urls = req.get("args")?.get("urls")?;
+            let value = result.as_ref()?.as_ref().ok()?;
+            validated_download_outcome(id, urls, value)
+        })
+    } else {
+        None
+    };
+    state.lifecycle.finish_with_outcome(operation_id, confirmed_error, download_outcome);
     finish_stream(result)
 }
 
@@ -619,8 +693,14 @@ async fn operation_status(app: tauri::AppHandle, args: Value) -> Result<Value, S
         let operation_state = state.lifecycle.status(id);
         let idle = state.lifecycle.is_idle();
         let confirmed_error = state.lifecycle.confirmed_error(id);
-        Ok(json!({"state": operation_state, "instance_id": state.lifecycle.instance_id.as_str(),
-                  "idle": idle, "confirmed_error": confirmed_error}))
+        let mut response = json!({"state": operation_state, "instance_id": state.lifecycle.instance_id.as_str(),
+                  "idle": idle, "confirmed_error": confirmed_error});
+        if operation_state == "completed" {
+            if let Some(outcome) = state.lifecycle.download_outcome(id) {
+                response["download_outcome"] = outcome.clone();
+            }
+        }
+        Ok(response)
     }).await.map_err(|e| format!("background task failed: {e}"))?
 }
 
@@ -647,9 +727,102 @@ async fn stop_engine(app: tauri::AppHandle, args: Value) -> Result<Value, String
 
 #[cfg(test)]
 mod operation_response_tests {
-    use super::{finish_stream, terminal_reply, EngineLifecycle, StopDisposition};
-    use serde_json::json;
+    use super::{finish_stream, terminal_reply, validated_download_outcome, EngineLifecycle, StopDisposition};
+    use serde_json::{json, Value};
     use std::time::{Duration, Instant};
+
+    // OpenAI-Codex_Source_Code_5: recover only validated, bounded download results.
+    #[test]
+    fn download_outcome_is_bound_to_the_request_and_completed_operation() {
+        let mut lifecycle = EngineLifecycle::default();
+        let id = lifecycle.prepare("download").unwrap();
+        lifecycle.claim(Some(&id), "download").unwrap();
+        lifecycle.activate(Some(&id)).unwrap();
+        let urls = json!(["synthetic-a", "synthetic-b", "synthetic-c"]);
+        let result = json!({
+            "results": [["synthetic-a", true, ""], ["synthetic-b", false, "private error"]],
+            "summary": {"total": 3, "succeeded": 1, "failed": 1, "skipped": 1, "cancelled": true}
+        });
+        let outcome = validated_download_outcome(&id, &urls, &result).unwrap();
+        assert_eq!(outcome, json!({
+            "operation_id": id, "items": [true, false],
+            "summary": {"total": 3, "succeeded": 1, "failed": 1, "skipped": 1, "cancelled": true}
+        }));
+        lifecycle.finish_with_outcome(Some(&id), None, Some(outcome.clone()));
+        assert_eq!(lifecycle.download_outcome(&id), Some(&outcome));
+        assert_eq!(lifecycle.download_outcome("other"), None);
+        lifecycle.expire_at(Instant::now() + Duration::from_secs(301));
+        assert_eq!(lifecycle.download_outcome(&id), None);
+    }
+
+    #[test]
+    fn malformed_download_results_cannot_be_recovered() {
+        let urls = json!(["synthetic-a"]);
+        let valid = json!({
+            "results": [["synthetic-a", true, ""]],
+            "summary": {"total": 1, "succeeded": 1, "failed": 0, "skipped": 0, "cancelled": false}
+        });
+        let mut cases = Vec::new();
+        let mut wrong_url = valid.clone();
+        wrong_url["results"][0][0] = json!("synthetic-b");
+        cases.push(wrong_url);
+        let mut wrong_type = valid.clone();
+        wrong_type["results"][0][1] = json!(1);
+        cases.push(wrong_type);
+        let mut wrong_error = valid.clone();
+        wrong_error["results"][0][2] = json!("unexpected");
+        cases.push(wrong_error);
+        let mut wrong_summary = valid.clone();
+        wrong_summary["summary"]["succeeded"] = json!(0);
+        cases.push(wrong_summary);
+        let mut wrong_cancelled = valid.clone();
+        wrong_cancelled["summary"]["cancelled"] = json!("false");
+        cases.push(wrong_cancelled);
+        for result in cases {
+            assert!(validated_download_outcome("op", &urls, &result).is_none());
+        }
+        assert!(validated_download_outcome("op", &urls, &Value::Null).is_none());
+    }
+
+    // OpenAI-Codex_Source_Code_5: partial results may have skipped items without cancellation.
+    #[test]
+    fn partial_download_with_skipped_items_is_recoverable() {
+        let urls = json!(["synthetic-a", "synthetic-b"]);
+        let result = json!({
+            "results": [["synthetic-a", true, ""]],
+            "summary": {"total": 2, "succeeded": 1, "failed": 0, "skipped": 1, "cancelled": false}
+        });
+        let outcome = validated_download_outcome("op", &urls, &result).unwrap();
+        assert_eq!(outcome["items"], json!([true]));
+        assert_eq!(outcome["summary"], result["summary"]);
+    }
+
+    #[test]
+    fn otherwise_valid_download_above_input_limit_is_not_retained() {
+        let urls: Vec<String> = (0..4097).map(|i| format!("synthetic-{i}")).collect();
+        let rows: Vec<_> = urls.iter().map(|url| json!([url, true, ""])).collect();
+        let result = json!({
+            "results": rows,
+            "summary": {"total": 4097, "succeeded": 4097, "failed": 0, "skipped": 0, "cancelled": false}
+        });
+        assert!(validated_download_outcome("op", &json!(urls), &result).is_none());
+    }
+
+    #[test]
+    fn confirmed_error_and_missing_reply_have_no_download_outcome() {
+        let mut lifecycle = EngineLifecycle::default();
+        let id = lifecycle.prepare("download").unwrap();
+        lifecycle.claim(Some(&id), "download").unwrap();
+        lifecycle.activate(Some(&id)).unwrap();
+        lifecycle.finish_with_outcome(Some(&id), Some("rejected"), Some(json!({"operation_id": id})));
+        assert_eq!(lifecycle.confirmed_error(&id), Some("rejected"));
+        assert_eq!(lifecycle.download_outcome(&id), None);
+        let next = lifecycle.prepare("download").unwrap();
+        lifecycle.claim(Some(&next), "download").unwrap();
+        lifecycle.activate(Some(&next)).unwrap();
+        lifecycle.finish(Some(&next), None);
+        assert_eq!(lifecycle.download_outcome(&next), None);
+    }
 
     #[test]
     fn stop_acknowledgement_is_not_the_download_result() {
