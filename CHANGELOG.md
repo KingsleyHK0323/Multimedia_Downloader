@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+### [4.3.29] — 2026-12-29
+
 - Recover validated per-item download summaries from the same backend without
   resubmitting. Summaries cover up to 4,096 items, exclude URLs, paths, and
   free-form errors, and expire after five minutes or eviction from the latest
