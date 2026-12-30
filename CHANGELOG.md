@@ -12,8 +12,10 @@
 
 ### Unreleased
 
+### [4.3.30] — 2026-12-30
+
 - Distinguish YouTube verification requests from Chrome cookie database access
-  failures with targeted guidance and safer error messages. (OpenAI-Codex_Source_Code_5)
+  failures with targeted guidance and safer error messages. (OpenAI-Codex_Source_Code_5) (OpenAI-Codex_Source_Code)
 
 ### [4.3.29] — 2026-12-29
 
