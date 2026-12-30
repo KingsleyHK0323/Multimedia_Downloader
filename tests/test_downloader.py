@@ -1149,10 +1149,6 @@ class LogRedactionTests(unittest.TestCase):
         self.assertNotIn("secret", out.getvalue())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CookieFileSelectionTests(unittest.TestCase):
     # OpenAI-Codex_Fork_GitHub_REPO: a specified file takes priority and must exist.
     def test_missing_file_does_not_fall_back_to_browser(self):
@@ -1338,3 +1334,305 @@ class IssueRegressionTests(unittest.TestCase):
                 self.assertEqual(keys.count("log_item_retry"), expected_retries)
                 self.assertIn(hint, keys)
                 self.assertNotIn("log_hint_http_567", keys)
+
+
+# OpenAI-Codex_Source_Code: exercise diagnostics without a network request.
+class VerificationDownloadTests(unittest.TestCase):
+    def test_fixed_error_no_retry_and_private_start_log(self):
+        events = []
+        dl = _make_downloader(
+            log_cb=lambda level, key, **fmt: events.append((key, fmt))
+        )
+        url = "https://youtu.be/synthetic-private-id"
+        error = RuntimeError(
+            "[youtube] synthetic: Sign in to confirm you're not a bot; HTTP Error 403 https://example.invalid/private"
+        )
+        with (
+            patch.object(dl, "_check_destination_space"),
+            patch.object(dl, "download_one", side_effect=error) as transfer,
+            patch("engine.downloader.time.sleep") as sleep,
+        ):
+            self.assertEqual(
+                dl.download_batch([url]),
+                [(url, False, "[YOUTUBE_VERIFICATION_REQUIRED]")],
+            )
+        transfer.assert_called_once_with(url)
+        sleep.assert_not_called()
+        self.assertEqual(
+            sum(key == "log_hint_youtube_verification" for key, _ in events), 1
+        )
+        self.assertNotIn("synthetic-private-id", repr(events))
+        self.assertNotIn("example.invalid", repr(events))
+        self.assertNotIn("log_hint_outdated", repr(events))
+
+    def test_cookie_failure_and_preview_are_fixed(self):
+        events = []
+        dl = _make_downloader(
+            log_cb=lambda level, key, **fmt: events.append((key, fmt))
+        )
+        error = RuntimeError(
+            "Could not copy Chrome cookie database C:/private/secret; Forbidden"
+        )
+        with (
+            patch.object(dl, "_check_destination_space"),
+            patch.object(dl, "download_one", side_effect=error) as transfer,
+            patch("engine.downloader.time.sleep") as sleep,
+        ):
+            self.assertEqual(
+                dl.download_batch(["https://example.invalid/item"])[0][2],
+                "[CHROME_COOKIE_DATABASE_UNAVAILABLE]",
+            )
+        transfer.assert_called_once()
+        sleep.assert_not_called()
+        self.assertEqual(sum(key == "log_hint_cookie_database" for key, _ in events), 1)
+        self.assertNotIn("C:/private", repr(events))
+        with patch("engine.downloader.yt_dlp.YoutubeDL") as ydl:
+            ydl.return_value.__enter__.return_value.extract_info.side_effect = error
+            with self.assertRaisesRegex(
+                ValueError, r"^\[CHROME_COOKIE_DATABASE_UNAVAILABLE\]$"
+            ):
+                dl._preview_url("https://example.invalid/item")
+
+    def test_cookie_file_log_omits_name(self):
+        events = []
+        options = DownloadOptions(save_path=".", cookie_file="C:/private/synthetic.txt")
+        dl = Downloader(
+            options, log_cb=lambda level, key, **fmt: events.append((key, fmt))
+        )
+        with patch("engine.downloader.os.path.isfile", return_value=True):
+            config = dl._build_ydl_opts("https://example.invalid/item")
+        self.assertEqual(config["cookiefile"], options.cookie_file)
+        self.assertIn(("log_cookie_file", {}), events)
+        self.assertNotIn("synthetic.txt", repr(events))
+
+
+# OpenAI-Codex_Source_Code: expose only exact, indexed preview diagnostics.
+class VerificationPreviewTests(unittest.TestCase):
+    def test_only_exact_known_codes_are_reported(self):
+        dl = _make_downloader()
+        urls = [f"https://example.invalid/{i}" for i in range(5)]
+        errors = [
+            ValueError("[YOUTUBE_VERIFICATION_REQUIRED]"),
+            ValueError("[CHROME_COOKIE_DATABASE_UNAVAILABLE]"),
+            ValueError("[YOUTUBE_VERIFICATION_REQUIRED] private"),
+            ValueError("HTTP Error 403: Forbidden"),
+            ValueError("[YOUTUBE_VERIFICATION_REQUIRED]"),
+        ]
+        with patch.object(dl, "_preview_url", side_effect=errors):
+            result = dl.preview_downloads(urls)
+        self.assertEqual(result["failed_input_indices"], [1, 2, 3, 4, 5])
+        self.assertEqual(
+            result["failed_input_diagnostics"],
+            [
+                {"input_index": 1, "code": "[YOUTUBE_VERIFICATION_REQUIRED]"},
+                {"input_index": 2, "code": "[CHROME_COOKIE_DATABASE_UNAVAILABLE]"},
+                {"input_index": 5, "code": "[YOUTUBE_VERIFICATION_REQUIRED]"},
+            ],
+        )
+        self.assertNotIn("private", json.dumps(result))
+        self.assertNotIn("Forbidden", json.dumps(result))
+        with patch.object(dl, "_preview_url", side_effect=ValueError("unknown")):
+            self.assertNotIn("failed_input_diagnostics", dl.preview_downloads(urls))
+
+    def test_cancelled_preview_propagates(self):
+        from engine.errors import OperationCancelled
+
+        dl = _make_downloader()
+        with patch("engine.downloader.yt_dlp.YoutubeDL") as ydl:
+            ydl.return_value.__enter__.return_value.extract_info.side_effect = (
+                OperationCancelled()
+            )
+            with self.assertRaises(OperationCancelled):
+                dl.preview_downloads(["https://example.invalid/item"])
+
+    def test_youtu_be_subdomain_is_hidden_in_start_log(self):
+        events = []
+        dl = _make_downloader(
+            log_cb=lambda level, key, **fmt: events.append((key, fmt))
+        )
+        url = "https://www.youtu.be/synthetic-private-id"
+        with (
+            patch.object(dl, "_check_destination_space"),
+            patch.object(dl, "download_one"),
+        ):
+            self.assertEqual(dl.download_batch([url]), [(url, True, "")])
+        self.assertNotIn("synthetic-private-id", repr(events))
+
+
+# OpenAI-Codex_Source_Code: model yt-dlp reporting errors through its logger.
+class YtDlpDiagnosticLoggerTests(unittest.TestCase):
+    def test_preview_none_and_generic_exception_use_logged_code(self):
+        for failure in (None, RuntimeError("failed to load cookies")):
+            with self.subTest(failure=failure):
+
+                def factory(options):
+                    class FakeYdl:
+                        def __enter__(self):
+                            return self
+
+                        def __exit__(self, *args):
+                            return False
+
+                        def extract_info(self, *args, **kwargs):
+                            options["logger"].error(
+                                "Could not copy Chrome cookie database C:/private/synthetic"
+                            )
+                            if failure:
+                                raise failure
+                            return None
+
+                    return FakeYdl()
+
+                dl = _make_downloader()
+                with patch("engine.downloader.yt_dlp.YoutubeDL", side_effect=factory):
+                    result = dl.preview_downloads(["https://example.invalid/item"])
+                    with self.assertRaisesRegex(
+                        ValueError, r"^\[CHROME_COOKIE_DATABASE_UNAVAILABLE\]$"
+                    ):
+                        dl.preview_playlist("https://example.invalid/item")
+                self.assertEqual(
+                    result["failed_input_diagnostics"],
+                    [
+                        {
+                            "input_index": 1,
+                            "code": "[CHROME_COOKIE_DATABASE_UNAVAILABLE]",
+                        }
+                    ],
+                )
+                self.assertNotIn("C:/private", repr(result))
+
+    def test_download_logged_error_does_not_retry(self):
+        def factory(options):
+            class FakeYdl:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def download(self, urls):
+                    options["logger"].error(
+                        "[youtube] synthetic: Sign in to confirm you're not a bot; HTTP Error 403"
+                    )
+                    raise RuntimeError("generic failure")
+
+            return FakeYdl()
+
+        dl = _make_downloader()
+        with (
+            patch("engine.downloader.yt_dlp.YoutubeDL", side_effect=factory) as ydl,
+            patch.object(dl, "_check_destination_space"),
+            patch("engine.downloader.time.sleep") as sleep,
+        ):
+            with self.assertRaisesRegex(
+                ValueError, r"^\[YOUTUBE_VERIFICATION_REQUIRED\]$"
+            ):
+                dl.download_one_with_retry("https://example.invalid/item")
+        ydl.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_partial_preview_and_later_unknown_failure_do_not_share_codes(self):
+        dl = _make_downloader()
+        calls = []
+
+        def factory(options):
+            class FakeYdl:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def extract_info(self, *args, **kwargs):
+                    calls.append(options["logger"])
+                    if len(calls) == 1:
+                        options["logger"].error(
+                            "[youtube] synthetic: Sign in to confirm you're not a bot"
+                        )
+                        return {
+                            "title": "Synthetic playlist",
+                            "entries": [
+                                {
+                                    "title": "Synthetic",
+                                    "url": "https://example.invalid/item",
+                                }
+                            ],
+                        }
+                    return None
+
+            return FakeYdl()
+
+        with patch("engine.downloader.yt_dlp.YoutubeDL", side_effect=factory):
+            result = dl.preview_downloads(
+                ["https://example.invalid/a", "https://example.invalid/b"]
+            )
+        self.assertEqual(len(result["entries"]), 1)
+        self.assertEqual(result["failed_input_indices"], [2])
+        self.assertNotIn("failed_input_diagnostics", result)
+        self.assertIsNot(calls[0], calls[1])
+        self.assertIsNone(calls[1].code)
+
+    def test_unknown_error_keeps_retry_policy_and_cancellation(self):
+        from engine.errors import OperationCancelled
+
+        dl = _make_downloader()
+        for error, attempts in (
+            (RuntimeError("HTTP Error 403: Forbidden"), 3),
+            (OperationCancelled(), 1),
+        ):
+            with self.subTest(error=error):
+
+                def factory(options):
+                    class FakeYdl:
+                        def __enter__(self):
+                            return self
+
+                        def __exit__(self, *args):
+                            return False
+
+                        def download(self, urls):
+                            options["logger"].error("Unrelated synthetic error")
+                            raise error
+
+                    return FakeYdl()
+
+                with (
+                    patch(
+                        "engine.downloader.yt_dlp.YoutubeDL", side_effect=factory
+                    ) as ydl,
+                    patch.object(dl, "_check_destination_space"),
+                    patch("engine.downloader.time.sleep"),
+                ):
+                    with self.assertRaises(type(error)):
+                        dl.download_one_with_retry("https://example.invalid/item")
+                self.assertEqual(ydl.call_count, attempts)
+
+    def test_logger_preserves_quiet_options_without_retaining_raw_text(self):
+        dl = _make_downloader()
+        options = dl._build_ydl_opts("https://example.invalid/item")
+        self.assertTrue(options["quiet"])
+        self.assertTrue(options["no_warnings"])
+        logger = options["logger"]
+        logger.debug("synthetic private debug")
+        logger.warning("synthetic private warning")
+        logger.error("synthetic private unknown error")
+        self.assertIsNone(logger.code)
+        self.assertFalse(hasattr(logger, "__dict__"))
+
+    def test_ytdlp_trouble_routes_to_private_logger(self):
+        from contextlib import redirect_stderr
+
+        options = _make_downloader()._build_ydl_opts("https://example.invalid/item")
+        ydl = object.__new__(yt_dlp.YoutubeDL)
+        ydl.params = {"logger": options["logger"], "ignoreerrors": True}
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            ydl.trouble(
+                "ERROR: [youtube] synthetic: Sign in to confirm you're not a bot"
+            )
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(options["logger"].code, "[YOUTUBE_VERIFICATION_REQUIRED]")
+
+
+if __name__ == "__main__":
+    unittest.main()

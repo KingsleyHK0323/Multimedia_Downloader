@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
 import { createContext, runInContext } from "node:vm";
+import { localizedVerification } from "./executionDiagnostics.ts"; // OpenAI-Codex_Source_Code_3
 import {
   appendImportedUrlList,
   aggregateAvailability,
@@ -149,7 +150,7 @@ function previewHarness(previewDownloads) {
     playlistSelectedEntryIds: ["subset"], lastPreviewSelectionIndex: 2, previewDetailLoadingIds: [],
     mode: "video", videoFmt: "mp4", audioFmt: "mp3", quality: "best", browser: "none", cookieFile: "", bitrate: "192",
     PREVIEW_MAX_INPUT_URLS: 20, parseUrlListText: (text) => [text], tr: (key) => key,
-    safeAiErrorText: (fn) => fn(), redactLog: (value) => value,
+    safeAiErrorText: (fn) => fn(), redactLog: (value) => value, localizedVerification,
     api: { previewDownloads },
   });
   runInContext(`${stripTypeScriptTypes(previewSource)}\n${stripTypeScriptTypes(clearSource)}\nthis.preview = previewPlaylist; this.clearPreview = clearPlaylistPreview;`, context);

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { redactLog } from "./operation.ts";
+import { diagnoseExecutionError } from "./executionDiagnostics.ts"; // OpenAI-Codex_Source_Code_3
 
 const examples = [
   ["Authorization: Basic SYNTHETIC_BASIC_42", "SYNTHETIC_BASIC_42"],
@@ -113,7 +114,7 @@ assert.deepEqual(syntheticEscapedFailures, [], "escaped named values must be red
 
 // Run the actual store append and LogTab export expression against fake in-memory values.
 const storeSource = readFileSync(new URL("../store.ts", import.meta.url), "utf8");
-const appendSource = storeSource.match(/export function pushLog\(level: string, text: string\): void \{[\s\S]*?\n\}/)?.[0];
+const appendSource = storeSource.match(/export function pushLog\([^\r\n]*\): void \{[\s\S]*?\n\}/)?.[0];
 assert.ok(appendSource);
 let entries = [];
 const fakeLogs = { update: (fn) => { entries = fn(entries); } };
@@ -126,10 +127,18 @@ pushLog(null, "invalid synthetic level");
 assert.equal(entries[2].level, "warn");
 assert.equal(entries[3].level, "info");
 const logSource = readFileSync(new URL("../tabs/LogTab.svelte", import.meta.url), "utf8");
+// OpenAI-Codex_Source_Code_3: exercise the real localized renderer used by log export.
+const displaySource = logSource.match(/function displayLog\(line: LogEntry\): string \{[\s\S]*?\n  \}/)?.[0];
+assert.ok(displaySource, "log display renderer must exist");
+const displayLog = new Function("tr", "diagnoseExecutionError", `${stripTypeScriptTypes(displaySource)}; return displayLog;`)(
+  (key, fmt) => fmt ? `${key} [${fmt.i}/${fmt.t}] ${fmt.err}` : key, diagnoseExecutionError,
+);
 const exportExpression = logSource.match(/const text = (\$logs\.map\([^\n]+);/)?.[1];
 assert.ok(exportExpression);
-const exported = new Function("$logs", `return ${exportExpression};`)(entries);
+const exported = new Function("$logs", "displayLog", `return ${exportExpression};`)(entries, displayLog);
 assert.ok(!exported.includes(examples[0][1]));
 assert.ok(!exported.includes("SYNTHETIC_LEVEL_42"));
 assert.ok(exported.includes("[redacted]"));
+assert.equal(displayLog({ eventKey: "log_item_error", diagnosticCode: "[YOUTUBE_VERIFICATION_REQUIRED]", itemIndex: 2, itemTotal: 3, text: "old" }),
+  "log_item_error [2/3] diagnostic_cause_youtube_verification");
 console.log("Synthetic log redaction and in-memory export checks passed.");

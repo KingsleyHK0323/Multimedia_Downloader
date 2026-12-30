@@ -2,6 +2,9 @@
 
 import importlib.util
 import ast
+import sys
+from types import ModuleType
+from urllib.parse import urlsplit
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -55,8 +58,12 @@ assert (
 # Execute the actual downloader class and classifier with a fake download method;
 # no yt-dlp import, network, media, sleep, or filesystem writes are involved.
 root = Path(__file__).resolve().parents[1]
+# OpenAI-Codex_Source_Code: resolve the engine's relative import without importing yt-dlp.
+package = ModuleType("synthetic_engine")
+package.__path__ = [str(root / "engine")]
+sys.modules[package.__name__] = package
 errors_spec = importlib.util.spec_from_file_location(
-    "synthetic_engine_errors", root / "engine" / "errors.py"
+    "synthetic_engine.errors", root / "engine" / "errors.py"
 )
 errors = importlib.util.module_from_spec(errors_spec)
 errors_spec.loader.exec_module(errors)
@@ -83,6 +90,10 @@ synthetic_module = ast.fix_missing_locations(
 fake_time = SimpleNamespace(sleep=lambda _seconds: None)
 scope = {
     "classify": errors.classify,
+    "safe_error_message": errors.safe_error_message,
+    "YOUTUBE_VERIFICATION_REQUIRED": errors.YOUTUBE_VERIFICATION_REQUIRED,
+    "CHROME_COOKIE_DATABASE_UNAVAILABLE": errors.CHROME_COOKIE_DATABASE_UNAVAILABLE,
+    "urlsplit": urlsplit,
     "is_stale_tool": errors.is_stale_tool,
     "ErrorKind": errors.ErrorKind,
     "OperationCancelled": errors.OperationCancelled,

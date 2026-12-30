@@ -380,9 +380,8 @@ media without an authenticated cookie:
 
 1. **Browser-direct (easiest)** — select the browser you are logged into in
    the download tab. yt-dlp reads its cookies for you.
-2. **Manual file** — export `cookies.txt` with a browser extension (e.g.
-   *Get cookies.txt LOCALLY* for Chrome/Edge/Brave, *cookies.txt* for
-   Firefox).
+2. **Manual file** — if you already have an authorized `cookies.txt` file,
+   specify its path and keep the file private.
 
 The desktop download form accepts an absolute cookie file path for its system.
 The Web download form accepts a server-side path, confined to its downloads
@@ -392,6 +391,15 @@ engine reports an error instead of falling back to browser cookies.
 CLI and TUI log messages and downloader log parameters/error text redact
 HTTP(S) URL userinfo, query and fragment. URL paths, other text and other
 output channels can still contain sensitive information.
+
+**YouTube verification required** means YouTube requested an account or
+access check. Check whether the video is available to you on YouTube and follow
+its normal verification prompts before retrying. **Chrome cookie database
+unavailable** means the browser cookie database could not be copied. Check that
+Chrome and the selected profile are accessible to your current OS account.
+If Chrome is open, closing it normally and retrying may help. Neither action
+guarantees a download.
+<!-- OpenAI-Codex_Source_Code_5 -->
 <!-- OpenAI-Codex_Fork_GitHub_REPO -->
 
 ## Disclaimer

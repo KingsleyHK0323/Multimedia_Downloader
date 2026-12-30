@@ -25,7 +25,7 @@ from typing import Callable, Optional
 from uuid import uuid4
 
 from .converter import Converter
-from .errors import ErrorKind, OperationCancelled, classify
+from .errors import ErrorKind, OperationCancelled, classify, safe_error_message
 from .downloader import Downloader
 from .formats import HARDWARE_VIDEO_FORMATS, VIDEO_ENCODERS, ensure_known
 from .log_safety import redact_sensitive_urls
@@ -539,7 +539,8 @@ class TaskQueue:
     ) -> None:
         task.status = status
         if error:
-            task.error = redact_sensitive_urls(error)
+            # OpenAI-Codex_Source_Code: keep fixed diagnostics across queue boundaries.
+            task.error = safe_error_message(error)
         if kind is not None:
             task.error_kind = kind.value
         if self.task_update_cb:

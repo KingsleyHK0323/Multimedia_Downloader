@@ -20,7 +20,16 @@ from urllib.parse import quote, urlsplit
 
 import yt_dlp
 
-from .errors import ErrorKind, OperationCancelled, classify, is_stale_tool
+from .errors import (
+    CHROME_COOKIE_DATABASE_UNAVAILABLE,
+    YOUTUBE_VERIFICATION_REQUIRED,
+    ErrorKind,
+    OperationCancelled,
+    classify,
+    diagnostic_code,
+    is_stale_tool,
+    safe_error_message,
+)
 from .formats import (
     AUDIO_FORMATS,
     QUALITY_PRESETS,
@@ -138,6 +147,27 @@ def _bilibili_url(url: str) -> bool:
     )
 
 
+# OpenAI-Codex_Source_Code: retain only known codes for this yt-dlp invocation.
+class _YtDlpDiagnostics:
+    __slots__ = ("code",)
+
+    def __init__(self) -> None:
+        self.code: str | None = None
+
+    def error(self, message: str) -> None:
+        if self.code is None and isinstance(message, str):
+            self.code = diagnostic_code(message)
+
+    def warning(self, message: str) -> None:
+        pass
+
+    def debug(self, message: str) -> None:
+        pass
+
+    def info(self, message: str) -> None:
+        pass
+
+
 class Downloader:
     """
     Stateful download orchestrator.
@@ -178,12 +208,22 @@ class Downloader:
         Download a single URL. Raises on failure (yt-dlp ``DownloadError`` etc.).
 
         This is the atomic unit reused by :meth:`download_batch` and the task
-        queue; it does not catch exceptions so callers can decide how to report.
+        queue; known access diagnostics are returned as fixed error codes.
         """
         self._playlist_index_logged = None
         opts = self._build_ydl_opts(url)
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([url])
+        diagnostics = opts["logger"]
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                status = ydl.download([url])
+        except (OperationCancelled, FileNotFoundError, TimeoutError):
+            raise
+        except Exception:
+            if diagnostics.code:
+                raise ValueError(diagnostics.code) from None
+            raise
+        if status and diagnostics.code:
+            raise ValueError(diagnostics.code)
 
     def preview_playlist(self, url: str) -> dict:
         """Return a bounded metadata listing without downloading media."""
@@ -206,6 +246,7 @@ class Downloader:
         truncated = False
         source_titles = []
         failed_input_indices = []
+        failed_input_diagnostics = []
         for input_index, target in enumerate(targets, start=1):
             remaining = _DOWNLOAD_PREVIEW_TOTAL_LIMIT - len(entries)
             if remaining <= 0:
@@ -213,9 +254,17 @@ class Downloader:
                 break
             try:
                 result = self._preview_url(target)
-            except ValueError:
-                # OpenAI-Codex_Source_Code: isolate expected per-source preview failures.
+            except ValueError as exc:
+                # OpenAI-Codex_Source_Code: return only exact, fixed diagnostic codes.
                 failed_input_indices.append(input_index)
+                code = str(exc)
+                if code in (
+                    YOUTUBE_VERIFICATION_REQUIRED,
+                    CHROME_COOKIE_DATABASE_UNAVAILABLE,
+                ):
+                    failed_input_diagnostics.append(
+                        {"input_index": input_index, "code": code}
+                    )
                 continue
             source_titles.append(result["title"])
             declared_total += result["total_entries"]
@@ -234,7 +283,7 @@ class Downloader:
             truncated = truncated or result["truncated"]
         total_entries = min(max(declared_total, len(entries)), (1 << 53) - 1)
         title = source_titles[0] if len(source_titles) == 1 else "Download preview"
-        return {
+        result = {
             "kind": "batch",
             "title": title,
             "entries": entries,
@@ -245,6 +294,9 @@ class Downloader:
             "input_count": len(targets),
             "failed_input_indices": failed_input_indices,
         }
+        if failed_input_diagnostics:
+            result["failed_input_diagnostics"] = failed_input_diagnostics
+        return result
 
     @staticmethod
     def _validate_preview_url(url: object) -> str:
@@ -295,6 +347,7 @@ class Downloader:
                 "skip_download": True,
             }
         )
+        diagnostics = options["logger"]
         extracted = None
         try:
             with yt_dlp.YoutubeDL(options) as ydl:
@@ -310,13 +363,15 @@ class Downloader:
                         )
                     except TypeError:
                         extracted = None
+        except OperationCancelled:
+            raise
         except Exception as e:
-            safe_message = redact_sensitive_urls(str(e))
+            safe_message = diagnostics.code or safe_error_message(str(e))
             raise ValueError(
                 safe_message or "playlist metadata could not be read"
             ) from None
-        if not isinstance(info, dict):
-            raise ValueError("playlist metadata is unavailable")
+        if not isinstance(info, dict) or not info:
+            raise ValueError(diagnostics.code or "playlist metadata is unavailable")
         raw_entries = info.get("entries")
         if raw_entries is None:
             return self._single_media_preview(info, target)
@@ -421,6 +476,9 @@ class Downloader:
             len(shown) >= _PLAYLIST_PREVIEW_LIMIT and raw_total > len(shown)
         )
         playlist_title = info.get("title")
+        if not entries and diagnostics.code:
+            raise ValueError(diagnostics.code)
+
         return {
             "kind": "playlist",
             "title": (
@@ -660,7 +718,22 @@ class Downloader:
 
             if self.item_start_cb:
                 self.item_start_cb(i, total, url)
-            self._log("info", "log_item_downloading", i=i, t=total, url=url)
+            # OpenAI-Codex_Source_Code: hide YouTube identifiers in diagnostic logs.
+            try:
+                host = (urlsplit(url).hostname or "").casefold().rstrip(".")
+            except ValueError:
+                host = ""
+            display_url = (
+                "[YouTube]"
+                if (
+                    host in ("youtube.com", "youtu.be", "youtube-nocookie.com")
+                    or host.endswith(
+                        (".youtube.com", ".youtu.be", ".youtube-nocookie.com")
+                    )
+                )
+                else url
+            )
+            self._log("info", "log_item_downloading", i=i, t=total, url=display_url)
 
             try:
                 self._download_one_with_retry(url, i, total)
@@ -672,11 +745,13 @@ class Downloader:
                 self._log("warn", "log_stopped_dl")
                 break
             except Exception as e:  # yt-dlp raises DownloadError + others
-                message = redact_sensitive_urls(str(e))
+                message = safe_error_message(str(e))
                 self._log("err", "log_item_error", i=i, t=total, err=message)
                 # OpenAI-Codex: provide targeted guidance without reading cookies.
                 lowered = message.lower()
-                if "could not copy chrome cookie database" in lowered:
+                if message == YOUTUBE_VERIFICATION_REQUIRED:
+                    self._log("warn", "log_hint_youtube_verification")
+                elif message == CHROME_COOKIE_DATABASE_UNAVAILABLE:
                     self._log("warn", "log_hint_cookie_database")
                 elif _bilibili_url(url) and "http error 412" in lowered:
                     # OpenAI-Codex_site_error: keep the original failure and explain the site response.
@@ -784,6 +859,7 @@ class Downloader:
             "outtmpl": os.path.join(o.save_path, "%(title)s.%(ext)s"),
             "quiet": True,
             "no_warnings": True,
+            "logger": _YtDlpDiagnostics(),
             "progress_hooks": [self._ydl_hook],
             # OpenAI-Codex: keep partial data resumable and stdout available for sidecar events.
             "noprogress": True,
@@ -806,7 +882,7 @@ class Downloader:
             if not os.path.isfile(o.cookie_file):
                 raise ValueError("Cookie file does not exist or is not a regular file")
             base["cookiefile"] = o.cookie_file
-            self._log("info", "log_cookie_file", name=os.path.basename(o.cookie_file))
+            self._log("info", "log_cookie_file")
         elif o.browser and o.browser != "none":
             base["cookiesfrombrowser"] = (o.browser, None, None, None)
             self._log("info", "log_cookie_browser", browser=o.browser)

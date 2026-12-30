@@ -9,6 +9,7 @@ import { isValidDownloadResult } from "./downloadResult.ts";
 import { operationOutcome } from "./operation.ts";
 import { safeAiErrorText } from "./operation.ts"; // OpenAI-Codex_app_ui
 import { OperationCoordinator } from "./operationCoordinator.ts";
+import { verificationCode, diagnoseExecutionError } from "./executionDiagnostics.ts"; // OpenAI-Codex_Source_Code_3
 
 const queue = [];
 function changed(a, b) {
@@ -387,6 +388,7 @@ const eventBody = appSource.match(/void api\.onEvent\(\(e: EngineEvent\) => \{([
 assert.ok(eventBody, "App event callback must exist");
 const eventLogs = [];
 const eventVm = createContext({
+  verificationCode, diagnoseExecutionError,
   $lang: "en", $activeOperation: null,
   Translator: class { t(key) { return key; } },
   pushLog: (...args) => eventLogs.push(args),

@@ -12,6 +12,9 @@
 
 ### Unreleased
 
+- Distinguish YouTube verification requests from Chrome cookie database access
+  failures with targeted guidance and safer error messages. (OpenAI-Codex_Source_Code_5)
+
 ### [4.3.29] — 2026-12-29
 
 - Recover validated per-item download summaries from the same backend without

@@ -76,6 +76,8 @@ def _load_queue():
         "ErrorKind": SimpleNamespace(UNKNOWN=SimpleNamespace(value="unknown")),
         "classify": lambda _error: SimpleNamespace(value="unknown"),
         "redact_sensitive_urls": lambda text: text,
+        # OpenAI-Codex_Source_Code: keep this guard harness independent of diagnostics.
+        "safe_error_message": lambda text: text,
         "batch_summary": fake_summary,
     }
     # Execute only definitions extracted from the checked-in queue source.

@@ -229,5 +229,50 @@ class ExplicitNonTransientStatusTests(unittest.TestCase):
         self.assertFalse(is_stale_tool(server_error))
 
 
+# OpenAI-Codex_Source_Code: verification and cookie errors must never be retried.
+class VerificationClassificationTests(unittest.TestCase):
+    def test_specific_errors_override_transient_markers(self):
+        for message in (
+            "[youtube] synthetic: Sign in to confirm you’re not a bot; HTTP Error 503",
+            "[YOUTUBE] synthetic: SIGN IN  TO CONFIRM YOU'RE NOT A BOT; Forbidden",
+            "Could not copy Chrome cookie database; HTTP Error 403",
+        ):
+            with self.subTest(message=message):
+                self.assertIsNot(classify(RuntimeError(message)), ErrorKind.TRANSIENT)
+                self.assertFalse(is_stale_tool(RuntimeError(message)))
+
+    def test_fixed_codes_and_negative_cases(self):
+        from engine.errors import safe_error_message
+
+        cases = (
+            (
+                "[youtube] synthetic: Sign in to confirm you’re not a bot https://example.invalid/private",
+                "[YOUTUBE_VERIFICATION_REQUIRED]",
+            ),
+            (
+                "[YouTube] SIGN IN  TO CONFIRM YOU'RE NOT A BOT; token=secret",
+                "[YOUTUBE_VERIFICATION_REQUIRED]",
+            ),
+            (
+                "Could not copy Chrome cookie database C:/private/file",
+                "[CHROME_COOKIE_DATABASE_UNAVAILABLE]",
+            ),
+        )
+        for message, expected in cases:
+            with self.subTest(expected=expected):
+                self.assertEqual(safe_error_message(message), expected)
+        for message in (
+            "Sign in to confirm your age",
+            "[youtube] Sign in to view this video",
+            "Permission denied while reading a file",
+            "Network error",
+            "Could not copy Firefox cookie database",
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(safe_error_message(message), message)
+        self.assertIs(classify(FileNotFoundError(cases[0][0])), ErrorKind.NO_FFMPEG)
+        self.assertIs(classify(TimeoutError(cases[0][0])), ErrorKind.UNKNOWN)
+
+
 if __name__ == "__main__":
     unittest.main()

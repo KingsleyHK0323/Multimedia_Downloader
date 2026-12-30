@@ -1,4 +1,6 @@
 <script lang="ts">
+  // OpenAI-Codex_Source_Code_3: localize fixed verification errors without exposing details.
+  import { localizedVerification, previewVerificationGroups } from "../lib/executionDiagnostics";
   import { Square, Link2, Clock, Loader2, CheckCircle2, XCircle } from "lucide-svelte";
   import Card from "../components/Card.svelte";
   import ProgressBar from "../components/ProgressBar.svelte";
@@ -112,6 +114,11 @@
   const activePlaylistPreview = $derived(
     playlistPreview && loadedPlaylistPreviewKey === playlistPreviewInputKey ? playlistPreview : null,
   );
+  // OpenAI-Codex_Source_Code_3: group recognized failures without repeating source indices.
+  const previewDiagnosticGroups = $derived(activePlaylistPreview ? previewVerificationGroups(activePlaylistPreview) : []);
+  const otherPreviewFailures = $derived((activePlaylistPreview?.failed_input_indices ?? []).filter((index) =>
+    Number.isSafeInteger(index) && index > 0 && index <= (activePlaylistPreview?.input_count ?? urlList.length) &&
+    !previewDiagnosticGroups.some((group) => group.indices.includes(index))));
   const selectedPlaylistEntries = $derived(activePlaylistPreview
     ? activePlaylistPreview.entries.filter((entry) => playlistSelectedEntryIds.includes(entry.entry_id))
     : []);
@@ -243,7 +250,7 @@
       playlistSelectedEntryIds = [];
       playlistPreviewTimedOut = timedOut;
       playlistPreviewError = timedOut ? tr("download_preview_timeout")
-        : safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
+        : localizedVerification(e, tr) ?? safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       if (requestId === playlistPreviewRequestId) {
@@ -334,7 +341,7 @@
           : item),
       };
     } catch (e) {
-      playlistPreviewError = safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
+      playlistPreviewError = localizedVerification(e, tr) ?? safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
     } finally {
       previewDetailLoadingIds = previewDetailLoadingIds.filter((id) => id !== entry.entry_id);
     }
@@ -509,7 +516,7 @@
 
   // OpenAI-Codex_web_ai: fail closed when formatting an item error.
   function downloadItemErrorText(error: string): string {
-    return safeAiErrorText(() => redactLog(error));
+    return localizedVerification(error, tr) ?? safeAiErrorText(() => redactLog(error));
   }
 
   const inputCls =
@@ -612,9 +619,20 @@
         <p class="mb-2 text-xs text-amber-700 dark:text-amber-400">{tr("playlist_preview_unavailable", { count: activePlaylistPreview.unavailable_entries })}</p>
       {/if}
       {#if activePlaylistPreview.failed_input_indices?.length}
-        <p role="alert" aria-live="polite" class="mb-2 text-xs text-amber-700 dark:text-amber-400">
-          {tr("playlist_preview_failed_sources", { indices: activePlaylistPreview.failed_input_indices.join(", ") })}
-        </p>
+        <div role="alert" aria-live="polite">
+        {#if otherPreviewFailures.length}
+          <p class="mb-2 text-xs text-amber-700 dark:text-amber-400">
+            {tr("playlist_preview_failed_sources", { indices: otherPreviewFailures.join(", ") })}
+          </p>
+        {/if}
+        <!-- OpenAI-Codex_Source_Code_3: show only recognized diagnostics for failed inputs. -->
+        {#each previewDiagnosticGroups as group (group.code)}
+          <p class="mb-2 text-xs text-amber-700 dark:text-amber-400">
+            {tr("playlist_preview_failed_sources", { indices: group.indices.join(", ") })}
+            {localizedVerification(group.code, tr)}
+          </p>
+        {/each}
+        </div>
       {/if}
       {#if activePlaylistPreview.truncated}
         <p class="mb-2 text-xs text-amber-700 dark:text-amber-400">{tr("playlist_preview_truncated", { limit: activePlaylistPreview.preview_limit })}</p>

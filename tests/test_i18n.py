@@ -1,4 +1,5 @@
 import unittest
+from string import Formatter
 
 import _path  # noqa: F401
 import i18n
@@ -59,6 +60,85 @@ class LoaderTests(unittest.TestCase):
 
 
 class TranslateTests(unittest.TestCase):
+    # OpenAI-Codex_Source_Code_4: Translate only exact codes in item error messages.
+    def test_item_error_translates_only_exact_diagnostic_codes(self):
+        codes = {
+            "[YOUTUBE_VERIFICATION_REQUIRED]": "diagnostic_cause_youtube_verification",
+            "[CHROME_COOKIE_DATABASE_UNAVAILABLE]": "diagnostic_cause_cookie_database",
+        }
+        for lang in ("en", "zh_tw", "zh_cn"):
+            tr = Translator(lang)
+            for code, cause_key in codes.items():
+                with self.subTest(lang=lang, code=code):
+                    self.assertEqual(
+                        tr.t("log_item_error", i=2, t=3, err=code),
+                        tr.t("log_item_error", i=2, t=3, err=tr.t(cause_key)),
+                    )
+                    self.assertEqual(tr.t("{err}", err=code), code)
+                    self.assertEqual(
+                        tr.t("log_item_error", i=2, t=3, err=code + " detail"),
+                        tr.t("log_item_error", i=2, t=3, err="{} detail".format(code)),
+                    )
+                    self.assertEqual(
+                        tr.t("log_item_error", err=code),
+                        i18n._load_all()[lang]["log_item_error"],
+                    )
+
+    # OpenAI-Codex_Source_Code_4: Keep guidance on official access and local recovery.
+    def test_verification_and_cookie_guidance_is_actionable(self):
+        expected = {
+            "en": (
+                ("YouTube", "official page", "access", "verification"),
+                ("Close Chrome completely", "Do not share cookies"),
+                "🍪  Using a cookie file",
+            ),
+            "zh_tw": (
+                ("YouTube", "官方頁面", "有權存取", "驗證"),
+                ("完全關閉 Chrome", "不要分享 Cookie"),
+                "🍪  使用 Cookie 檔案",
+            ),
+            "zh_cn": (
+                ("YouTube", "官方页面", "有权访问", "验证"),
+                ("完全关闭 Chrome", "不要分享 Cookie"),
+                "🍪  使用 Cookie 文件",
+            ),
+        }
+        for lang, (youtube, chrome, cookie_log) in expected.items():
+            with self.subTest(lang=lang):
+                tr = Translator(lang)
+                self.assertIn("YouTube", tr.t("diagnostic_cause_youtube_verification"))
+                self.assertIn("Chrome", tr.t("diagnostic_cause_cookie_database"))
+                self.assertIn(
+                    {"en": "local", "zh_tw": "本機", "zh_cn": "本机"}[lang],
+                    tr.t("diagnostic_cause_cookie_database"),
+                )
+                for term in youtube:
+                    self.assertIn(term, tr.t("log_hint_youtube_verification"))
+                for term in chrome:
+                    self.assertIn(term, tr.t("log_hint_cookie_database"))
+                self.assertEqual(tr.t("log_cookie_file"), cookie_log)
+
+    # OpenAI-Codex_Source_Code_4: Diagnostic guidance must not contain file names.
+    def test_verification_and_cookie_guidance_has_no_parameters(self):
+        keys = (
+            "diagnostic_cause_youtube_verification",
+            "diagnostic_cause_cookie_database",
+            "log_hint_youtube_verification",
+            "log_hint_cookie_database",
+            "log_cookie_file",
+        )
+        for lang, strings in i18n._load_all().items():
+            for key in keys:
+                with self.subTest(lang=lang, key=key):
+                    self.assertTrue(key in strings)
+                    text = Translator(lang).t(key)
+                    fields = [
+                        field
+                        for _, field, _, _ in Formatter().parse(text)
+                        if field is not None
+                    ]
+                    self.assertEqual(fields, [])
+
     # OpenAI-Codex_Source_Code_4: Keep preview retry guidance tied to completion.
     def test_preview_pending_and_timeout_require_previous_request_to_end(self):
         guidance = {

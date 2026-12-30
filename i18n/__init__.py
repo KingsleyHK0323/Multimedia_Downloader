@@ -45,7 +45,9 @@ def _locales_dir() -> str:
         cand = os.path.join(os.path.dirname(sys.executable), "locales")
         if os.path.isdir(cand):
             return cand
-    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "locales")
+    return os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "locales"
+    )
 
 
 _LOCALES_DIR = _locales_dir()
@@ -105,6 +107,14 @@ class Translator:
         s = strings.get(self.lang, {}).get(key)
         if s is None:
             s = strings.get(DEFAULT_LANG, {}).get(key, key)
+        # OpenAI-Codex_Source_Code_4: Localize only exact item diagnostic codes.
+        if key == "log_item_error" and isinstance(kwargs.get("err"), str):
+            cause_key = {
+                "[YOUTUBE_VERIFICATION_REQUIRED]": "diagnostic_cause_youtube_verification",
+                "[CHROME_COOKIE_DATABASE_UNAVAILABLE]": "diagnostic_cause_cookie_database",
+            }.get(kwargs["err"])
+            if cause_key:
+                kwargs["err"] = self.t(cause_key)
         if kwargs:
             try:
                 return s.format(**kwargs)
