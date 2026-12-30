@@ -6,6 +6,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { createContext, runInContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { isValidDownloadResult } from "./downloadResult.ts";
 import { operationOutcome, redactLog, safeAiErrorText } from "./operation.ts";
+import { localizedVerification, verificationCode, diagnoseExecutionError } from "./executionDiagnostics.ts"; // OpenAI-Codex_Source_Code_3
 import { OperationCoordinator } from "./operationCoordinator.ts";
 
 const queue = [];
@@ -108,7 +109,7 @@ for (const match of row.matchAll(branchPattern)) {
 const renderBranches = new Function("item", "tr", "downloadItemErrorText", branchCode + "return output.join('');");
 const formatterSource = component.match(/function downloadItemErrorText\(error: string\): string \{[\s\S]*?\n  \}/)?.[0];
 assert.ok(formatterSource);
-const formatter = createContext({ redactLog, safeAiErrorText });
+const formatter = createContext({ redactLog, safeAiErrorText, localizedVerification, tr: (key) => key });
 runInContext(stripTypeScriptTypes(`${formatterSource}\nthis.format = downloadItemErrorText;`), formatter);
 const locales = Object.fromEntries(["en", "zh_tw", "zh_cn"].map((locale) => [locale,
   JSON.parse(readFileSync(new URL(`../../../locales/${locale}.json`, import.meta.url), "utf8"))]));
@@ -164,6 +165,7 @@ const app = readFileSync(new URL("../App.svelte", import.meta.url), "utf8");
 const eventBody = app.match(/void api\.onEvent\(\(e: EngineEvent\) => \{([\s\S]*?)\n    \}\)\.then/)?.[1];
 assert.ok(eventBody, "application event callback must exist");
 const eventContext = createContext({
+  verificationCode, diagnoseExecutionError,
   $lang: "en", $activeOperation: "download",
   Translator: class { t(key) { return key; } }, pushLog: () => {},
   markDownloadItem: store.markDownloadItem, progress: store.progress,
@@ -212,7 +214,7 @@ assert.ok(helper, "download errors need a safe formatting helper");
 const display = component.match(/\{#if item\.error\}([\s\S]*?)\{\/if\}/)?.[1];
 assert.ok(display && /\{downloadItemErrorText\(item\.error\)\}/.test(display), "nonempty item errors must use the safe formatter");
 assert.doesNotMatch(display, /\{@html/);
-const renderContext = createContext({ redactLog, safeAiErrorText });
+const renderContext = createContext({ redactLog, safeAiErrorText, localizedVerification, tr: (key) => key });
 runInContext(stripTypeScriptTypes(`${helper}\nthis.renderError = downloadItemErrorText;`), renderContext);
 const safe = renderContext.renderError(detail);
 assert.ok(!safe.includes("SYNTHETIC_SECRET"), "URL credentials must not appear in displayed errors");

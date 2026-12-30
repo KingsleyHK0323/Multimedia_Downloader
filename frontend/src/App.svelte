@@ -1,4 +1,6 @@
 <script lang="ts">
+  // OpenAI-Codex_Source_Code_3: retain diagnostic identifiers without raw verification details.
+  import { verificationCode, diagnoseExecutionError } from "./lib/executionDiagnostics";
   import { onMount } from "svelte";
   import { Sparkles } from "lucide-svelte";
   import { api, IS_MOCK, IS_TAURI, type Formats, type EngineEvent } from "./api";
@@ -82,7 +84,15 @@
     void api.onEvent((e: EngineEvent) => {
       if (e.type === "log") {
         const translate = new Translator($lang);
-        pushLog(e.level, translate.t(e.key, e.fmt));
+        const code = verificationCode(e.fmt?.err);
+        const cause = code ? translate.t(diagnoseExecutionError(code).causeKey) : null;
+        const itemIndex = Number.isSafeInteger(e.fmt?.i) ? e.fmt?.i as number : undefined;
+        const itemTotal = Number.isSafeInteger(e.fmt?.t) ? e.fmt?.t as number : undefined;
+        const text = cause && e.key === "log_item_error" && itemIndex !== undefined && itemTotal !== undefined
+          ? translate.t(e.key, { i: itemIndex, t: itemTotal, err: cause })
+          : cause ?? translate.t(e.key, e.key === "log_cookie_file" ? undefined : e.fmt);
+        pushLog(e.level, text, { eventKey: e.key, operationId: e.operation_id, diagnosticCode: code ?? undefined,
+          itemIndex: code ? itemIndex : undefined, itemTotal: code ? itemTotal : undefined });
         if ($activeOperation === "download" && (e.key === "log_item_done" || e.key === "log_item_error") &&
             (typeof e.operation_id !== "string" || !e.operation_id.trim())) return;
         if ($activeOperation === "download" && e.key === "log_item_done") markDownloadItem((e.fmt?.i as number) - 1, "done");

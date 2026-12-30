@@ -21,7 +21,34 @@ know which library raised.
 
 from __future__ import annotations
 
+import re
 from enum import Enum
+
+from .log_safety import redact_sensitive_urls
+
+
+# OpenAI-Codex_Source_Code: expose only fixed diagnostics for these failures.
+YOUTUBE_VERIFICATION_REQUIRED = "[YOUTUBE_VERIFICATION_REQUIRED]"
+CHROME_COOKIE_DATABASE_UNAVAILABLE = "[CHROME_COOKIE_DATABASE_UNAVAILABLE]"
+_YOUTUBE_VERIFICATION = re.compile(
+    r"\[youtube\][^\r\n]*?sign\s+in\s+to\s+confirm\s+you['’]re\s+not\s+a\s+bot\b",
+    re.IGNORECASE,
+)
+_CHROME_COOKIE_DATABASE = re.compile(
+    r"\bcould\s+not\s+copy\s+chrome\s+cookie\s+database\b", re.IGNORECASE
+)
+
+
+def diagnostic_code(message: str) -> str | None:
+    if _YOUTUBE_VERIFICATION.search(message):
+        return YOUTUBE_VERIFICATION_REQUIRED
+    if _CHROME_COOKIE_DATABASE.search(message):
+        return CHROME_COOKIE_DATABASE_UNAVAILABLE
+    return None
+
+
+def safe_error_message(message: str) -> str:
+    return diagnostic_code(message) or redact_sensitive_urls(message)
 
 
 class OperationCancelled(Exception):
@@ -80,6 +107,8 @@ def classify(exc: BaseException) -> ErrorKind:
     if isinstance(exc, TimeoutError):
         return ErrorKind.UNKNOWN
     message = str(exc)
+    if diagnostic_code(message):
+        return ErrorKind.UNKNOWN
     # OpenAI-Codex_engine_cli: preserve explicit non-transient HTTP status.
     if message.startswith(("HTTP Error 404:", "HTTP Error 429:")):
         return ErrorKind.UNKNOWN

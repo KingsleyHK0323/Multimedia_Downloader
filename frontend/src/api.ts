@@ -138,6 +138,8 @@ export type PlaylistPreview = {
   preview_limit: number;
   input_count?: number;
   failed_input_indices?: number[];
+  // OpenAI-Codex_Source_Code_3: only fixed, non-sensitive preview diagnostics cross the UI boundary.
+  failed_input_diagnostics?: { input_index: number; code: string }[];
   ffmpeg_available?: boolean;
 };
 

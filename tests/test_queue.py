@@ -658,10 +658,6 @@ class QueueDependencyTests(unittest.TestCase):
                 self.assertEqual([first.status, second.status], ["pending", "pending"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class QueueRetryTests(unittest.TestCase):
     # OpenAI-Codex_Fork_GitHub_REPO: verify retries without network or sleeps.
     def test_transient_failure_retries_and_succeeds(self):
@@ -695,3 +691,22 @@ class QueueRetryTests(unittest.TestCase):
         self.assertEqual(task.status, "error")
         self.assertEqual(call.call_count, 1)
         sleep.assert_not_called()
+
+
+# OpenAI-Codex_Source_Code: preserve task identity while sanitizing errors.
+class VerificationQueueTests(unittest.TestCase):
+    def test_task_error_uses_fixed_code(self):
+        url = "https://example.invalid/private"
+        task = download_task(url, DownloadOptions(save_path="out"))
+        with patch.object(q, "Downloader") as downloader:
+            downloader.return_value.download_one_with_retry.side_effect = RuntimeError(
+                "[youtube] synthetic: Sign in to confirm you’re not a bot; Forbidden https://example.invalid/private"
+            )
+            TaskQueue().run([task])
+        self.assertEqual(task.url, url)
+        self.assertEqual(task.status, "error")
+        self.assertEqual(task.error, "[YOUTUBE_VERIFICATION_REQUIRED]")
+
+
+if __name__ == "__main__":
+    unittest.main()

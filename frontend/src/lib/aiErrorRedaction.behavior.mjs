@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { localizedVerification } from "./executionDiagnostics.ts"; // OpenAI-Codex_Source_Code_3
 
 export async function runAiErrorChecks(overrideSource) {
   const source = overrideSource === undefined
@@ -40,8 +41,8 @@ export async function runAiErrorChecks(overrideSource) {
       mark, getPlan, confirmAndRun,
       'return {getPlan,confirmAndRun,state:()=>({phase,errorText,messages,busyValue,activeValue,unsubs})};',
     ].join("\n");
-    const factory = new Function("redactLog", "failures", "failToast", "operationOutcome", "reconcileTaskStatuses", "isValidQueueResult", body);
-    return factory(scrub, failures, failToast, () => "succeeded", () => ({ one: "done" }), () => true);
+    const factory = new Function("redactLog", "failures", "failToast", "operationOutcome", "reconcileTaskStatuses", "isValidQueueResult", "localizedVerification", body);
+    return factory(scrub, failures, failToast, () => "succeeded", () => ({ one: "done" }), () => true, localizedVerification);
   }
   const fakeRedactor = (value) => value.replace(/SYNTHETIC_SECRET/g, "[redacted]");
   for (const method of ["getPlan", "confirmAndRun"]) {

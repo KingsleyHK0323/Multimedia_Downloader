@@ -29,14 +29,14 @@ export const t = derived(lang, ($lang) => {
   return (key: string, params?: Record<string, unknown>) => tr.t(key, params);
 });
 
-export type LogEntry = { level: string; text: string; seq: number; ts: string };
+export type LogEntry = { level: string; text: string; seq: number; ts: string; eventKey?: string; operationId?: string; diagnosticCode?: string; itemIndex?: number; itemTotal?: number };
 
 const MAX_LOGS = 2000; // cap so an hours-long batch can't grow memory unbounded
 
 let _seq = 0;
 export const logs = writable<LogEntry[]>([]);
 
-export function pushLog(level: string, text: string): void {
+export function pushLog(level: string, text: string, metadata?: Pick<LogEntry, "eventKey" | "operationId" | "diagnosticCode" | "itemIndex" | "itemTotal">): void {
   // OpenAI-Codex_app_ui: preserve the existing append path while sanitizing both fields.
   {
     let safeLevel = "info";
@@ -45,7 +45,13 @@ export function pushLog(level: string, text: string): void {
     try { if (typeof text === "string") { const value = redactLog(text); if (typeof value === "string") safeText = value; } } catch { /* Keep the fallback. */ }
     const ts = new Date().toLocaleTimeString(undefined, { hour12: false });
     logs.update((l) => {
-      const next = [...l, { level: safeLevel, text: safeText, seq: _seq++, ts }];
+      // OpenAI-Codex_Source_Code_3: accept only the fields used to render diagnostics.
+      const next = [...l, { level: safeLevel, text: safeText, seq: _seq++, ts,
+        eventKey: typeof metadata?.eventKey === "string" && /^log_[a-z0-9_]{1,100}$/.test(metadata.eventKey) ? metadata.eventKey : undefined,
+        operationId: typeof metadata?.operationId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(metadata.operationId) ? metadata.operationId : undefined,
+        diagnosticCode: metadata?.diagnosticCode === "[YOUTUBE_VERIFICATION_REQUIRED]" || metadata?.diagnosticCode === "[CHROME_COOKIE_DATABASE_UNAVAILABLE]" ? metadata.diagnosticCode : undefined,
+        itemIndex: Number.isSafeInteger(metadata?.itemIndex) ? metadata?.itemIndex : undefined,
+        itemTotal: Number.isSafeInteger(metadata?.itemTotal) ? metadata?.itemTotal : undefined }];
       return next.length > MAX_LOGS ? next.slice(next.length - MAX_LOGS) : next;
     });
     return;

@@ -12,7 +12,8 @@
   import { keyStorageView, loadAndClearLegacyKey } from "../lib/keyStorage";
   import { QueuePreviewSession, queuePreviewInput, queuePreviewMatchesInputs } from "../lib/queuePreview";
   import { isValidQueueResult } from "../lib/queueResult";
-  import { diagnoseExecutionError } from "../lib/executionDiagnostics";
+  // OpenAI-Codex_Source_Code_3: present queue verification guidance once per task.
+  import { diagnoseExecutionError, localizedVerification } from "../lib/executionDiagnostics";
   import {
     clearAiQueueRecovery, clearAiQueueSummary, hasAiQueueRecovery, loadAiQueueRecovery,
     publishAiQueueSummary, saveAiQueueRecovery, saveAiQueueSummary, safeQueueText,
@@ -459,7 +460,7 @@
       if (!disposed) markQueueResultUnreliable(tasksToRun);
       // OpenAI-Codex_app_ui: fall back safely if queue error redaction fails.
       try {
-        errorText = redactLog(String(e instanceof Error ? e.message : e));
+        errorText = localizedVerification(e, tr) ?? redactLog(String(e instanceof Error ? e.message : e));
       } catch { errorText = "[redacted]"; }
       if (typeof errorText !== "string") errorText = "[redacted]";
       toast(errorText, "err");
@@ -739,7 +740,7 @@
                     {/if}
                   {/if}
                   {#if taskError}
-                    <span class="block break-all text-red-600 dark:text-red-400">{safeQueueText(taskError)}</span>
+                    {#if !localizedVerification(taskError, tr)}<span class="block break-all text-red-600 dark:text-red-400">{safeQueueText(taskError)}</span>{/if}
                     {#if taskGuidance}<span class="block text-amber-700 dark:text-amber-400">{tr(taskGuidance.causeKey)} — {tr(taskGuidance.actionKey)}</span>{/if}
                   {/if}
                   {#if task.task_id && downloadLink(taskResults[task.task_id]?.download_url)}<a class="underline" href={downloadLink(taskResults[task.task_id]?.download_url) ?? undefined}>{tr("download_output")}</a>{/if}

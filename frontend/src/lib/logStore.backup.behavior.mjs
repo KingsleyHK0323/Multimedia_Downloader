@@ -6,6 +6,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redactLog } from "./operation.ts";
+import { verificationCode, diagnoseExecutionError } from "./executionDiagnostics.ts"; // OpenAI-Codex_Source_Code_3
 
 export function runLogStoreChecks(overrides = {}) {
   const source = (name, path) => {
@@ -16,7 +17,7 @@ export function runLogStoreChecks(overrides = {}) {
   const store = source("store", "../store.ts");
   const app = source("app", "../App.svelte");
   const log = source("log", "../tabs/LogTab.svelte");
-  const signature = "export function pushLog(level: string, text: string): void {";
+  const signature = 'export function pushLog(level: string, text: string, metadata?: Pick<LogEntry, "eventKey" | "operationId" | "diagnosticCode" | "itemIndex" | "itemTotal">): void {';
   const start = store.indexOf(signature);
   const end = store.indexOf("\n}", start);
   assert.ok(start >= 0 && end > start, "log append function must exist");
@@ -34,14 +35,15 @@ export function runLogStoreChecks(overrides = {}) {
   const exportLine = log.split("\n").find((line) => line.trimStart().startsWith("const text = $logs.map("));
   assert.ok(exportLine, "log export expression must exist");
   const exportCode = exportLine.trim().slice("const text = ".length).replace(/;$/, "");
-  const render = new Function("$logs", `return ${exportCode};`);
+  const render = new Function("$logs", "displayLog", `return ${exportCode};`);
+  const displayLog = (line) => line.text;
 
   const current = appender();
   current.pushLog("Authorization: Basic SYNTHETIC_LEVEL_42", "Authorization: Basic SYNTHETIC_TEXT_42");
   let entry = current.entries()[0];
   ok(!entry.level.includes("SYNTHETIC_LEVEL_42"), "log level is redacted");
   ok(!entry.text.includes("SYNTHETIC_TEXT_42"), "log text is redacted");
-  const exported = render(current.entries());
+  const exported = render(current.entries(), displayLog);
   ok(!exported.includes("SYNTHETIC_LEVEL_42") && !exported.includes("SYNTHETIC_TEXT_42"), "export is redacted");
   current.pushLog("warn", "ordinary diagnostic");
   equal(current.entries()[1].level, "warn", "ordinary level remains unchanged");
@@ -87,18 +89,42 @@ export function runLogStoreChecks(overrides = {}) {
   assert.ok(callbackStart >= 0 && callbackEnd > callbackStart, "app event callback must exist");
   const callbackCode = stripTypeScriptTypes(`function handle(e: unknown) {${app.slice(callbackStart + marker.length, callbackEnd)}\n}`);
   const marks = [], progressUpdates = [];
-  class Translator { t(_key, fmt) { return `Fetch ${fmt.url}`; } }
-  const handle = new Function("pushLog", "Translator", "$lang", "$activeOperation", "markDownloadItem", "progress", "busy", `${callbackCode}; return handle;`)(
+  class Translator { t(key, fmt) { return key === "log_item_error" ? `[${fmt.i}/${fmt.t}] Error: ${fmt.err}` : key.startsWith("diagnostic_") ? key : `Fetch ${fmt?.url}`; } }
+  const handle = new Function("pushLog", "Translator", "$lang", "$activeOperation", "markDownloadItem", "progress", "busy", "verificationCode", "diagnoseExecutionError", `${callbackCode}; return handle;`)(
     current.pushLog, Translator, "en", "download", (...args) => marks.push(args),
-    { set: (value) => progressUpdates.push(value) }, { set: () => {} },
+    { set: (value) => progressUpdates.push(value) }, { set: () => {} }, verificationCode, diagnoseExecutionError,
   );
+  // OpenAI-Codex_Source_Code_3: keep only safe diagnostic metadata from real event wiring.
+  handle({ type: "log", key: "log_item_error", level: "err", operation_id: "synthetic", fmt: {
+    i: 2, t: 3, err: "[YOUTUBE_VERIFICATION_REQUIRED] https://example.invalid/?token=SYNTHETIC_PRIVATE_42",
+  } });
+  const diagnostic = current.entries().at(-1);
+  equal(diagnostic.text, "[2/3] Error: diagnostic_cause_youtube_verification", "item position and translated cause are retained");
+  equal(diagnostic.diagnosticCode, "[YOUTUBE_VERIFICATION_REQUIRED]", "only the fixed code is stored");
+  ok(!JSON.stringify(diagnostic).includes("SYNTHETIC_PRIVATE_42"), "raw diagnostic is not stored");
+  const displaySource = log.match(/function displayLog\(line: LogEntry\): string \{[\s\S]*?\n  \}/)?.[0];
+  assert.ok(displaySource, "localized log renderer must exist");
+  const renderFor = (language) => new Function("tr", "diagnoseExecutionError",
+    `${stripTypeScriptTypes(displaySource)}; return displayLog;`)(
+      (key, fmt) => key === "log_item_error" ? `${language} [${fmt.i}/${fmt.t}] ${fmt.err}` : `${language} ${key}`,
+      diagnoseExecutionError,
+    );
+  equal(renderFor("en")(diagnostic), "en [2/3] en diagnostic_cause_youtube_verification", "English keeps the item position");
+  equal(renderFor("zh_tw")(diagnostic), "zh_tw [2/3] zh_tw diagnostic_cause_youtube_verification", "language changes retranslate the safe code");
+  for (const key of ["log_hint_youtube_verification", "log_hint_cookie_database"]) {
+    equal(renderFor("zh_tw")({ eventKey: key, text: "old language" }), `zh_tw ${key}`, "known hints retranslate");
+  }
+  equal(renderFor("zh_tw")({ eventKey: "log_hint_cookie_database_extra", text: "unchanged" }), "unchanged", "other logs remain unchanged");
+  ok(log.includes("displayLog(l).toLowerCase().includes(search.toLowerCase())") && log.includes("${displayLog(l)}"), "search and export use the displayed translation");
+  current.pushLog("info", "safe", { text: "SYNTHETIC_PRIVATE_42", level: "bad" });
+  equal([current.entries().at(-1).level, current.entries().at(-1).text], ["info", "safe"], "metadata cannot override sanitized fields");
   const event = Object.freeze({ type: "log", operation_id: "synthetic", level: "Authorization: Basic SYNTHETIC_LEVEL_42",
     key: "log_item_done", fmt: Object.freeze({ i: 1, url: "https://example.invalid/path?x=SYNTHETIC_QUERY_42" }) });
   const before = JSON.stringify(event);
   handle(event);
   equal(JSON.stringify(event), before, "original log event is unchanged");
   equal(marks.at(-1), [0, "done"], "original event still drives item state");
-  ok(!render(current.entries()).includes("SYNTHETIC_QUERY_42"), "event-derived log is redacted");
+  ok(!render(current.entries(), displayLog).includes("SYNTHETIC_QUERY_42"), "event-derived log is redacted");
   const progressEvent = Object.freeze({ type: "progress", operation_id: "synthetic", pct: 50, speed: "fake", eta: "fake" });
   const countBefore = current.entries().length;
   handle(progressEvent);

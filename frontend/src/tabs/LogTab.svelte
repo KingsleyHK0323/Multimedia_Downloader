@@ -2,10 +2,10 @@
   // OpenAI-Codex_app_ui: localize the log level control's accessible name.
   import { Search, Trash2, FileDown, ArrowDownToLine } from "lucide-svelte";
   import { onMount } from "svelte";
-  import { t, logs, clearLogs } from "../store";
+  import { t, logs, clearLogs, type LogEntry } from "../store";
   import { api, type EngineDiagnostics } from "../api";
   import { loadAiQueueSummary, subscribeAiQueueSummary, type AiQueueSummary } from "../lib/queueRecovery";
-  import { diagnoseExecutionError } from "../lib/executionDiagnostics";
+  import { diagnoseExecutionError, latestExecutionFailure } from "../lib/executionDiagnostics";
   import { redactLog } from "../lib/operation";
 
   const tr = $derived($t);
@@ -25,9 +25,19 @@
     catch { return null; }
   }
 
-  const errorLogs = $derived($logs.filter((line) => line.level === "err"));
-  const latestFailure = $derived(errorLogs[errorLogs.length - 1] ?? null);
-  const latestGuidance = $derived(latestFailure ? diagnoseExecutionError(latestFailure.text) : null);
+  // OpenAI-Codex_Source_Code_3: keep a specific failure with its own batch summary.
+  const latestFailure = $derived(latestExecutionFailure($logs));
+  const latestGuidance = $derived(latestFailure ? diagnoseExecutionError(latestFailure.diagnosticCode ?? latestFailure.text) : null);
+  // OpenAI-Codex_Source_Code_3: retranslate only safe diagnostic fields when the language changes.
+  function displayLog(line: LogEntry): string {
+    if (line.eventKey === "log_hint_youtube_verification" || line.eventKey === "log_hint_cookie_database") return tr(line.eventKey);
+    if (!line.diagnosticCode) return line.text;
+    const cause = tr(diagnoseExecutionError(line.diagnosticCode).causeKey);
+    if (line.eventKey === "log_item_error" && line.itemIndex !== undefined && line.itemTotal !== undefined) {
+      return tr(line.eventKey, { i: line.itemIndex, t: line.itemTotal, err: cause });
+    }
+    return cause;
+  }
 
   onMount(() => {
     const storage = browserStorage();
@@ -59,7 +69,7 @@
     $logs.filter(
       (l) =>
         (level === "all" || l.level === level) &&
-        (!search || l.text.toLowerCase().includes(search.toLowerCase())),
+        (!search || displayLog(l).toLowerCase().includes(search.toLowerCase())),
     ),
   );
 
@@ -70,7 +80,7 @@
   });
 
   function exportLog() {
-    const text = $logs.map((l) => `[${l.ts}] [${l.level.toUpperCase().padEnd(4)}] ${l.text}`).join("\n");
+    const text = $logs.map((l) => `[${l.ts}] [${l.level.toUpperCase().padEnd(4)}] ${displayLog(l)}`).join("\n");
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
@@ -120,7 +130,7 @@
       <h2 class="font-semibold">{tr("diagnostics_latest_failure")}</h2>
       <p>{tr(latestGuidance.causeKey)}</p>
       <p>{tr(latestGuidance.actionKey)}</p>
-      <p class="break-all font-mono">{redactLog(latestFailure.text)}</p>
+      {#if !latestFailure.diagnosticCode}<p class="break-all font-mono">{redactLog(latestFailure.text)}</p>{/if}
     </section>
   {/if}
 
@@ -174,7 +184,7 @@
       {#each filtered as line (line.seq)}
         <div class="flex gap-2 whitespace-pre-wrap">
           <span class="shrink-0 text-zinc-300 select-none dark:text-zinc-600">{line.ts}</span>
-          <span class="{levelColor[line.level] ?? levelColor.info} break-all">{line.text}</span>
+          <span class="{levelColor[line.level] ?? levelColor.info} break-all">{displayLog(line)}</span>
         </div>
       {/each}
     {/if}
