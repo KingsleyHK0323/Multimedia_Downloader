@@ -1,6 +1,6 @@
 <script lang="ts">
   // OpenAI-Codex: fictional browser-only workflow simulator for the Website redesign.
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { Dialog, Tabs } from "bits-ui";
   import {
     Activity, ArrowUpRight, BookOpen, Check, Clapperboard, Download, FileHeadphone, FileVideoCamera,
@@ -11,6 +11,8 @@
   import { messageExtras } from "./messages-extra";
   import { extendedMessages } from "./messages-extended";
   import { policyCopy } from "./policies";
+  import { installFilesCopy } from "./install-files-i18n";
+  import { installFilesUi } from "./install-files-ui-copy";
 
   type TabId = "video" | "audio" | "convert" | "activity";
   type ThemeMode = "system" | "light" | "dark";
@@ -48,6 +50,7 @@
   ];
 
   let locale = $state<Locale>("en");
+  let installFilesOpen = $state(false);
   let themeMode = $state<ThemeMode>("system");
   let activeTab = $state<TabId>("video");
   let videoUrl = $state("https://video.example/watch/harbor-dawn");
@@ -82,8 +85,8 @@
   let conversionConfirmOpen = $state(false);
   let conversionSnapshot = $state("");
   let fullDemoOpen = $state(false);
-  let appWindow: HTMLDivElement | null = null;
-  let expandButton: HTMLButtonElement | null = null;
+  let appWindow = $state<HTMLDivElement | null>(null);
+  let expandButton = $state<HTMLButtonElement | null>(null);
   let selectedPreset = $state<TabId>("video");
   let nextId = 1;
   let timer: number | undefined;
@@ -127,6 +130,29 @@
     return { source: "sample-video.example", output: "sample-video.mp4", detail: "1080p · MP4" };
   });
 
+  onMount(() => {
+    const syncRoute = () => {
+      const next = window.location.hash === "#/install-files";
+      const changed = next !== installFilesOpen;
+      installFilesOpen = next;
+      if (changed) {
+        void tick().then(() => {
+          if (!next) {
+            const target = document.getElementById(window.location.hash.slice(1) || "top");
+            target?.scrollIntoView();
+            if (target instanceof HTMLElement) {
+              if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+              target.focus({ preventScroll: true });
+            }
+          }
+        });
+      }
+    };
+    syncRoute();
+    window.addEventListener("hashchange", syncRoute);
+    return () => window.removeEventListener("hashchange", syncRoute);
+  });
+
   $effect(() => {
     if (typeof document === "undefined") return;
     document.documentElement.lang = locale;
@@ -138,7 +164,7 @@
       document.querySelector('meta[name="theme-color"]')?.setAttribute("content", themeMode === "dark" || systemDark ? "#071522" : "#F2F6F8");
     };
     updateThemeColor();
-    document.title = `${t.heroTitle} — Multimedia Downloader`;
+    document.title = `${installFilesOpen ? installFilesCopy[locale].title : t.heroTitle} — Multimedia Downloader`;
     if (themeMode === "system") {
       colorScheme.addEventListener("change", updateThemeColor);
       return () => colorScheme.removeEventListener("change", updateThemeColor);
@@ -441,7 +467,7 @@
         event.preventDefault();
         cycleLanguage();
       }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      if (!installFilesOpen && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         openAi();
       }
@@ -453,7 +479,7 @@
   onDestroy(clearTimer);
 </script>
 
-<a class="skip-link" href="#main" inert={fullDemoOpen}>{t.skipToMain}</a>
+<a class="skip-link" href="#main" inert={fullDemoOpen} onclick={(event) => { if (installFilesOpen) { event.preventDefault(); document.getElementById("main")?.focus(); } }}>{t.skipToMain}</a>
 
 <header class="site-header" id="top" inert={fullDemoOpen}>
   <div class="site-header-inner">
@@ -465,12 +491,33 @@
       <a href="#workflows">{t.workflowTitle}</a>
       <a href="#compare">{t.compareTitle}</a>
       <a href="#resources">{t.resourcesTitle}</a>
+      <a href="#/install-files" aria-current={installFilesOpen ? "page" : undefined}>{installFilesCopy[locale].title}</a>
     </nav>
+    {#if installFilesOpen}
+      <label class="site-language">
+        <Languages aria-hidden="true" />
+        <select bind:value={locale} aria-label={t.language} aria-keyshortcuts="Alt+Shift+L">
+          {#each locales as code}<option value={code}>{localeNames[code]}</option>{/each}
+        </select>
+      </label>
+    {/if}
     <a class="site-nav-cta" href="#demo">{t.tryDemo}<ArrowUpRight aria-hidden="true" /></a>
   </div>
 </header>
 
-<main id="main" dir={direction}>
+<main id="main" dir={direction} tabindex="-1">
+  {#if installFilesOpen}
+    {#await import("./InstallFilesPage.svelte")}
+      <p class="section-wrap" role="status">{installFilesUi[locale].loading}</p>
+    {:then page}
+      <page.default {locale} />
+    {:catch}
+      <div class="section-wrap" role="alert">
+        <p>{installFilesUi[locale].loadFailed}</p>
+        <a href="#resources">{installFilesCopy[locale].back}</a>
+      </div>
+    {/await}
+  {:else}
   <section class="hero section-wrap" id="project" aria-labelledby="hero-title">
     <div class="hero-copy" inert={fullDemoOpen}>
       <p class="hero-tag"><span class="signal-dot" aria-hidden="true"></span>{t.heroTag}</p>
@@ -670,6 +717,7 @@
   <section class="resources-section section-wrap" id="resources" aria-labelledby="resources-title" inert={fullDemoOpen}>
     <div class="resources-copy"><p class="section-overline">{t.resourcesTitle}</p><h2 id="resources-title">{t.resourcesIntro}</h2></div>
     <div class="resource-links">
+      <a href="#/install-files"><ScrollText aria-hidden="true" /><span>{installFilesCopy[locale].title}</span><ArrowUpRight aria-hidden="true" /></a>
       <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer"><Download aria-hidden="true" /><span>{t.releases}</span><ArrowUpRight aria-hidden="true" /></a>
       <a href={MANUAL_URL} target="_blank" rel="noopener noreferrer"><BookOpen aria-hidden="true" /><span>{t.manualLink}</span><ArrowUpRight aria-hidden="true" /></a>
       <a href={API_URL} target="_blank" rel="noopener noreferrer"><Settings2 aria-hidden="true" /><span>{t.api}</span><ArrowUpRight aria-hidden="true" /></a>
@@ -689,6 +737,7 @@
       <article id="accessibility" class="policy-article" tabindex="-1" aria-labelledby="accessibility-heading"><h3 id="accessibility-heading">{p.accessibilityTitle}</h3><p>{p.accessibility[0]} <a href="https://www.w3.org/TR/WCAG22/" target="_blank" rel="noopener noreferrer">{p.accessibility[3]}</a>.</p><p>{p.accessibility[1]} <a href="https://github.com/KingsleyHK0323/Multimedia_Downloader/issues" target="_blank" rel="noopener noreferrer">{p.accessibility[2]}</a>{p.accessibility[4]}</p></article>
     </div>
   </section>
+  {/if}
 </main>
 
 <footer class="site-footer section-wrap" inert={fullDemoOpen}>

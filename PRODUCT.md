@@ -25,6 +25,8 @@ The website is static and has no application backend. Its sample workspace runs 
 
 ## Capabilities and Constraints
 
+- The installation file reference covers documented locations for versions 4.3.30 and 4.3.31. It distinguishes default and user-selected paths, hidden items, runtime data, and evidence status. It does not scan the visitor's device. (OpenAI-Codex)
+
 - Explain video and audio downloading, format conversion, batch work, and AI-assisted task planning as capabilities of the installed desktop application.
 - Simulate source selection, preview and selection from a built-in playlist, destination choice, subtitles, cookie-file option, cover art, file selection, progress, interruption, retry, and conversion using fictional examples.
 - Preview each selected conversion output in a batch review and queue it only after the visitor confirms.

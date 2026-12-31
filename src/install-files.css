@@ -1,0 +1,40 @@
+/* OpenAI-Codex: responsive installation reference using the site theme. */
+.install-page{padding-block:clamp(30px,5vw,72px);max-width:1100px;overflow-wrap:anywhere}
+.install-back{display:inline-flex;align-items:center;gap:8px;min-height:40px;color:var(--teal-dark);font-weight:700}
+.install-back svg{width:18px;height:18px}
+html[dir=rtl] .install-back svg{transform:scaleX(-1)}
+.install-copy-field{position:fixed;inset:0 auto auto 0;opacity:0;pointer-events:none}
+.install-heading{margin-block:24px 28px;max-width:75ch}
+.install-heading h1{font-family:"League Spartan Variable","Arial Narrow",sans-serif;font-size:clamp(2.4rem,6vw,4.6rem);line-height:1.02;margin:0 0 16px;letter-spacing:-.03em}
+.install-heading p{color:var(--muted);line-height:1.6}
+.install-scope{padding:12px 16px;border-inline-start:3px solid var(--warning-ink);background:var(--warning-surface);color:var(--warning-ink)!important;border-radius:4px}
+.install-filters,.install-card{min-width:0;background:var(--raised);border:1px solid var(--line-strong);border-radius:12px;padding:clamp(14px,2.5vw,24px)}
+.install-filters label{display:grid;gap:6px;min-width:0;font-weight:700;color:var(--ink)}
+.install-filters input,.install-filters select{min-width:0;width:100%;min-height:42px;padding:8px 10px;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:5px}
+.install-filters p{color:var(--muted);font-size:.9rem;margin:6px 0 16px}
+.install-filter-grid,.install-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:12px}
+.install-feedback:empty{margin:0}
+.install-feedback,.install-empty{color:var(--muted);margin-block:12px}
+.install-results-title{margin:18px 0 8px;color:var(--ink);font-size:1.15rem}
+.install-pagination{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;margin-top:20px}
+.install-pagination button{min-height:40px;padding:6px 12px;color:var(--ink);background:var(--raised);border:1px solid var(--line-strong);border-radius:5px;cursor:pointer}
+.install-pagination button:disabled{cursor:not-allowed;opacity:.5}
+.install-list,.install-sources ul{margin:0;padding:0;list-style:none}
+.install-list{display:grid;gap:14px;margin-top:16px}
+.install-card-title{display:flex;align-items:flex-start;gap:10px;color:var(--ink)}
+.install-card-title strong{min-width:0;font-size:1.1rem}
+.install-card-title svg,.install-path svg{width:18px;height:18px;flex:none;color:var(--teal)}
+.install-details{margin:16px 0}
+.install-details div,.install-path,.install-sources{min-width:0}
+.install-details dt,.install-path>span{color:var(--muted);font-size:.85rem;font-weight:700}
+.install-details dd{margin:3px 0 0;color:var(--ink)}
+.install-path{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px;background:var(--warm);border-radius:6px}
+.install-path>span{flex-basis:100%}
+.install-path code{flex:1 1 180px;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+.install-path button{display:inline-flex;align-items:center;gap:6px;min-height:38px;padding:6px 10px;color:var(--ink);background:var(--raised);border:1px solid var(--line-strong);border-radius:5px;cursor:pointer}
+.install-path button:hover{border-color:var(--teal)}
+.install-sources{margin-top:14px;color:var(--muted);font-size:.9rem}
+.install-sources summary{cursor:pointer;font-weight:700;min-height:32px;padding-block:5px;color:var(--ink)}
+.install-sources a{color:var(--teal-dark);text-decoration:underline}
+.install-sources li{margin-top:5px}
+.install-sources span{overflow-wrap:anywhere}

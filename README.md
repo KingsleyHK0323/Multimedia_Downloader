@@ -8,6 +8,14 @@ The page demonstrates video, audio, conversion, activity, and settings flows wit
 
 The sample does not accept arbitrary URLs, credentials, or file paths. It does not open the device file picker, access local files, send media or AI requests, set cookies, use browser storage, or call the desktop app. Playlist selection, conversion review, progress, interruption, retry, and activity records are local simulations. Reset clears only the current page state. Use the installed application for actual media work.
 
+## Installation file reference
+
+Open the installation file reference from Resources or the site navigation. It covers the documented Windows, macOS, and Linux formats for versions 4.3.30 and 4.3.31. Search and filters distinguish default, custom, and dynamic locations, visibility, lifecycle, purpose, and verification status. Paths can be copied locally.
+
+The reference includes only evidence-backed entries and identifies their sources. Hidden or runtime data may depend on the operating system, installation choices, and application use. The page cannot inspect the device or provide a complete inventory of its files.
+
+The list combines release package catalogs and documented paths. A package catalog verifies package contents, while a documented path describes behavior supported by configuration or source. Runtime paths are templates and may not exist until the relevant action occurs. The page loads its catalog on demand, merges duplicate platform, version, format, and path combinations, and displays 40 results per page. Applicable sources appear in collapsed details. Source links open only when selected.
+
 ## Languages and access
 
 The interface has 18 locales: English, Traditional Chinese, Simplified Chinese, Japanese, Korean, Spanish, French, German, Brazilian Portuguese, Italian, Dutch, Russian, Ukrainian, Polish, Turkish, Indonesian, Vietnamese, and Arabic. Arabic uses a right-to-left interface direction. The language selector uses each language's native name; Alt+Shift+L cycles locales and Ctrl+K opens the local task-plan dialog. The expanded workbench supports keyboard focus containment and Escape to return to the page.
