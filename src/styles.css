@@ -131,6 +131,18 @@ html[data-theme=light] .app-window,html[data-theme=light] .dialog-card{--app-qui
 }
 
 /* OpenAI-Codex: midnight-blue, ice-blue, and amber palette for every theme and demo surface. */
+.site-language{display:inline-flex;align-items:center;gap:5px;color:var(--muted);min-width:0}
+.site-language svg{width:17px;height:17px}
+.site-language select{max-width:130px;min-height:38px;color:var(--ink);background:var(--raised);border:1px solid var(--line-strong);border-radius:5px}
+@media(max-width:1100px){
+  .site-header-inner:has(.site-language){flex-wrap:wrap;gap:8px 16px;padding-block:8px}
+  .site-header-inner:has(.site-language) .site-nav{order:3;flex:1 1 100%;margin:0;overflow-x:auto}
+  .site-header-inner:has(.site-language) .site-nav a{flex:none}
+  .site-language{margin-inline-start:auto}
+}
+@media(max-width:620px){
+  .site-header-inner:has(.site-language) .site-nav-cta{display:none}
+}
 :root{
   color:#132B3A;
   background:#F2F6F8;
