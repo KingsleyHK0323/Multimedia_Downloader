@@ -1,5 +1,10 @@
 # Change Log
 
+## 2026-12-31 — Desktop preview remake
+
+- Replaced the website mock workspace with an isolated v4.3.31 desktop-interface preview and an in-memory simulator.
+- Bundled the preview as a self-contained document with a restrictive content security policy. Added shared language and theme initialization, reset, and expansion without remounting. (OpenAI-Codex)
+
 ## 2026-12-31
 
 - Added a searchable installation file reference for Windows, macOS, and Linux, with location, visibility, lifecycle, and evidence distinctions. The page supports all 18 interface locales and local path copying. (OpenAI-Codex)

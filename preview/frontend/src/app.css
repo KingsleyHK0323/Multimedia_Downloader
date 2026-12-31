@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+/* Class-based dark mode: `dark` class on <html> (managed by src/lib/theme.ts,
+   pre-applied by the inline script in index.html to avoid a flash). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans TC", "Noto Sans SC", sans-serif;
+  --font-mono: "Cascadia Code", Consolas, "SF Mono", monospace;
+}
+
+html, body { height: 100%; }
+
+body {
+  @apply bg-zinc-100 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
+}
+
+/* iOS safe-area helpers (viewport-fit=cover in index.html) */
+.pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+.pt-safe { padding-top: env(safe-area-inset-top); }
+
+/* Consistent focus ring for keyboard users */
+:where(button, a, input, select, textarea, [role="tab"]):focus-visible {
+  @apply outline-2 outline-offset-2 outline-indigo-500;
+}
+
+/* Slim scrollbars that fit the dark theme */
+* { scrollbar-width: thin; scrollbar-color: theme(--color-zinc-400) transparent; }
+.dark * { scrollbar-color: theme(--color-zinc-700) transparent; }
+
+/* OpenAI-Codex: keep the desktop controls usable inside a narrow preview. */
+.preview-tabs > [role="tablist"] { min-width: 0; max-width: 100%; overflow-x: auto; }
+.preview-tabs [role="tab"] { flex-shrink: 0; white-space: nowrap; }
+@media (max-width: 640px) {
+  .preview-header > div { height: auto; flex-wrap: wrap; gap: .5rem; padding-block: .5rem; }
+  .preview-header > div > :last-child { margin-inline-start: 0; flex: 1 1 100%; justify-content: flex-end; flex-wrap: wrap; }
+  .preview-tabs { display: flex; min-width: 0; }
+  .preview-tabs > [role="tablist"] { justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

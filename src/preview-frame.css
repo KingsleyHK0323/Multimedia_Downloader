@@ -1,0 +1,53 @@
+/* OpenAI-Codex: keep the guide and desktop preview visible together when space allows. */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(24px, 3vw, 48px);
+  padding-top: clamp(28px, 3.5vw, 64px);
+  padding-bottom: clamp(52px, 6vw, 96px);
+}
+.hero-copy { min-width: 0; max-width: 490px; }
+.hero h1 { font-size: clamp(2.7rem, 4.5vw, 4.8rem); }
+.app-stage { width: 100%; min-width: 0; max-width: 822px; }
+.preview-shell { position: relative; width: 100%; min-width: 0; overflow: hidden; border: 1px solid var(--line-strong); border-radius: 18px; background: var(--paper); }
+.preview-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line-strong); }
+.preview-toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.preview-toolbar button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; }
+.preview-toolbar svg { width: 18px; height: 18px; }
+.preview-viewport { width: 100%; height: clamp(520px, 85vw, 720px); overflow: auto; background: #18181b; }
+.preview-viewport iframe { display: block; width: 100%; min-width: 600px; height: 100%; border: 0; }
+.preview-shell.is-expanded { position: fixed; z-index: 60; inset: 8px; width: auto; display: flex; flex-direction: column; border-radius: 12px; }
+.preview-shell.is-expanded .preview-viewport { flex: 1; min-height: 0; height: auto; }
+.preview-backdrop { position: fixed; inset: 0; z-index: 59; background: #071522cc; }
+.preview-note { margin: 0; padding: 8px 14px; font-size: .875rem; color: var(--ink); background: var(--warm); overflow-wrap: anywhere; }
+.page-top { height: 0; }
+@media (min-width: 1040px) {
+  .hero { grid-template-columns: minmax(0, 1fr) minmax(600px, min(64%, 822px)); }
+  .hero-copy { align-self: center; }
+  .hero.section-wrap { padding-inline: clamp(24px, 3vw, 48px); }
+  .preview-shell:not(.is-expanded) .preview-viewport { height: 720px; }
+}
+@media (max-width: 620px) {
+  .hero { gap: 24px; }
+  .hero h1 { font-size: clamp(2.7rem, 10vw, 4.5rem); }
+  .preview-toolbar { padding: 8px 10px; }
+  .preview-toolbar-actions { gap: 6px; }
+  .preview-toolbar button { padding-inline: 9px; font-size: 12px; }
+  .preview-shell.is-expanded { inset: 0; border-radius: 0; }
+  .site-header-inner { flex-wrap: wrap; gap: 8px 12px; }
+  .site-language select { max-width: min(124px, 35vw); }
+}
+body { min-width: 0; }
+.preview-toolbar .simulation-tag { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.preview-toolbar button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+/* Keep the introduction and both actions visible beside the preview on desktop. */
+@media (min-width: 1040px) {
+  .hero-copy { align-self: start; padding-top: clamp(80px, 18vh, 144px); }
+}
+@media (min-width: 1101px) {
+  .site-header-inner { gap: clamp(12px, 1.4vw, 22px); padding-inline: clamp(24px, 3vw, 48px); }
+  .site-brand { min-width: 150px; }
+  .site-nav { min-width: 0; gap: clamp(12px, 1.5vw, 24px); }
+  .site-language, .site-nav-cta { flex-shrink: 0; }
+}

@@ -4,8 +4,8 @@ This website bundles the libraries and fonts below. Their license terms remain s
 
 ## UI libraries
 
-- Bits UI 2.24.1 — MIT. Used for accessible Tabs and Dialog components.
-- @lucide/svelte 1.91.0 — ISC. Used for locally bundled interface icons.
+- Tailwind CSS 4 — MIT. Used for the desktop preview styles.
+- @lucide/svelte 1.91.0 and lucide-svelte 1.0.1 — ISC. Used for locally bundled interface icons.
 - Svelte 5.57.2 — MIT.
 - @floating-ui/core 1.8.0 — MIT.
 - @floating-ui/dom 1.8.0 — MIT.
