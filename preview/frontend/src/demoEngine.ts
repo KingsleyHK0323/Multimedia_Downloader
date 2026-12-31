@@ -268,21 +268,30 @@ export class DemoApi implements Api {
     const operation_id = "demo-plan-" + ++this.sequence;
     this.emit({ type: "log", level: "info", key: "log_ai_planning_start", operation_id });
     await new Promise<void>((resolve) => setTimeout(resolve, 300));
+    // Interpret only bounded intent markers. Never copy input paths or URLs into the plan.
     const audio = /audio|music|mp3|音訊|音频|音樂|音乐/i.test(prompt);
     const convert = /convert|conversion|轉檔|轉換|轉成|轉為|轉碼|转换|转档|转成|转为|转码/i.test(prompt);
-    const tasks: AiTask[] = convert ? [
-      { kind: "convert", task_id: "demo-convert-1", label: "Harbor sample", src_path: sampleFiles[0],
-        dst_path: join(save_path, audio ? "Harbor.mp3" : "Harbor.mp4"), conflict_policy: "rename" },
-      { kind: "convert", task_id: "demo-convert-2", label: "Rain sample", src_path: sampleFiles[2],
-        dst_path: join(save_path, audio ? "Rain.flac" : "Rain.m4a"), conflict_policy: "rename" },
-    ] : [
-      { kind: "download", task_id: "demo-download-1", label: "Harbor sample", url: sampleRoot + "/watch/item-1",
-        options: { save_path, mode: audio ? "audio" : "video", video_fmt: "mp4", audio_fmt: "mp3", quality: "1080p", browser: "none" } },
-      { kind: "download", task_id: "demo-download-2", label: "Rain sample", url: sampleRoot + "/watch/item-2",
-        options: { save_path, mode: audio ? "audio" : "video", video_fmt: "mp4", audio_fmt: "mp3", quality: "720p", browser: "none" } },
-    ];
+    const requested = /(?:\bto\b|\bas\b|成|為|为)\s*([a-z0-9]+)\b/i.exec(prompt)?.[1]?.toLowerCase();
+    const allowed = [...DEMO_FORMATS.video, ...DEMO_FORMATS.audio];
+    const format = requested && allowed.includes(requested) ? requested : audio ? "mp3" : "mp4";
+    const isAudio = DEMO_FORMATS.audio.includes(format);
+    const twoSources = /\.mov\b/i.test(prompt) && /\.avi\b/i.test(prompt);
+    const sources = twoSources ? [sampleFiles[1], join("C:\\Demo\\Media", "Rain.avi")] :
+      /\.mov\b/i.test(prompt) ? [sampleFiles[1]] : /\.avi\b/i.test(prompt) ? [join("C:\\Demo\\Media", "Rain.avi")] : [sampleFiles[0]];
+    const tasks: AiTask[] = convert ? sources.map((source, index) => ({
+      kind: "convert", task_id: "demo-convert-" + (index + 1),
+      label: baseName(source).startsWith("Rain") ? "Rain sample" : "Harbor sample",
+      src_path: source,
+      dst_path: join(save_path, outputName(source, format)), conflict_policy: "rename",
+    })) : [{
+      kind: "download", task_id: "demo-download-1", label: isAudio ? "Rain sample" : "Harbor sample",
+      url: sampleRoot + (isAudio ? "/watch/item-2" : "/watch/item-1"),
+      options: { save_path, mode: isAudio ? "audio" : "video", video_fmt: isAudio ? "mp4" : format,
+        audio_fmt: isAudio ? format : "mp3", quality: "1080p", browser: "none" },
+    }];
     this.emit({ type: "log", level: "ok", key: "log_ai_plan_ready", fmt: { n: tasks.length }, operation_id });
-    return { summary: "Two fictional sample tasks", tasks, warnings: [] };
+    const summary = tasks.length + " \u00d7 " + format.toUpperCase();
+    return { summary, tasks, warnings: [] };
   }
 
   async runQueue(tasks: AiTask[], overwriteConfirmed = false): Promise<QueueResult> {

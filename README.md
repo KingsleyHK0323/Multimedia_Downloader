@@ -8,6 +8,8 @@ The preview presents the desktop interface from v4.3.31 inside an isolated, opaq
 
 The website supplies the selected language and the selected theme after a visitor changes it to the frame. The preview supports English, Traditional Chinese, and Simplified Chinese, matching the desktop release. Other website languages fall back to English. The default preview theme is dark. The same frame remains mounted when expanded, so its state is preserved. Reset creates a fresh preview. Website workflow and comparison links can select a preview tab or open the AI panel without starting a task. On narrow screens the desktop viewport can be scrolled horizontally or expanded. Actual media work requires the installed application.
 
+The four built-in AI examples in English, Traditional Chinese, and Simplified Chinese simulate one video task, one conversion task, one audio task, or two conversion tasks using fictional sources without reading real media.
+
 The preview source is based on the v4.3.31 frontend. Platform integrations are replaced by the local simulator. Its desktop UI flags select layout only and do not enable a native shell.
 
 ## Installation file reference

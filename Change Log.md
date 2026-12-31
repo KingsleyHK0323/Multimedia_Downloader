@@ -2,6 +2,7 @@
 
 ## 2026-12-31 — Desktop preview remake
 
+- Corrected the four built-in AI examples in English, Traditional Chinese, and Simplified Chinese to simulate one video, one conversion, one audio, or two conversions using fictional sources without reading real media. (OpenAI-Codex)
 - Replaced the website mock workspace with an isolated v4.3.31 desktop-interface preview and an in-memory simulator.
 - Bundled the preview as a self-contained document with a restrictive content security policy. Added shared language and theme initialization, reset, and expansion without remounting. (OpenAI-Codex)
 
