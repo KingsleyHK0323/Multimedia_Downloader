@@ -12,6 +12,15 @@
 
 ### Unreleased
 
+### [4.3.31] — 2026-12-31 (Public Beta)
+
+> Public Beta. Includes fixes delivered in earlier releases. (OpenAI-Codex_Source_Code)
+
+- #65 BiliBili requests use bounded 10 MiB HTTP chunks. Platform restrictions can still prevent downloads.
+- #160 Desktop download and conversion save locations use a native folder picker.
+- #202 YouTube verification failures show targeted guidance and avoid redundant retries.
+- #203 Chrome cookie database access failures show targeted guidance and redact sensitive diagnostic details.
+
 ### [4.3.30] — 2026-12-30
 
 - Distinguish YouTube verification requests from Chrome cookie database access

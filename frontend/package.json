@@ -1,6 +1,6 @@
 {
   "name": "multimedia-downloader-frontend",
-  "version": "4.3.30",
+  "version": "4.3.31",
   "description": "Svelte web interface for the Multimedia Downloader desktop and web apps.",
   "type": "module",
   "scripts": {
