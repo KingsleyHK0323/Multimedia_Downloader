@@ -404,7 +404,7 @@ test('approved Public Beta tags create and validate prerelease drafts', async ()
     return created;
   }
 
-  for (const tag of ['v4.3.22', 'v4.3.23', 'v4.3.24', 'v4.3.25']) {
+  for (const tag of ['v4.3.22', 'v4.3.23', 'v4.3.24', 'v4.3.25', 'v4.3.31']) {
     const created = await run(tag);
     assert.equal(created.draft, true);
     assert.equal(created.prerelease, true);
@@ -414,6 +414,12 @@ test('approved Public Beta tags create and validate prerelease drafts', async ()
     await assert.rejects(run(tag, { tag_name: tag, draft: true, prerelease: false }), /expected draft/);
     await assert.rejects(run(tag, [{ tag_name: tag }, { tag_name: tag }]), /Ambiguous releases/);
   }
+  const betaNotes = (await run('v4.3.31')).body;
+  for (const issue of ['#65', '#160', '#202', '#203']) assert.ok(betaNotes.includes(issue));
+  assert.match(betaNotes, /Fixes included/);
+  assert.match(betaNotes, /Live downloads have not been verified/);
+  assert.match(betaNotes, /Platform restrictions still apply/);
+  assert.match(betaNotes, /Release notes[\s\S]*Generated notes/);
   const stable = await run('v4.3.26');
   assert.equal(stable.prerelease, false);
   assert.equal(stable.name, 'v4.3.26 Public Beta');
@@ -428,11 +434,12 @@ test('approved Public Beta tags route only through verified beta publication', (
   const beta = source.split('  publish-beta:\n')[1]?.split('  # OpenAI-Codex: publish only complete builds')[0];
   const stable = source.split('  publish-stable:\n')[1]?.split('  # OpenAI-Codex: dispatch package publication')[0];
   assert.ok(beta && stable);
-  for (const tag of ['v4.3.22', 'v4.3.23', 'v4.3.24', 'v4.3.25']) {
+  for (const tag of ['v4.3.22', 'v4.3.23', 'v4.3.24', 'v4.3.25', 'v4.3.31']) {
     assert.ok(beta.includes("needs.metadata.outputs.tag == '" + tag + "'"));
     assert.ok(stable.includes("needs.metadata.outputs.tag != '" + tag + "'"));
   }
   assert.ok(stable.includes("needs.metadata.outputs.tag != 'v4.3.3'"));
+  assert.ok(source.includes('needs.publish-stable.result == \'success\''));
   assert.match(beta, /RELEASE_TAG: \$\{\{ needs\.metadata\.outputs\.tag \}\}/);
   assert.match(beta, /verify-tag-protection\.mjs/);
   assert.match(beta, /gh release edit "\$TAG" --repo "\$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false/);

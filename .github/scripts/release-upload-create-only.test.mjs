@@ -152,7 +152,7 @@ test('publication inventory must match all six staged bytes', async () => {
 });
 
 // OpenAI-Codex_verify_auto: each approved beta must use a matching prerelease draft.
-for (const betaTag of ['v4.3.24', 'v4.3.25']) {
+for (const betaTag of ['v4.3.24', 'v4.3.25', 'v4.3.31']) {
   test(`${betaTag} inventory requires a matching beta draft`, async () => {
     const manifest = expectedNames(betaTag, 'all').map((name, index) => ({ name, size: index + 1, digest }));
     const state = fake({ assets: manifest.map(item => ({ ...item, state: 'uploaded' })) });
