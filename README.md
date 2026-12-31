@@ -2,11 +2,13 @@
 
 The official guide and resource entry point for Multimedia Downloader. Visitors can review the project, reach the desktop app releases and documentation, and explore a browser-only sample workspace.
 
-## What the sample workspace does
+## Desktop preview
 
-The page demonstrates video, audio, conversion, activity, and settings flows with temporary fictional values. Its sample playlist can be previewed and selected before queuing; conversion batches show their planned outputs before confirmation. The expanded workbench uses the same page state as the compact view. Source choices use reserved example domains, and file choices come from a fixed fictional list. Every queue entry, progress value, and output name is a simulation.
+The preview presents the desktop interface from v4.3.31 inside an isolated, opaque-origin iframe. It uses fictional in-memory data and a simulated operation engine. The frame has no network, file, credential, clipboard, download, or popup access. It cannot inspect the device or run the installed application.
 
-The sample does not accept arbitrary URLs, credentials, or file paths. It does not open the device file picker, access local files, send media or AI requests, set cookies, use browser storage, or call the desktop app. Playlist selection, conversion review, progress, interruption, retry, and activity records are local simulations. Reset clears only the current page state. Use the installed application for actual media work.
+The website supplies the selected language and the selected theme after a visitor changes it to the frame. The preview supports English, Traditional Chinese, and Simplified Chinese, matching the desktop release. Other website languages fall back to English. The default preview theme is dark. The same frame remains mounted when expanded, so its state is preserved. Reset creates a fresh preview. Website workflow and comparison links can select a preview tab or open the AI panel without starting a task. On narrow screens the desktop viewport can be scrolled horizontally or expanded. Actual media work requires the installed application.
+
+The preview source is based on the v4.3.31 frontend. Platform integrations are replaced by the local simulator. Its desktop UI flags select layout only and do not enable a native shell.
 
 ## Installation file reference
 
@@ -18,7 +20,7 @@ The list combines release package catalogs and documented paths. A package catal
 
 ## Languages and access
 
-The interface has 18 locales: English, Traditional Chinese, Simplified Chinese, Japanese, Korean, Spanish, French, German, Brazilian Portuguese, Italian, Dutch, Russian, Ukrainian, Polish, Turkish, Indonesian, Vietnamese, and Arabic. Arabic uses a right-to-left interface direction. The language selector uses each language's native name; Alt+Shift+L cycles locales and Ctrl+K opens the local task-plan dialog. The expanded workbench supports keyboard focus containment and Escape to return to the page.
+The interface has 18 locales: English, Traditional Chinese, Simplified Chinese, Japanese, Korean, Spanish, French, German, Brazilian Portuguese, Italian, Dutch, Russian, Ukrainian, Polish, Turkish, Indonesian, Vietnamese, and Arabic. Arabic uses a right-to-left interface direction. The language selector uses each language's native name; Alt+Shift+L cycles website locales. The preview provides its own keyboard controls. The expanded preview preserves the same frame and supports Escape to return to the page.
 
 Policy text is preserved in English, Traditional Chinese, and Simplified Chinese. Other interface locales show the English policy text, with the policy section's language and direction marked explicitly. The website provides keyboard focus styling, a skip link, reduced-motion support, and semantic headings. WCAG 2.2 AA is a design target; the site has not received a complete independent accessibility audit or certification.
 
@@ -36,7 +38,7 @@ Links to GitHub, Discord, and email open only after the visitor chooses them. Th
 
 ## Design references
 
-The page takes broad product-design cues from [Raycast](https://www.raycast.com/), [HandBrake](https://handbrake.fr/), and [Linear](https://linear.app/): fast access to a useful interaction, a clear route to the real product, and a strong editorial hierarchy. Its own page layout, typography, copy, and sample UI were created for this project. A midnight-blue and ice-blue palette with amber highlights now connects the guide and preview workbench; the sample tabs use the same ice-blue accent in both views. No source code, images, or text were copied from those references.
+The page takes broad product-design cues from [Raycast](https://www.raycast.com/), [HandBrake](https://handbrake.fr/), and [Linear](https://linear.app/): fast access to a useful interaction, a clear route to the real product, and a strong editorial hierarchy. The website layout, typography, and copy were created for this project. The outer guide uses midnight blue, ice blue, and amber highlights. The embedded desktop preview follows the v4.3.31 interface and its own theme colors. No source code, images, or text were copied from those references.
 
 ## Development
 
@@ -55,4 +57,4 @@ Copyright (c) Kingsley.
 - Third-party materials retain their own license terms. See THIRD_PARTY_NOTICES.md and the bundled license text page.
 - The official PolyForm Noncommercial 1.0.0 license is linked at https://polyformproject.org/licenses/noncommercial/1.0.0.
 
-<!-- OpenAI-Codex: documented the shared-state workbench, sample playlist, batch review, and fictional boundary. -->
+<!-- OpenAI-Codex: documented the isolated desktop preview and the separate website palette. -->
