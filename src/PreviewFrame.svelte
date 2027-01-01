@@ -1,7 +1,8 @@
 <script lang="ts">
   // OpenAI-Codex: keep one opaque-origin frame when expanding or changing preferences.
   import { Maximize2, Minimize2, RotateCcw, Sun, Moon, Monitor } from '@lucide/svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import { ux64Copy } from './ux64-copy';
   let previewHtml = $state('');
   let loadFailed = $state(false);
   async function loadPreview() {
@@ -13,17 +14,18 @@
   import { messages, type Locale } from './messages';
   import { extendedMessages } from './messages-extended';
   type Theme = 'light' | 'dark' | 'system';
-  let { locale = $bindable<Locale>('en'), theme = $bindable<Theme>('system'), expanded = $bindable(false) }:
-    { locale: Locale; theme: Theme; expanded: boolean } = $props();
+  let { locale = $bindable<Locale>('en'), theme = $bindable<Theme>('system'), expanded = $bindable(false), onDownload, onGuide }:
+    { locale: Locale; theme: Theme; expanded: boolean; onDownload: () => void; onGuide: () => void } = $props();
   let frame = $state<HTMLIFrameElement | null>(null);
   let expandButton = $state<HTMLButtonElement | null>(null);
+  let themeButton = $state<HTMLButtonElement | null>(null);
   let generation = $state(0);
   let loaded = false;
   let themeSelected = false;
   let pendingRoute: 'video' | 'music' | 'convert' | 'ai' | undefined;
   const t = $derived({ ...messages[locale], ...extendedMessages[locale] });
   function sync() {
-    frame?.contentWindow?.postMessage({ type: 'mmdl-preview:init', lang: locale, ...(theme === 'system' && !themeSelected ? {} : { theme }) }, '*');
+    frame?.contentWindow?.postMessage({ type: 'mmdl-preview:init', lang: locale, guided: !expanded, ...(theme === 'system' && !themeSelected ? {} : { theme }) }, '*');
   }
   // Only explicit website entry points can request a view, never an operation.
   export function route(tab: 'video' | 'music' | 'convert' | 'ai') {
@@ -44,15 +46,19 @@
     expanded = false;
     requestAnimationFrame(() => expandButton?.focus());
   }
+  function focusStart() { themeButton?.focus(); }
+  function focusEnd() { if (frame) frame.focus(); else expandButton?.focus(); }
   function toggleTheme() {
     themeSelected = true;
     theme = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system';
   }
-  $effect(() => { const current = [locale, theme, generation]; if (current.length) sync(); });
+  $effect(() => { const current = [locale, theme, generation, expanded]; if (current.length) sync(); });
   $effect(() => {
     const receive = (event: MessageEvent) => {
       if (event.source !== frame?.contentWindow || !event.data || typeof event.data !== 'object') return;
       if (event.data.type === 'mmdl-preview:exit' && expanded) close();
+      if (event.data.type === 'mmdl-preview:download') onDownload();
+      if (event.data.type === 'mmdl-preview:guide') onGuide();
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && expanded && !event.defaultPrevented) {
@@ -69,6 +75,7 @@
   });
   $effect(() => {
     if (!expanded) return;
+    void tick().then(() => { if (expanded) expandButton?.focus(); });
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = previous; };
@@ -77,12 +84,13 @@
 
 {#if expanded}<div class="preview-backdrop" aria-hidden="true"></div>{/if}
 <div class="preview-shell" class:is-expanded={expanded} role={expanded ? 'dialog' : undefined}
-  aria-modal={expanded ? 'true' : undefined} aria-label={t.demoTitle}>
+  aria-modal={expanded ? 'true' : undefined} aria-label={expanded ? t.demoTitle : undefined}>
+  {#if expanded}<button class="preview-focus-guard" type="button" aria-label={t.returnDemo} onfocus={focusEnd}></button>{/if}
   <div class="preview-toolbar">
     <span class="simulation-tag"><span aria-hidden="true"></span>{t.simulationTag}</span>
     <div class="preview-toolbar-actions">
 
-      <button class="button button-quiet" type="button" onclick={toggleTheme}
+      <button bind:this={themeButton} class="button button-quiet" type="button" onclick={toggleTheme}
         aria-label={t.theme + ': ' + (theme === 'system' ? t.themeSystem : theme === 'light' ? t.themeLight : t.themeDark)}>
         {#if theme === 'system'}<Monitor aria-hidden="true" />{:else if theme === 'light'}<Sun aria-hidden="true" />{:else}<Moon aria-hidden="true" />{/if}
       </button>
@@ -95,7 +103,9 @@
       </button>
     </div>
   </div>
-  <p class="preview-note">{t.demoBoundary}<br />{t.language} (3): English · 繁體中文 · 简体中文</p>
+  <p class="preview-note">{t.demoBoundary}<br />{ux64Copy[locale].languageScope}
+    {#if !expanded && !['en', 'zh-Hant', 'zh-Hans'].includes(locale)}<br /><strong>{ux64Copy[locale].steps}</strong>{/if}
+  </p>
   <div class="preview-viewport">
     {#if loadFailed}
       <p role="alert">{t.failed} <button class="button button-quiet" type="button" onclick={loadPreview}>{t.retry}</button></p>
@@ -109,4 +119,5 @@
     {/key}
     {/if}
   </div>
+  {#if expanded}<button class="preview-focus-guard" type="button" aria-label={t.returnDemo} onfocus={focusStart}></button>{/if}
 </div>

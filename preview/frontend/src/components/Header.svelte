@@ -87,8 +87,8 @@
            falls back to the mobile FAB, see TabBar.svelte/App.svelte); on
            the web build it's hidden below lg (the FAB covers it there). -->
       <button
-        class="h-9 items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-500
-               to-violet-600 px-3 text-xs font-semibold text-white shadow-sm
+        class="h-9 items-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-700
+               to-violet-700 px-3 text-xs font-semibold text-white shadow-sm
                transition-transform hover:scale-[1.03] active:scale-95
                {IS_TAURI ? 'flex' : 'hidden lg:flex'}"
         onclick={onToggleAi}
@@ -96,7 +96,7 @@
       >
         <Sparkles class="size-4" aria-hidden="true" />
         {tr("ai_assistant")}
-        <kbd class="ms-1 rounded bg-white/20 px-1 font-mono text-[9px] font-normal">⌘K</kbd>
+        <kbd class="ms-1 rounded bg-indigo-900 px-1 font-mono text-[9px] font-normal text-white">⌘K</kbd>
       </button>
     </div>
   </div>

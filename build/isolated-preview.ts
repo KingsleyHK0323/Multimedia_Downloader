@@ -57,7 +57,7 @@ export function isolatedPreview(): Plugin {
       const css = assets.map((item) => typeof item.source === 'string' ? item.source : Buffer.from(item.source).toString('utf8')).join('\n').replace(/<\/style/gi, '<\\/style');
       const hash = createHash('sha256').update(script).digest('base64');
       const csp = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'`;
-      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${css}</style></head><body><div id="app"></div><script type="module">${script}</script></body></html>`;
+      const html = `<!doctype html><html lang="en"><head><title>Multimedia Downloader — Interactive preview</title><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${css}</style></head><body><div id="app"></div><script type="module">${script}</script></body></html>`;
       return `export default ${JSON.stringify(html)}`;
     },
   };

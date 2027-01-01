@@ -104,7 +104,7 @@
     {:else if diagnosticsFailed}
       <p role="status" class="text-amber-700 dark:text-amber-400">{tr("diagnostics_load_failed")}</p>
     {:else}
-      <p role="status" class="text-zinc-500">{tr("diagnostics_loading")}</p>
+      <p role="status" class="text-zinc-600 dark:text-zinc-400">{tr("diagnostics_loading")}</p>
     {/if}
   </section>
 
@@ -112,7 +112,7 @@
     <section class="grid gap-1 rounded-xl border border-zinc-200 bg-white p-3 text-xs dark:border-zinc-800 dark:bg-zinc-950" aria-label={tr("queue_summary_title")}>
       <h2 class="font-semibold">{tr("queue_summary_title")}</h2>
       <p>{tr("queue_summary_counts", queueSummary)}</p>
-      <p class="text-zinc-500">{new Date(queueSummary.savedAt).toLocaleString()}</p>
+      <p class="text-zinc-600 dark:text-zinc-400">{new Date(queueSummary.savedAt).toLocaleString()}</p>
     </section>
   {/if}
 
@@ -130,8 +130,8 @@
     <div class="relative min-w-40 flex-1">
       <Search class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-zinc-400" aria-hidden="true" />
       <input
-        class="h-9 w-full rounded-lg border border-zinc-300 bg-white ps-8 pe-3 text-xs
-               dark:border-zinc-700 dark:bg-zinc-900"
+        class="h-9 w-full rounded-lg border border-zinc-300 bg-white ps-8 pe-3 text-xs placeholder:text-zinc-600
+               dark:border-zinc-700 dark:bg-zinc-900 dark:placeholder:text-zinc-400"
         bind:value={search}
         placeholder={tr("log_search")}
         aria-label={tr("log_search")}
@@ -170,7 +170,7 @@
            font-mono text-xs leading-relaxed dark:border-zinc-800 dark:bg-zinc-950"
   >
     {#if filtered.length === 0}
-      <p class="p-4 text-center text-zinc-400 dark:text-zinc-600">{tr("web_no_jobs")}</p>
+      <p class="p-4 text-center text-zinc-600 dark:text-zinc-400">{tr("web_no_jobs")}</p>
     {:else}
       {#each filtered as line (line.seq)}
         <div class="flex gap-2 whitespace-pre-wrap">

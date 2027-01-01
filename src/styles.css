@@ -309,3 +309,18 @@ html[data-theme=light] .app-window .ai-tool{color:var(--warning-ink)}
   html[data-theme=system] .app-window .secondary-button:hover,html[data-theme=system] .app-window .button-secondary:hover,html[data-theme=system] .app-window .retry-button:hover,html[data-theme=system] .dialog-card .secondary-button:hover,html[data-theme=system] .dialog-card .button-secondary:hover,html[data-theme=system] .dialog-card .retry-button:hover{color:var(--app-ink);background:color-mix(in srgb,var(--app-raised) 70%,var(--app-surface));border-color:var(--teal)}
   html[data-theme=system] .app-window .ai-tool{color:var(--warning-ink)}
 }
+
+/* OpenAI-Codex: map download-center controls to the active website theme. */
+.download-center{--surface:var(--raised);--edge:var(--line);--control-edge:var(--line-strong);--accent:var(--teal);--accent-ink:var(--action-ink);overflow-wrap:anywhere}
+.download-center select,.download-center button{max-width:100%;min-width:0}
+.download-center .download-link:hover{background:var(--teal-dark);color:var(--action-ink)}
+html[data-theme=dark] .download-center .download-link:hover{background:var(--teal);color:var(--action-ink)}
+@media(prefers-color-scheme:dark){html[data-theme=system] .download-center .download-link:hover{background:var(--teal);color:var(--action-ink)}}
+.download-center summary:focus-visible,.download-center a:focus-visible,.download-center select:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+
+/* OpenAI-Codex: provide generous keyboard and pointer targets in site navigation and the footer. */
+.site-nav a,.site-footer a{display:inline-flex;align-items:center;min-height:36px;min-width:24px;padding-block:6px;overflow-wrap:anywhere}
+.site-nav{flex-wrap:wrap;overflow:visible}
+.footer-policy-links{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}
+.footer-meta a{padding-inline:3px}
+@media(max-width:1100px){.site-header-inner:has(.site-language) .site-nav a{flex:0 1 auto}}
