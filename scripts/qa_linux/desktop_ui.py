@@ -26,14 +26,17 @@ class AcceptanceError(RuntimeError):
 
 
 def command(*args):
+    tool = Path(args[0]).name
+    if tool not in {"ffprobe", "ffmpeg"}:
+        raise AcceptanceError("Unsupported media verification command")
     try:
         return subprocess.check_output(  # noqa: S603
             args, text=True, timeout=15, stderr=subprocess.DEVNULL
         ).strip()
     except subprocess.TimeoutExpired as error:
-        raise AcceptanceError("ffprobe timed out") from error
+        raise AcceptanceError(f"{tool} timed out") from error
     except subprocess.CalledProcessError as error:
-        raise AcceptanceError("ffprobe failed") from error
+        raise AcceptanceError(f"{tool} failed") from error
 
 
 def xdo(*args):
@@ -52,6 +55,38 @@ def xdo(*args):
         raise AcceptanceError(f"xdotool {args[0]} failed") from error
 
 
+def active_window():
+    try:
+        return subprocess.check_output(  # noqa: S603
+            ["/usr/bin/xdotool", "getactivewindow"],
+            text=True,
+            timeout=5,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        raise AcceptanceError("Cannot identify the active X11 window") from error
+
+
+def editable(obj):
+    try:
+        if obj.getState().contains(pyatspi.STATE_EDITABLE):
+            return True
+        return obj.queryEditableText() is not None
+    except Exception:
+        return False
+
+
+def focused_edit(root):
+    for obj in walk(root):
+        try:
+            state = obj.getState()
+            if visible(obj) and state.contains(pyatspi.STATE_FOCUSED) and editable(obj):
+                return obj
+        except Exception:  # noqa: S112
+            continue
+    return None
+
+
 def wait_for(fn, description, timeout=30):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -63,6 +98,8 @@ def wait_for(fn, description, timeout=30):
 
 
 def walk(root):
+    if root is None:
+        return
     pending = [root]
     visited = 0
     while pending:
@@ -204,6 +241,47 @@ class Desktop:
 
     def button(self, name):
         return self.control({"push button", "button"}, name)
+
+    def editable_field(self, name, anchor, backwards=False):
+        window = self.window()
+        matches = []
+        for obj in walk(window):
+            try:
+                if (obj.name or "").strip() == name and editable(obj):
+                    matches.append(obj)
+            except Exception:  # noqa: S112
+                continue
+        if len(matches) == 1:
+            return matches[0]
+        # Some WebKitGTK versions omit the aria-label on multiline entries.
+        # Move from a known adjacent button without activating it.
+        button = self.button(anchor)
+        component = button.queryComponent()
+        component.scrollTo(pyatspi.SCROLL_ANYWHERE)
+        try:
+            focused = component.grabFocus()
+        except Exception:  # noqa: S110
+            focused = False
+        if focused:
+            xdo("key", "shift+Tab" if backwards else "Tab")
+            try:
+                return wait_for(
+                    lambda: focused_edit(self.window()), "focused editable field", 3
+                )
+            except AcceptanceError:
+                pass
+        # Some WebKitGTK versions do not expose an actionable focus interface.
+        x, y, width, height = bounds(button)
+        for offset in (20, 40, 65):
+            px = x + min(width // 2, 35)
+            py = y - offset if backwards else y + height + offset
+            if py < 0:
+                continue
+            xdo("mousemove", px, py, "click", "1")
+            field = focused_edit(self.window())
+            if field is not None:
+                return field
+        raise AcceptanceError("Cannot focus the adjacent editable field")
 
     def tab(self, name):
         self.action = "tab"
@@ -392,25 +470,63 @@ class Desktop:
 
     def choose_folder(self, button_name, folder):
         self.action = "folder-chooser"
+        previous_window = active_window()
         click(self.button(button_name))
-        dialog = wait_for(
-            lambda: next(
-                iter(find_all(self.desktop, {"dialog", "file chooser"})), None
-            ),
-            "native folder chooser",
-        )
-        if dialog is None:
-            raise AcceptanceError("No native folder chooser")
+
+        def dialogs():
+            return find_all(self.desktop, {"dialog", "file chooser"})
+
+        def focused_dialog():
+            found = dialogs()
+            if found and active_window() != previous_window:
+                return found[0]
+            return None
+
+        wait_for(focused_dialog, "focused native folder chooser")
         xdo("key", "ctrl+l")
-        xdo("type", "--clearmodifiers", str(folder))
-        xdo("key", "Return")
-        time.sleep(1)
-        if not find_all(self.desktop, {"dialog", "file chooser"}):
+        field = wait_for(
+            lambda: focused_edit(focused_dialog()), "folder location entry", 8
+        )
+        xdo("key", "ctrl+a")
+        xdo("type", "--clearmodifiers", "--delay", 20, str(folder))
+        wait_for(
+            lambda: accessible_text(field).strip().rstrip("/")
+            == str(folder).rstrip("/"),
+            "typed folder location",
+            8,
+        )
+        for _ in range(3):
+            if not dialogs():
+                return
+            dialog = focused_dialog()
+            current = focused_edit(dialog)
+            if current is None:
+                break
+            if accessible_text(current).strip().rstrip("/") != str(folder).rstrip("/"):
+                raise AcceptanceError("Folder location changed before navigation")
+            xdo("key", "Return")
+            try:
+                wait_for(
+                    lambda: not dialogs()
+                    or (
+                        focused_dialog() is not None
+                        and focused_edit(focused_dialog()) is None
+                    ),
+                    "folder navigation",
+                    3,
+                )
+                break
+            except AcceptanceError:
+                # GTK may apply path completion on the first Return.
+                continue
+        else:
+            raise AcceptanceError("Folder location did not navigate")
+        if not dialogs():
             return
 
         def confirm():
-            dialogs = find_all(self.desktop, {"dialog", "file chooser"})
-            for dlg in dialogs:
+            dlg = focused_dialog()
+            if dlg is not None:
                 for name in (
                     "Select",
                     "Choose",
@@ -419,13 +535,14 @@ class Desktop:
                     "Choose Folder",
                 ):
                     buttons = find_all(dlg, {"push button", "button"}, name)
-                    if buttons:
-                        return buttons[0]
+                    for button in buttons:
+                        if button.getState().contains(pyatspi.STATE_SENSITIVE):
+                            return button
             return None
 
         click(wait_for(confirm, "folder chooser confirmation", 10))
         wait_for(
-            lambda: not find_all(self.desktop, {"dialog", "file chooser"}),
+            lambda: not dialogs(),
             "folder chooser to close",
         )
 
@@ -516,20 +633,28 @@ def check_conversion(ui, work, mode):
     if mode == "native":
         ui.choose_folder("＋  Add Folder", work / "source")
         wait_for(lambda: listed_path(ui.window(), str(first)), "folder scan result")
-    field = ui.control({"text", "entry"}, "Input file paths")
+    field = ui.editable_field("Input file paths", "+  Add Folder")
     click(field)
     xdo("key", "ctrl+a")
-    xdo("type", "--clearmodifiers", str(second))
+    xdo("type", "--clearmodifiers", "--delay", 20, str(second))
+    wait_for(
+        lambda: accessible_text(field).strip() == str(second), "typed input path", 8
+    )
     xdo("key", "Tab", "space")
     wait_for(lambda: listed_path(ui.window(), str(second)), "manually added input")
     ui.action = "output"
     if mode == "native":
         ui.choose_folder("Choose Folder", work / "output")
     else:
-        field = ui.control({"text", "entry"}, "Output Location")
+        field = ui.editable_field("Output Location", "Choose Folder", backwards=True)
         click(field)
         xdo("key", "ctrl+a")
-        xdo("type", "--clearmodifiers", str(work / "output"))
+        xdo("type", "--clearmodifiers", "--delay", 20, str(work / "output"))
+        wait_for(
+            lambda: accessible_text(field).strip() == str(work / "output"),
+            "typed output path",
+            8,
+        )
     wait_for(
         lambda: text_present(ui.window(), str(work / "output")),
         "selected output path",
@@ -577,6 +702,20 @@ def check_conversion(ui, work, mode):
             for s in info.get("streams", [])
         ):
             raise AcceptanceError(f"ffprobe did not identify MP3 audio in {path.name}")
+        command(
+            "/usr/bin/ffmpeg",
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            str(path),
+            "-map",
+            "0:a:0",
+            "-f",
+            "null",
+            "-",
+        )
     screenshot(work, "conversion-completed")
     print(f"PASS: {mode} mode, visible popups and {len(outputs)} ffprobe results")
 

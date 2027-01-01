@@ -456,9 +456,6 @@
 </script>
 
 <div class="flex flex-col gap-4">
-  {#if !IS_WEB}
-  <p class="rounded-lg px-4 py-3 text-sm {nativeDropOver ? 'bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-100' : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-900 dark:text-zinc-200'}">{tr(IS_WEB ? "convert_paths_web" : nativeDropReady ? "convert_paths_desktop_drop" : "convert_paths_desktop")}</p>
-  {/if}
   {#if IS_WEB}
     <p class="rounded-lg bg-zinc-100 px-4 py-3 text-sm text-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">{tr("web_upload_intro")}</p>
   {/if}
@@ -473,25 +470,28 @@
         <button type="button" class="rounded-lg border px-3 py-2 text-sm disabled:opacity-50"
                 onclick={pickFolder} disabled={pickingFiles || $busy}>{tr("btn_add_folder")}</button>
       </div>
+      <p class="mb-2 text-xs {nativeDropOver ? 'text-indigo-700 dark:text-indigo-300' : 'text-zinc-600 dark:text-zinc-300'}">
+        {tr(nativeDropReady ? "convert_paths_desktop_drop" : "convert_paths_desktop")}
+      </p>
       <p class="mb-2 text-xs text-zinc-600 dark:text-zinc-400">{tr("folder_scan_scope")}</p>
+    {:else if !IS_WEB}
+      <p class="mb-2 text-xs text-zinc-600 dark:text-zinc-300">{tr("convert_source_hint")}</p>
     {/if}
-    <div class="flex gap-2">
+    <div class="flex flex-wrap gap-2">
       <textarea
         rows="2"
         aria-label={tr("convert_path_label")}
-        class={inputCls + " resize-y font-mono text-[13px]"}
+        class={inputCls + " min-w-0 flex-1 resize-y font-mono text-[13px]"}
         bind:value={pathInput}
         placeholder={IS_WEB ? tr("web_input_placeholder") : tr("local_input_placeholder")}
       ></textarea>
       <button
-        class="shrink-0 self-start rounded-lg border border-zinc-300 px-3 py-2 text-xs
+        type="button"
+        class="shrink-0 self-start rounded-lg border border-zinc-300 px-3 py-2 text-sm font-medium
                hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
         onclick={addTyped}
-        aria-label={tr("btn_add_files")}
-      >＋</button>
+      >{tr("convert_add_paths")}</button>
     </div>
-
-    {#if IS_TAURI}<p class="mt-2 text-xs text-zinc-600 dark:text-zinc-300">{tr("convert_source_hint")}</p>{/if}
 
     {#if entries.length > 0}
       <p class="mt-3 text-xs text-zinc-500 dark:text-zinc-400">

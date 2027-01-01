@@ -9,7 +9,7 @@ Run this script on the isolated GitHub hosted Linux desktop only. The caller sup
     /usr/bin/python3 scripts/qa_linux/desktop_ui.py --app /absolute/path/to/app --workdir /absolute/path/to/empty-dir --mode native
     /usr/bin/python3 scripts/qa_linux/desktop_ui.py --app /absolute/path/to/app --workdir /absolute/path/to/another-empty-dir --mode manual
 
-Run both modes independently. Native mode selects the input and output folders through the desktop chooser, adds a second synthetic source by typing its path, converts both sources and checks each output with ffprobe. Manual mode types the input and output paths and converts the synthetic source without opening a chooser. A cancelled chooser cannot pass the selected path checks.
+Run both modes independently. Native mode selects the input and output folders through the desktop chooser, adds a second synthetic source by typing its path, converts both sources and checks each output with ffprobe and a full FFmpeg audio decode. Manual mode types the input and output paths and converts the synthetic source without opening a chooser. A cancelled chooser cannot pass the selected path checks.
 
 Both modes exercise the real application with light and dark themes. The script opens the language, download format, conversion format, codec and quality menus. It checks visible popup pixels, selects conversion options using the keyboard and verifies the selected option after reopening the menu. Screenshots allow visual review. The pixel variation threshold is a heuristic, and does not certify text contrast.
 
@@ -17,7 +17,7 @@ Menu checks and conversion checks run independently after startup. A failure in 
 
 ## Host requirements
 
-Use a fresh Xvfb display, Openbox and a D-Bus session with the AT-SPI accessibility bus active. Provide the GTK desktop portal and its file chooser backend when the packaged app uses the portal. Set the display size large enough for the application window and popup menus. Use the system Python 3.10 or newer with python3-pyatspi and python3-pil, including Pillow X11 capture support. The script calls /usr/bin/xdotool and /usr/bin/ffprobe. Install the application and its native runtime dependencies in the hosted environment according to the package under test.
+Use a fresh Xvfb display, Openbox and a D-Bus session with the AT-SPI accessibility bus active. Provide the GTK desktop portal and its file chooser backend when the packaged app uses the portal. Set the display size large enough for the application window and popup menus. Use the system Python 3.10 or newer with python3-pyatspi and python3-pil, including Pillow X11 capture support. The script calls /usr/bin/xdotool, /usr/bin/ffprobe and /usr/bin/ffmpeg. Install the application and its native runtime dependencies in the hosted environment according to the package under test.
 
 Use ASCII paths for the dedicated work directories because xdotool types their names through the active keyboard layout. Keep each directory isolated from user data. The script saves synthetic WAV inputs, converted outputs, screenshots and, on failure, a role count summary. It does not record accessibility names or application output. A missing accessibility control or unsupported popup representation fails the check and requires inspection of the screenshots and host setup.
 
@@ -30,3 +30,5 @@ The X11 window is checked with xdotool, followed by the AT-SPI frame and the Web
 Failures report the stage, last action, a safe error message and script function names with line numbers. The same information is included in failure-roles.json with a bounded list of accessible role paths. The role report omits control names, values and filesystem paths. failure.png captures the isolated display for visual review.
 
 In run 53128550062, some failure screenshots showed only the application frame and the role reports contained no WebView controls. Other screenshots showed the theme tooltip at System. The earlier logs lacked stack traces, so they cannot establish the exact line for every failure. In run 53130446375, the audio menu was visible but the selected option did not update after the pointer click. The script now navigates the actual menu with the keyboard and checks the selection after reopening. Group failures are recorded separately in the log and role report. Hosted verification remains pending.
+
+For GTK folder choosers, the script verifies the typed location and allows up to three Return presses for path completion and navigation. The resulting input list, output path and decoded files must still match the synthetic locations. WebKitGTK fields are located by editable state or by focusing an adjacent control when the accessible label is unavailable. Hosted verification remains pending for these changes.

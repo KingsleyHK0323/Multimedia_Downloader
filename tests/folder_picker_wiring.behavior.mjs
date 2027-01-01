@@ -103,4 +103,21 @@ for (const key of ["convert_first_steps", "convert_source_hint", "convert_picker
   for (const locale of locales) assert.ok(locale[key], "missing translation " + key);
 }
 
+// OpenAI-Codex_Source_Code: keep instructions aligned with available native controls.
+assert.match(convert, /\{#if IS_TAURI\}[\s\S]*?onclick=\{pickFiles\}[\s\S]*?onclick=\{pickFolder\}[\s\S]*?tr\(nativeDropReady \? "convert_paths_desktop_drop" : "convert_paths_desktop"\)/);
+assert.match(convert, /\{:else if !IS_WEB\}[\s\S]*?tr\("convert_source_hint"\)/);
+assert.match(convert, /<button\s+type="button"[\s\S]*?onclick=\{addTyped\}\s*>\{tr\("convert_add_paths"\)\}<\/button>/);
+assert.doesNotMatch(convert, />\uFF0B<\/button>/);
+for (const locale of locales) {
+  const files = locale.btn_add_files.replace(/^\+\s*/, "").trim();
+  const folder = locale.btn_add_folder.replace(/^\+\s*/, "").trim();
+  for (const key of ["convert_paths_desktop", "convert_paths_desktop_drop"]) {
+    assert.ok(locale[key].includes(files) && locale[key].includes(folder), "native actions missing in " + key);
+    assert.doesNotMatch(locale[key], /not available|沒有原生|没有原生/i);
+    assert.ok(locale[key].includes(locale.convert_add_paths), "manual add action missing in " + key);
+  }
+  assert.ok(locale.convert_add_paths, "missing accessible add action");
+  assert.match(locale.convert_first_steps, /1\..*2\..*3\./);
+}
+
 console.log("Folder-picker wiring checks passed; the native dialog was not simulated or opened.");

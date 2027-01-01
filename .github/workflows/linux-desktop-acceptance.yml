@@ -101,7 +101,7 @@ jobs:
         if: matrix.environment != 'debian'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0 libgles2 libgl1-mesa-dri libegl-mesa0 libglx-mesa0 libatk-bridge2.0-0 x11-utils xdg-desktop-portal xdg-desktop-portal-gtk zenity libglib2.0-bin libayatana-appindicator3-1 librsvg2-2 libxdo3 python3-pyatspi python3-pil at-spi2-core xvfb xauth dbus-x11 openbox xdotool ffmpeg fonts-dejavu-core
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0 libgles2 libgl1-mesa-dri libegl-mesa0 libglx-mesa0 libatk-bridge2.0-0 x11-utils xdg-desktop-portal xdg-desktop-portal-gtk zenity libglib2.0-bin libayatana-appindicator3-1 librsvg2-2 libxdo3 python3-pyatspi python3-pil at-spi2-core xvfb xauth dbus-x11 openbox xdotool ffmpeg fonts-dejavu-core fonts-noto-cjk
       - name: Verify the selected environment
         run: bash .github/scripts/linux-desktop-acceptance.sh verify
       - name: Validate and stage named evidence

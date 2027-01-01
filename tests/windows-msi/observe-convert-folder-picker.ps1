@@ -668,34 +668,32 @@ public static class OpenAICodexIssue160NativeWindow {
     }
     $inputEvidence = Set-Input $panel $expectedInputPath
     $inputPathValue = $inputEvidence.observedValue
-    $typedAddButtons = @(
-        foreach ($candidate in $panel.FindAll(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.PropertyCondition]::new($typeProperty, $button))) {
-            if ($candidate.Current.Name -match '\+\s*Add Files$') { $candidate }
-        }
-    )
-    if ($typedAddButtons.Count -ne 2) {
-        throw "Expected exactly two Convert Add Files buttons, found $($typedAddButtons.Count)."
-    }
-    $typedAdd = $typedAddButtons[1]
+    # OpenAI-Codex_Source_Code_5: distinguish the native picker from the manual action.
+    $nativeAdd = Wait-For {
+        Find-ByCaption $panel $button '^\+\s*Add Files$'
+    } 'the unique native Convert Add Files button' 8
+    $typedAdd = Wait-For {
+        Find-ByCaption $panel $button '^Add entered paths$'
+    } 'the unique Convert Add entered paths button' 8
+    Show-Control $typedAdd
     if (-not $typedAdd.Current.IsEnabled -or $typedAdd.Current.IsOffscreen) {
-        throw 'The second Convert Add Files button is not enabled and visible.'
+        throw 'The Convert Add entered paths button is not enabled and visible.'
     }
     $addInvoke = $null
     if (-not $typedAdd.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $addInvoke)) {
         throw 'The typed-path Add Files button has no InvokePattern.'
     }
     $inputControlName = $inputEvidence.controlName
-    $addFilesButtonName = $typedAdd.Current.Name
+    $enteredPathsButtonName = $typedAdd.Current.Name
+    $nativeFilesButtonName = $nativeAdd.Current.Name
     $addInvoke.Invoke()
     $evidence.typedInput = [ordered]@{
         controlName = $inputControlName
         expectedPath = $expectedInputPath
         observedValue = $inputPathValue
         matched = [string]::Equals($inputPathValue, $expectedInputPath, [StringComparison]::Ordinal)
-        addFilesButtonName = $addFilesButtonName
-        addFilesButtonIndex = 1
+        addEnteredPathsButtonName = $enteredPathsButtonName
+        nativeAddFilesButtonName = $nativeFilesButtonName
         valuePatternAvailable = $inputEvidence.valuePatternAvailable
         valuePatternSetValueSucceeded = $inputEvidence.valuePatternSetValueSucceeded
         valuePatternError = $inputEvidence.valuePatternError
@@ -731,7 +729,7 @@ public static class OpenAICodexIssue160NativeWindow {
     $start = Wait-For {
         $candidate = Find-ByCaption $panel $button 'Start Convert\s*$'
         if ($candidate -and $candidate.Current.IsEnabled) { return $candidate }
-    } 'the enabled Start Convert button after typed-path Add Files' 90
+    } 'the enabled Start Convert button after previewing entered paths' 90
     $evidence.convertStartEnabled = $start.Current.IsEnabled
     Save-Evidence
 

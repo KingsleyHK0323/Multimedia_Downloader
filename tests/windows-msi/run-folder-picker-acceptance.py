@@ -522,7 +522,8 @@ def run_convert(
         or typed_input.get("matched") is not True
         or not isinstance(typed_input.get("expectedPath"), str)
         or not isinstance(typed_input.get("observedValue"), str)
-        or not isinstance(typed_input.get("addFilesButtonName"), str)
+        or typed_input.get("addEnteredPathsButtonName") != "Add entered paths"
+        or not isinstance(typed_input.get("nativeAddFilesButtonName"), str)
         or not isinstance(typed_input.get("valuePatternAvailable"), bool)
         or not isinstance(typed_input.get("valuePatternSetValueSucceeded"), bool)
         or typed_input.get("valuePatternAvailable") is not True
@@ -530,11 +531,10 @@ def run_convert(
         or typed_input.get("keyboardCharacterInput") is not True
         or typed_input.get("expectedPath") != expected_input_path
         or typed_input.get("observedValue") != expected_input_path
-        or typed_input.get("addFilesButtonIndex") != 1
-        or not typed_input["addFilesButtonName"].casefold().endswith("add files")
+        or not re.fullmatch(r"\+\s*Add Files", typed_input["nativeAddFilesButtonName"])
     ):
         raise RuntimeError(
-            "Convert GUI evidence did not confirm the typed fixture path and second Add Files button."
+            "Convert GUI evidence did not confirm the typed path and distinct add buttons."
         )
     # OpenAI-Codex_Source_Code_5: require the reviewed fixture in the plan.
     if observed.get("convertPlanFixtureSelected") is not True:

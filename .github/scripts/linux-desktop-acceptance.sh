@@ -53,7 +53,7 @@ probe() {
   /usr/bin/python3 - "$temp/linux-desktop-evidence/preflight.json" <<'PYTHON'
 import json, shutil, subprocess, sys
 packages = ["libgles2", "libwebkit2gtk-4.1-0", "libgtk-3-0", "python3-pyatspi",
-            "python3-pil", "at-spi2-core", "fonts-dejavu-core", "openbox", "xvfb", "xdotool", "ffmpeg",
+            "python3-pil", "at-spi2-core", "fonts-dejavu-core", "fonts-noto-cjk", "openbox", "xvfb", "xdotool", "ffmpeg",
             "xdg-desktop-portal", "xdg-desktop-portal-gtk", "zenity"]
 available = {}
 for package in packages:
@@ -66,9 +66,49 @@ with open(sys.argv[1], "w", encoding="utf-8") as output:
 PYTHON
 }
 
+check_deb_gles() {
+  /usr/bin/python3 - "$1" <<'PYTHON'
+import re, subprocess, sys
+result = subprocess.run(["dpkg-deb", "-f", sys.argv[1], "Depends"],
+                        check=False, capture_output=True, text=True)
+if result.returncode:
+    print("deb_depends_readable=false")
+    raise SystemExit(1)
+print("deb_depends_readable=true")
+depends = result.stdout
+declared = bool(re.search(r"(?<![A-Za-z0-9+.-])libgles2(?=[:\s(,|]|$)", depends))
+print("deb_depends_declares_libgles2=" + str(declared).lower())
+PYTHON
+}
+
+check_system_gles() {
+  # Load only the distribution library from the system package location.
+  env -u LD_LIBRARY_PATH -u LD_PRELOAD /usr/bin/python3 - <<'PYTHON'
+import ctypes, pathlib, subprocess
+status = subprocess.run(["dpkg-query", "-W", "-f=${Status}", "libgles2:amd64"],
+                        capture_output=True, text=True, check=False)
+installed = status.returncode == 0 and status.stdout == "install ok installed"
+loadable = False
+if installed:
+    try:
+        library = pathlib.Path("/usr/lib/x86_64-linux-gnu/libGLESv2.so.2").resolve(strict=True)
+        if library.parent == pathlib.Path("/usr/lib/x86_64-linux-gnu").resolve():
+            ctypes.CDLL(str(library))
+            loadable = True
+    except (OSError, RuntimeError):
+        pass
+print("system_libgles2_installed=" + str(installed).lower())
+print("system_libglesv2_loadable=" + str(loadable).lower())
+print("app_libglesv2_usage=unverified")
+if not loadable:
+    raise SystemExit(1)
+PYTHON
+}
+
 gui() {
   local app="$1" workdir="$2"
   case "${QA_MODE:?}" in native|manual) ;; *) exit 2 ;; esac
+  check_system_gles
   export NO_AT_BRIDGE=0 GTK_MODULES=gail:atk-bridge
   export GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
   openbox --sm-disable >/dev/null 2>&1 &
@@ -106,11 +146,26 @@ verify() {
   local image="$temp/linux-desktop-build/product.AppImage" deb="$temp/linux-desktop-build/product.deb"
   [[ -f "$image" && ! -L "$image" && -s "$image" && -f "$deb" && ! -L "$deb" && -s "$deb" ]]
   [[ "$(dpkg-deb -f "$deb" Architecture)" == amd64 ]]
+  check_deb_gles "$deb"
   case "${QA_ENV:?}" in
     appimage)
       mkdir "$temp/linux-qa-extract"
       chmod +x "$image"
       (cd "$temp/linux-qa-extract" && "$image" --appimage-extract >/dev/null)
+      /usr/bin/python3 - "$temp/linux-qa-extract/squashfs-root" <<'PYTHON'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1]).resolve(strict=True)
+found = False
+for entry in root.rglob("libGLESv2.so.2"):
+    try:
+        resolved = entry.resolve(strict=True)
+        if resolved.is_relative_to(root) and resolved.is_file():
+            found = True
+            break
+    except (OSError, RuntimeError):
+        continue
+print("appimage_contains_libglesv2=" + str(found).lower())
+PYTHON
       run_gui "$temp/linux-qa-extract/squashfs-root/AppRun"
       ;;
     ubuntu)
@@ -125,11 +180,11 @@ verify() {
 FROM debian:12
 RUN set -eu; printf '{"packages_before_install":{' > /preflight.json; \
     separator=''; \
-    for package in libgles2 libwebkit2gtk-4.1-0 libgtk-3-0 xdg-desktop-portal xdg-desktop-portal-gtk zenity python3-pyatspi python3-pil at-spi2-core fonts-dejavu-core openbox xvfb xdotool ffmpeg; do \
+    for package in libgles2 fonts-noto-cjk libwebkit2gtk-4.1-0 libgtk-3-0 xdg-desktop-portal xdg-desktop-portal-gtk zenity python3-pyatspi python3-pil at-spi2-core fonts-dejavu-core openbox xvfb xdotool ffmpeg; do \
       if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then present=true; else present=false; fi; \
       printf '%s"%s":%s' "$separator" "$package" "$present" >> /preflight.json; separator=,; \
     done; printf '}}\n' >> /preflight.json
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libwebkit2gtk-4.1-0 libgtk-3-0 libgles2 libayatana-appindicator3-1 librsvg2-2 libssl3 libxdo3 libgl1-mesa-dri libegl-mesa0 libglx-mesa0 libatk-bridge2.0-0 x11-utils xdg-desktop-portal xdg-desktop-portal-gtk zenity libglib2.0-bin python3-pyatspi python3-pil at-spi2-core xvfb xauth dbus-x11 openbox xdotool ffmpeg fonts-dejavu-core
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libwebkit2gtk-4.1-0 libgtk-3-0 libgles2 libayatana-appindicator3-1 librsvg2-2 libssl3 libxdo3 libgl1-mesa-dri libegl-mesa0 libglx-mesa0 libatk-bridge2.0-0 x11-utils xdg-desktop-portal xdg-desktop-portal-gtk zenity libglib2.0-bin python3-pyatspi python3-pil at-spi2-core xvfb xauth dbus-x11 openbox xdotool ffmpeg fonts-dejavu-core fonts-noto-cjk
 RUN useradd -m -u 1000 qa
 DOCKERFILE
       mkdir -p "$temp/linux-desktop-evidence"
