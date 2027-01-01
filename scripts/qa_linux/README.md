@@ -20,3 +20,11 @@ Use a fresh Xvfb display, Openbox and a D-Bus session with the AT-SPI accessibil
 Use ASCII paths for the dedicated work directories because xdotool types their names through the active keyboard layout. Keep each directory isolated from user data. The script saves synthetic WAV inputs, converted outputs, screenshots and, on failure, a role count summary. It does not record accessibility names or application output. A missing accessibility control or unsupported popup representation fails the check and requires inspection of the screenshots and host setup.
 
 The host must run the application under the same X11 and D-Bus session as the script. Ubuntu package acceptance and Debian 12 compatibility are separate checks. A successful run on one distribution does not establish the other.
+
+## Startup and failure diagnostics
+
+The X11 window is checked with xdotool, followed by the AT-SPI frame and the WebView theme control. A theme change waits for the accessible label to update before the next click. Mouse movement does not wait for a change in pointer position.
+
+Failures report the stage, last action, a safe error message and script function names with line numbers. The same information is included in failure-roles.json with a bounded list of accessible role paths. The role report omits control names, values and filesystem paths. failure.png captures the isolated display for visual review.
+
+In run 53128550062, some failure screenshots showed only the application frame and the role reports contained no WebView controls. Other screenshots showed the theme tooltip at System. The earlier logs lacked stack traces, so they cannot establish the exact line for every failure. The new diagnostics identify the failing line on the next hosted run.

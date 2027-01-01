@@ -45,6 +45,9 @@ assert.match(observer, /function Set-NativeFolderPickerPath[\s\S]*?Set-NativePic
 assert.match(observer, /function Select-NativeOutputFolder[\s\S]*?Set-NativeFolderPickerPath \$dialogHandle \$Directory[\s\S]*?Invoke-NativePickerCommand \$current 1[\s\S]*?Wait-NativePickerClosed/);
 assert.match(convertObserver, /\[void\]\(Wait-For \{ Find-ByCaption \$panel \$button '\^Choose Folder\$' \} 'the Convert folder button'\)\s*Select-NativeOutputFolder[\s\S]*?Cancel-NativeOutputFolder[\s\S]*?folderPickerCancellationPreservedPath = \$true/);
 assert.match(convertObserver, /function Select-NativeOutputFolder[\s\S]*?Wait-ForSelectedPath 'panel-convert' '\^Output Location\$'/);
+// OpenAI-Codex_Source_Code_5: the conversion plan must be reviewed before starting.
+assert.match(convertObserver, /Set-Stage 'preview-convert-destinations'[\s\S]*?\$previewButton\.GetCurrentPattern\([\s\S]*?\)\.Invoke\(\)[\s\S]*?Set-Stage 'verify-convert-plan-selection'[\s\S]*?ToggleState\]::On[\s\S]*?convertPlanFixtureSelected = \$true[\s\S]*?Set-Stage 'verify-start-convert-enabled'/);
+assert.match(read("tests/windows-msi/run-folder-picker-acceptance.py"), /observed\.get\("convertPlanFixtureSelected"\) is not True/);
 
 const selectionSource = read("frontend/src/lib/folderSelection.ts")
   .replace("export function resolveFolderSelection", "function resolveFolderSelection");

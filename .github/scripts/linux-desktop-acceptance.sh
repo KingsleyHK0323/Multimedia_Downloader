@@ -70,18 +70,28 @@ gui() {
   local app="$1" workdir="$2"
   case "${QA_MODE:?}" in native|manual) ;; *) exit 2 ;; esac
   export NO_AT_BRIDGE=0 GTK_MODULES=gail:atk-bridge
-  timeout 30 gdbus call --session --dest org.freedesktop.portal.Desktop \
-    --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.Get \
-    org.freedesktop.portal.FileChooser version >/dev/null
-  echo "FileChooser portal is available"
+  export GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
   openbox --sm-disable >/dev/null 2>&1 &
   wm=$!
   trap 'kill "$wm" 2>/dev/null || true' EXIT
+  local ready=false
+  for _ in {1..50}; do
+    kill -0 "$wm"
+    if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id'; then ready=true; break; fi
+    sleep 0.1
+  done
+  [[ "$ready" == true ]]
+  timeout 20 /usr/bin/python3 -c 'import pyatspi; assert pyatspi.Registry.getDesktop(0) is not None'
+  timeout 30 gdbus call --session --dest org.freedesktop.portal.Desktop \
+    --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.Get \
+    org.freedesktop.portal.FileChooser version >/dev/null
+  echo "Window manager, AT-SPI and FileChooser portal are available"
   /usr/bin/python3 "$root/scripts/qa_linux/desktop_ui.py" --app "$app" --workdir "$workdir" --mode "$QA_MODE"
 }
 
 run_gui() {
   local app="$1" home workdir
+  [[ "$app" == /* && -f "$app" && -x "$app" ]]
   home="$temp/linux-qa-home"
   workdir="$temp/linux-desktop-evidence/gui"
   mkdir -p "$home" "$workdir"
@@ -119,7 +129,7 @@ RUN set -eu; printf '{"packages_before_install":{' > /preflight.json; \
       if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then present=true; else present=false; fi; \
       printf '%s"%s":%s' "$separator" "$package" "$present" >> /preflight.json; separator=,; \
     done; printf '}}\n' >> /preflight.json
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libwebkit2gtk-4.1-0 libgtk-3-0 libgles2 libayatana-appindicator3-1 librsvg2-2 libssl3 libxdo3 xdg-desktop-portal xdg-desktop-portal-gtk zenity libglib2.0-bin python3-pyatspi python3-pil at-spi2-core xvfb xauth dbus-x11 openbox xdotool ffmpeg fonts-dejavu-core
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libwebkit2gtk-4.1-0 libgtk-3-0 libgles2 libayatana-appindicator3-1 librsvg2-2 libssl3 libxdo3 libgl1-mesa-dri libegl-mesa0 libglx-mesa0 libatk-bridge2.0-0 x11-utils xdg-desktop-portal xdg-desktop-portal-gtk zenity libglib2.0-bin python3-pyatspi python3-pil at-spi2-core xvfb xauth dbus-x11 openbox xdotool ffmpeg fonts-dejavu-core
 RUN useradd -m -u 1000 qa
 DOCKERFILE
       mkdir -p "$temp/linux-desktop-evidence"
@@ -172,7 +182,7 @@ for name in names:
                 raise SystemExit("Invalid PNG evidence")
     else:
         data = json.loads(path.read_text(encoding="utf-8"))
-        allowed = {"packages_before_install", "tools_before_install"} if name != "gui/failure-roles.json" else {"stage", "roles", "role_paths"}
+        allowed = {"packages_before_install", "tools_before_install"} if name != "gui/failure-roles.json" else {"stage", "failure", "roles", "role_paths"}
         if not isinstance(data, dict) or not set(data).issubset(allowed):
             raise SystemExit("Invalid JSON evidence")
     dest = target / name

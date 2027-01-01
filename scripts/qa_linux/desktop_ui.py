@@ -14,29 +14,52 @@ import re
 import signal
 import subprocess
 import time
+import traceback
 import wave
 
 import pyatspi
 from PIL import ImageGrab
 
 
+class AcceptanceError(RuntimeError):
+    """A safe message produced by this acceptance script."""
+
+
 def command(*args):
-    return subprocess.check_output(args, text=True, timeout=15).strip()  # noqa: S603
+    try:
+        return subprocess.check_output(  # noqa: S603
+            args, text=True, timeout=15, stderr=subprocess.DEVNULL
+        ).strip()
+    except subprocess.TimeoutExpired as error:
+        raise AcceptanceError("ffprobe timed out") from error
+    except subprocess.CalledProcessError as error:
+        raise AcceptanceError("ffprobe failed") from error
 
 
 def xdo(*args):
     argv = ["/usr/bin/xdotool", *map(str, args)]
-    subprocess.run(argv, check=True, timeout=15)  # noqa: S603
+    try:
+        subprocess.run(  # noqa: S603
+            argv,
+            check=True,
+            timeout=15,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise AcceptanceError(f"xdotool {args[0]} timed out") from error
+    except subprocess.CalledProcessError as error:
+        raise AcceptanceError(f"xdotool {args[0]} failed") from error
 
 
 def wait_for(fn, description, timeout=30):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         value = fn()
-        if value:
+        if value is not None and value is not False:
             return value
         time.sleep(0.25)
-    raise RuntimeError(f"Timed out waiting for {description}")
+    raise AcceptanceError(f"Timed out waiting for {description}")
 
 
 def walk(root):
@@ -46,7 +69,7 @@ def walk(root):
         obj = pending.pop()
         visited += 1
         if visited > 30000:
-            raise RuntimeError("Accessibility tree exceeds safety limit")
+            raise AcceptanceError("Accessibility tree exceeds safety limit")
         try:
             yield obj
             pending.extend(reversed(list(obj)))
@@ -83,7 +106,7 @@ def find_all(root, roles, name=None, showing=True):
 def bounds(obj):
     rect = obj.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
     if rect.width < 2 or rect.height < 2 or rect.x < 0 or rect.y < 0:
-        raise RuntimeError("Control has no visible screen bounds")
+        raise AcceptanceError("Control has no visible screen bounds")
     return rect.x, rect.y, rect.width, rect.height
 
 
@@ -94,7 +117,7 @@ def click(obj, scroll=True):
         except Exception:  # noqa: S110
             pass
     x, y, w, h = bounds(obj)
-    xdo("mousemove", "--sync", x + w // 2, y + h // 2, "click", "1")
+    xdo("mousemove", x + w // 2, y + h // 2, "click", "1")
 
 
 def accessible_text(obj):
@@ -136,7 +159,7 @@ def screenshot(work, name):
 def check_option_pixels(image, obj):
     x, y, w, h = bounds(obj)
     if x + w > image.width or y + h > image.height or w < 20 or h < 10:
-        raise RuntimeError("Popup option is outside the visible screen")
+        raise AcceptanceError("Popup option is outside the visible screen")
     # Limit the sample to the text area so wide menus do not dilute glyph pixels.
     sample_width = min(w - 6, max(40, len(obj.name) * 12))
     crop = image.crop((x + 3, y + 2, x + 3 + sample_width, y + h - 2)).convert("L")
@@ -152,25 +175,28 @@ def check_option_pixels(image, obj):
         return 255
 
     if percentile(0.99) - percentile(0.01) < 35:
-        raise RuntimeError("Popup option has insufficient visible pixel variation")
+        raise AcceptanceError("Popup option has insufficient visible pixel variation")
 
 
 class Desktop:
     def __init__(self, work):
         self.work = work
+        self.action = "startup"
         self.desktop = pyatspi.Registry.getDesktop(0)
 
     def window(self):
         windows = find_all(self.desktop, {"frame"}, "Multimedia Downloader")
         if len(windows) > 1:
-            raise RuntimeError("More than one application window on the test display")
+            raise AcceptanceError(
+                "More than one application window on the test display"
+            )
         return windows[0] if windows else None
 
     def control(self, roles, name):
         return wait_for(
             lambda: (
                 next(iter(find_all(self.window(), roles, name, showing=False)), None)
-                if self.window()
+                if self.window() is not None
                 else None
             ),
             f"{name} control",
@@ -180,24 +206,45 @@ class Desktop:
         return self.control({"push button", "button"}, name)
 
     def tab(self, name):
+        self.action = "tab"
         click(self.control({"page tab", "tab"}, name))
+        ready_button = {"Video Download": "Start Download", "Convert": "Start Convert"}[
+            name
+        ]
+        self.button(ready_button)
+
+    def theme_toggle(self):
+        window = self.window()
+        if window is None:
+            return None
+        buttons = find_all(window, {"push button", "button"})
+        return next(
+            (
+                b
+                for b in buttons
+                if re.fullmatch(r"Theme:\s*(Light|Dark|System)", (b.name or "").strip())
+            ),
+            None,
+        )
 
     def theme(self, target):
+        self.action = "theme-" + target
         for _ in range(4):
-            window = self.window()
-            buttons = find_all(window, {"push button", "button"})
-            toggle = next(
-                (b for b in buttons if b.name.strip().startswith("Theme:")), None
-            )
-            if not toggle:
-                raise RuntimeError("Theme toggle is unavailable")
-            if toggle.name.strip() == f"Theme: {target}":
+            toggle = wait_for(self.theme_toggle, "WebView theme control", 45)
+            previous = toggle.name.strip()
+            if previous == f"Theme: {target}":
                 return
             click(toggle)
-            time.sleep(0.5)
-        raise RuntimeError(f"Could not select {target} theme")
+            wait_for(
+                lambda: (current := self.theme_toggle()) is not None
+                and current.name.strip() != previous,
+                "theme control to update",
+                10,
+            )
+        raise AcceptanceError(f"Could not select {target} theme")
 
     def popup(self, option, label, choose=False, combo_index=None):
+        self.action = label
         # Open the actual WebKit select and require a showing option in the desktop tree.
         combos = find_all(self.window(), {"combo box"}, showing=False)
         target = next(
@@ -214,7 +261,7 @@ class Desktop:
             # Some WebKit versions expose options only while the select is open.
             target = combos[combo_index]
         if target is None:
-            raise RuntimeError(f"No combo box containing {option}")
+            raise AcceptanceError(f"No combo box containing {option}")
         click(target)
         option_obj = wait_for(
             lambda: next(
@@ -252,7 +299,7 @@ class Desktop:
         else:
             xdo("key", "Escape")
 
-    def diagnostics(self, stage):
+    def diagnostics(self, stage, details):
         # Keep only role counts. Accessible names and values can contain private paths.
         allowed = {
             "frame",
@@ -292,6 +339,7 @@ class Desktop:
             json.dump(
                 {
                     "stage": stage,
+                    "failure": details,
                     "roles": dict(sorted(counts.items())),
                     "role_paths": sorted(paths),
                 },
@@ -301,6 +349,7 @@ class Desktop:
             output.write("\n")
 
     def choose_folder(self, button_name, folder):
+        self.action = "folder-chooser"
         click(self.button(button_name))
         dialog = wait_for(
             lambda: next(
@@ -308,8 +357,8 @@ class Desktop:
             ),
             "native folder chooser",
         )
-        if not dialog:
-            raise RuntimeError("No native folder chooser")
+        if dialog is None:
+            raise AcceptanceError("No native folder chooser")
         xdo("key", "ctrl+l")
         xdo("type", "--clearmodifiers", str(folder))
         xdo("key", "Return")
@@ -348,6 +397,43 @@ def make_wav(path, frequency):
             for i in range(rate)
         )
         out.writeframes(b"".join(n.to_bytes(2, "little", signed=True) for n in samples))
+
+
+def x11_window_ready():
+    try:
+        result = subprocess.run(
+            [
+                "/usr/bin/xdotool",
+                "search",
+                "--onlyvisible",
+                "--name",
+                "^Multimedia Downloader$",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )  # noqa: S603
+    except subprocess.TimeoutExpired as error:
+        raise AcceptanceError("X11 window search timed out") from error
+    if result.returncode not in (0, 1):
+        raise AcceptanceError("X11 window search failed")
+    return result.returncode == 0
+
+
+def failure_details(stage, action, error):
+    if isinstance(error, AcceptanceError):
+        message = str(error)
+    elif isinstance(error, subprocess.TimeoutExpired):
+        message = "A desktop command timed out"
+    else:
+        message = type(error).__name__
+    frames = [
+        f"{frame.name}:{frame.lineno}"
+        for frame in traceback.extract_tb(error.__traceback__)
+        if Path(frame.filename).resolve() == Path(__file__).resolve()
+    ]
+    return {"stage": stage, "action": action, "message": message, "stack": frames}
 
 
 def main():
@@ -395,7 +481,10 @@ def main():
     stage = "window"
     try:
         ui = Desktop(work)
-        wait_for(ui.window, "application window", 60)
+        wait_for(x11_window_ready, "X11 application window", 60)
+        wait_for(ui.window, "AT-SPI application frame", 60)
+        stage = "webview-ready"
+        wait_for(ui.theme_toggle, "WebView theme control", 60)
         for theme in ("Light", "Dark"):
             stage = "theme-" + theme
             ui.theme(theme)
@@ -486,18 +575,30 @@ def main():
                 s.get("codec_type") == "audio" and s.get("codec_name") == "mp3"
                 for s in info.get("streams", [])
             ):
-                raise RuntimeError(f"ffprobe did not identify MP3 audio in {path.name}")
+                raise AcceptanceError(
+                    f"ffprobe did not identify MP3 audio in {path.name}"
+                )
         screenshot(work, "conversion-completed")
         print(
             f"PASS: {args.mode} mode, visible popups and {len(outputs)} ffprobe results"
         )
-    except Exception:
+    except Exception as error:
+        details = failure_details(
+            stage, getattr(locals().get("ui"), "action", "startup"), error
+        )
+        print(
+            "Desktop acceptance failed " + json.dumps(details, ensure_ascii=True),
+            flush=True,
+        )
         try:
             screenshot(work, "failure")
-            ui.diagnostics(stage)
         except Exception:  # noqa: S110
             pass
-        raise
+        try:
+            ui.diagnostics(stage, details)
+        except Exception:  # noqa: S110
+            pass
+        raise SystemExit(1) from None
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGTERM)

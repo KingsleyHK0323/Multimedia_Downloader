@@ -536,6 +536,9 @@ def run_convert(
         raise RuntimeError(
             "Convert GUI evidence did not confirm the typed fixture path and second Add Files button."
         )
+    # OpenAI-Codex_Source_Code_5: require the reviewed fixture in the plan.
+    if observed.get("convertPlanFixtureSelected") is not True:
+        raise RuntimeError("The Convert preview did not select the fixture.")
     if observed.get("convertStartEnabled") is not True:
         raise RuntimeError(
             "The Start Convert button was not enabled after adding the typed path."

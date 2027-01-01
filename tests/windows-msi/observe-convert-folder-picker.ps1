@@ -704,6 +704,29 @@ public static class OpenAICodexIssue160NativeWindow {
     if (-not $evidence.typedInput.matched) { throw 'The Convert input path textarea did not retain the fixture path.' }
     Save-Evidence
 
+    # OpenAI-Codex_Source_Code_5: review the required plan before starting conversion.
+    Set-Stage 'preview-convert-destinations'
+    $previewButton = Wait-For {
+        $candidate = Find-ByCaption $panel $button '^Preview destinations$'
+        if ($candidate -and $candidate.Current.IsEnabled) { return $candidate }
+    } 'the enabled Preview destinations button' 60
+    Show-Control $previewButton
+    $previewButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+
+    Set-Stage 'verify-convert-plan-selection'
+    $includePattern = '^Include ' + [regex]::Escape($expectedInputPath) + ' in the conversion plan$'
+    $include = Wait-For {
+        $candidate = Find-ByCaption $panel ([System.Windows.Automation.ControlType]::CheckBox) $includePattern
+        if ($candidate) { return $candidate }
+    } 'the fixture checkbox in the conversion plan' 60
+    $toggle = $null
+    if (-not $include.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref] $toggle) -or
+        $toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
+        throw 'The fixture is not selected in the conversion plan.'
+    }
+    $evidence.convertPlanFixtureSelected = $true
+    Save-Evidence
+
     Set-Stage 'verify-start-convert-enabled'
     $start = Wait-For {
         $candidate = Find-ByCaption $panel $button 'Start Convert\s*$'
