@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# OpenAI-Codex_GitHub_REPO_Manager: build and verify hosted Linux desktop installers.
+set -euo pipefail
+
+root="${GITHUB_WORKSPACE:?}"
+temp="${RUNNER_TEMP:?}"
+cd "$root"
+
+build() {
+  # Use the release build's sidecar, FFmpeg staging and Tauri entry points.
+  "${BUILD_PYTHON:?}" -m venv "$temp/linux-qa-venv"
+  "$temp/linux-qa-venv/bin/python" -m pip install pyinstaller yt-dlp mutagen brotli certifi requests websockets
+  "$temp/linux-qa-venv/bin/pyinstaller" packaging/engine_sidecar.spec --noconfirm --distpath packaging/dist --workpath packaging/build
+  local url fetched=false binary
+  for url in \
+    https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz \
+    https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz; do
+    if curl -fL --retry 3 --max-time 300 -o "$temp/linux-qa-ffmpeg.tar.xz" "$url" && xz -t "$temp/linux-qa-ffmpeg.tar.xz"; then
+      fetched=true
+      break
+    fi
+  done
+  [[ "$fetched" == true ]]
+  mkdir "$temp/linux-qa-ffmpeg"
+  tar -xf "$temp/linux-qa-ffmpeg.tar.xz" -C "$temp/linux-qa-ffmpeg"
+  binary="$(find "$temp/linux-qa-ffmpeg" -type f -name ffmpeg -print -quit)"
+  [[ -n "$binary" ]]
+  cp "$binary" packaging/dist/engine_sidecar/ffmpeg
+  chmod +x packaging/dist/engine_sidecar/ffmpeg
+  packaging/dist/engine_sidecar/ffmpeg -version >/dev/null
+  npm ci --no-audit --no-fund
+  npm ci --no-audit --no-fund --prefix frontend
+  npm run build -- --bundles appimage,deb
+}
+
+stage() {
+  local version bundle image deb
+  version="$(/usr/bin/python3 -c 'import json; print(json.load(open("package.json", encoding="utf-8"))["version"])')"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  bundle="$root/src-tauri/target/release/bundle"
+  image="$bundle/appimage/Multimedia Downloader_${version}_amd64.AppImage"
+  deb="$bundle/deb/Multimedia Downloader_${version}_amd64.deb"
+  [[ -f "$image" && ! -L "$image" && -s "$image" && -f "$deb" && ! -L "$deb" && -s "$deb" ]]
+  [[ "$(dpkg-deb -f "$deb" Architecture)" == amd64 ]]
+  mkdir "$temp/linux-desktop-build"
+  cp -- "$image" "$temp/linux-desktop-build/product.AppImage"
+  cp -- "$deb" "$temp/linux-desktop-build/product.deb"
+}
+
+probe() {
+  case "${QA_ENV:?}" in appimage|ubuntu|debian) ;; *) exit 2 ;; esac
+  mkdir -p "$temp/linux-desktop-evidence"
+  /usr/bin/python3 - "$temp/linux-desktop-evidence/preflight.json" <<'PYTHON'
+import json, shutil, subprocess, sys
+packages = ["libgles2", "libwebkit2gtk-4.1-0", "libgtk-3-0", "python3-pyatspi",
+            "python3-pil", "at-spi2-core", "fonts-dejavu-core", "openbox", "xvfb", "xdotool", "ffmpeg",
+            "xdg-desktop-portal", "xdg-desktop-portal-gtk", "zenity"]
+available = {}
+for package in packages:
+    result = subprocess.run(["dpkg-query", "-W", "-f=${Status}", package],
+                            capture_output=True, text=True, check=False)
+    available[package] = result.stdout == "install ok installed"
+tools = {name: bool(shutil.which(name)) for name in ["xvfb-run", "dbus-run-session", "openbox", "xdotool", "ffmpeg"]}
+with open(sys.argv[1], "w", encoding="utf-8") as output:
+    json.dump({"packages_before_install": available, "tools_before_install": tools}, output, sort_keys=True)
+PYTHON
+}
+
+gui() {
+  local app="$1" workdir="$2"
+  case "${QA_MODE:?}" in native|manual) ;; *) exit 2 ;; esac
+  export NO_AT_BRIDGE=0 GTK_MODULES=gail:atk-bridge
+  timeout 30 gdbus call --session --dest org.freedesktop.portal.Desktop \
+    --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.Get \
+    org.freedesktop.portal.FileChooser version >/dev/null
+  echo "FileChooser portal is available"
+  openbox --sm-disable >/dev/null 2>&1 &
+  wm=$!
+  trap 'kill "$wm" 2>/dev/null || true' EXIT
+  /usr/bin/python3 "$root/scripts/qa_linux/desktop_ui.py" --app "$app" --workdir "$workdir" --mode "$QA_MODE"
+}
+
+run_gui() {
+  local app="$1" home workdir
+  home="$temp/linux-qa-home"
+  workdir="$temp/linux-desktop-evidence/gui"
+  mkdir -p "$home" "$workdir"
+  mkdir -m 700 "$temp/linux-qa-runtime"
+  [[ -z "$(find "$workdir" -mindepth 1 -print -quit)" ]]
+  HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache" \
+    XDG_CURRENT_DESKTOP=Openbox XDG_SESSION_DESKTOP=openbox XDG_RUNTIME_DIR="$temp/linux-qa-runtime" \
+    xvfb-run -a dbus-run-session -- bash "$root/.github/scripts/linux-desktop-acceptance.sh" gui "$app" "$workdir"
+}
+
+verify() {
+  local image="$temp/linux-desktop-build/product.AppImage" deb="$temp/linux-desktop-build/product.deb"
+  [[ -f "$image" && ! -L "$image" && -s "$image" && -f "$deb" && ! -L "$deb" && -s "$deb" ]]
+  [[ "$(dpkg-deb -f "$deb" Architecture)" == amd64 ]]
+  case "${QA_ENV:?}" in
+    appimage)
+      mkdir "$temp/linux-qa-extract"
+      chmod +x "$image"
+      (cd "$temp/linux-qa-extract" && "$image" --appimage-extract >/dev/null)
+      run_gui "$temp/linux-qa-extract/squashfs-root/AppRun"
+      ;;
+    ubuntu)
+      # This job runs on a disposable Ubuntu VM.
+      sudo apt-get install -y --no-install-recommends "$deb"
+      [[ -x /usr/bin/multimedia-downloader ]]
+      run_gui /usr/bin/multimedia-downloader
+      ;;
+    debian)
+      # Install the PR package offline; run the GUI as a non-root container user.
+      docker build --tag "multimedia-debian-qa:${GITHUB_RUN_ID:?}" - <<'DOCKERFILE'
+FROM debian:12
+RUN set -eu; printf '{"packages_before_install":{' > /preflight.json; \
+    separator=''; \
+    for package in libgles2 libwebkit2gtk-4.1-0 libgtk-3-0 xdg-desktop-portal xdg-desktop-portal-gtk zenity python3-pyatspi python3-pil at-spi2-core fonts-dejavu-core openbox xvfb xdotool ffmpeg; do \
+      if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then present=true; else present=false; fi; \
+      printf '%s"%s":%s' "$separator" "$package" "$present" >> /preflight.json; separator=,; \
+    done; printf '}}\n' >> /preflight.json
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libwebkit2gtk-4.1-0 libgtk-3-0 libgles2 libayatana-appindicator3-1 librsvg2-2 libssl3 libxdo3 xdg-desktop-portal xdg-desktop-portal-gtk zenity libglib2.0-bin python3-pyatspi python3-pil at-spi2-core xvfb xauth dbus-x11 openbox xdotool ffmpeg fonts-dejavu-core
+RUN useradd -m -u 1000 qa
+DOCKERFILE
+      mkdir -p "$temp/linux-desktop-evidence"
+      docker run -i --rm --network none --security-opt no-new-privileges \
+        --mount "type=bind,source=$deb,target=/input/product.deb,readonly" \
+        --mount "type=bind,source=$root/scripts/qa_linux,target=/workspace/scripts/qa_linux,readonly" \
+        --mount "type=bind,source=$root/.github/scripts/linux-desktop-acceptance.sh,target=/qa-helper.sh,readonly" \
+        --env "QA_MODE=$QA_MODE" \
+        --mount "type=bind,source=$temp/linux-desktop-evidence,target=/evidence" \
+        "multimedia-debian-qa:$GITHUB_RUN_ID" sh -seu <<'CONTAINER'
+cp /preflight.json /evidence/debian-preflight.json
+package="$(dpkg-deb -f /input/product.deb Package)"
+dpkg -i /input/product.deb
+test "$(dpkg-query -W -f='${Status}' "$package")" = "install ok installed"
+test -x /usr/bin/multimedia-downloader
+install -d -o qa -g qa -m 700 /tmp/qa-runtime
+install -d -o qa -g qa -m 755 /evidence/gui
+runuser -u qa -- env HOME=/home/qa XDG_CURRENT_DESKTOP=Openbox XDG_SESSION_DESKTOP=openbox \
+  XDG_RUNTIME_DIR=/tmp/qa-runtime GITHUB_WORKSPACE=/workspace RUNNER_TEMP=/tmp \
+  xvfb-run -a dbus-run-session -- bash /qa-helper.sh gui /usr/bin/multimedia-downloader /evidence/gui
+CONTAINER
+      ;;
+    *) exit 2 ;;
+  esac
+}
+
+collect() {
+  /usr/bin/python3 - "$temp/linux-desktop-evidence" "$temp/linux-desktop-upload" <<'PYTHON'
+import json, pathlib, shutil, sys
+source = pathlib.Path(sys.argv[1])
+target = pathlib.Path(sys.argv[2])
+names = ["preflight.json","debian-preflight.json","gui/failure-roles.json","gui/failure.png","gui/conversion-completed.png","gui/Dark-selected-format.png","gui/Light-language.png","gui/Light-download-format.png","gui/Light-convert-format.png","gui/Light-select-audio.png","gui/Light-select-video.png","gui/Light-codec.png","gui/Light-codec-default.png","gui/Light-quality.png","gui/Light-quality-default.png","gui/Dark-language.png","gui/Dark-download-format.png","gui/Dark-convert-format.png","gui/Dark-select-audio.png","gui/Dark-select-video.png","gui/Dark-codec.png","gui/Dark-codec-default.png","gui/Dark-quality.png","gui/Dark-quality-default.png"]
+if source.is_symlink() or (source / "gui").is_symlink() or not (source / "preflight.json").is_file():
+    raise SystemExit("Invalid evidence directory")
+target.mkdir()
+for name in names:
+    path = source / name
+    if path.is_symlink():
+        raise SystemExit("Unexpected evidence link")
+    if not path.exists():
+        continue
+    if not path.is_file() or not path.resolve().is_relative_to(source.resolve()):
+        raise SystemExit("Invalid evidence path")
+    limit = 12 * 1024 * 1024 if path.suffix == ".png" else 128 * 1024
+    if path.stat().st_size > limit:
+        raise SystemExit("Evidence exceeds size limit")
+    if path.suffix == ".png":
+        with path.open("rb") as stream:
+            if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                raise SystemExit("Invalid PNG evidence")
+    else:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        allowed = {"packages_before_install", "tools_before_install"} if name != "gui/failure-roles.json" else {"stage", "roles", "role_paths"}
+        if not isinstance(data, dict) or not set(data).issubset(allowed):
+            raise SystemExit("Invalid JSON evidence")
+    dest = target / name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(path, dest)
+PYTHON
+}
+
+case "${1:-}" in
+  build) [[ $# == 1 ]]; build ;;
+  stage) [[ $# == 1 ]]; stage ;;
+  probe) [[ $# == 1 ]]; probe ;;
+  collect) [[ $# == 1 ]]; collect ;;
+  verify) [[ $# == 1 ]]; verify ;;
+  gui) [[ $# == 3 && "$2" == /* && "$3" == /* && -x "$2" && -d "$3" ]]; gui "$2" "$3" ;;
+  *) exit 2 ;;
+esac

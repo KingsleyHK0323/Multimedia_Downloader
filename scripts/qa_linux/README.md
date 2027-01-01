@@ -1,0 +1,22 @@
+# Linux desktop acceptance
+
+OpenAI-Codex_Source_Code_4
+
+Run this script on the isolated GitHub hosted Linux desktop only. The caller supplies an absolute executable path and an existing empty, dedicated work directory. The application starts with a separate home and XDG configuration inside that directory.
+
+## Interface
+
+    /usr/bin/python3 scripts/qa_linux/desktop_ui.py --app /absolute/path/to/app --workdir /absolute/path/to/empty-dir --mode native
+    /usr/bin/python3 scripts/qa_linux/desktop_ui.py --app /absolute/path/to/app --workdir /absolute/path/to/another-empty-dir --mode manual
+
+Run both modes independently. Native mode selects the input and output folders through the desktop chooser, adds a second synthetic source by typing its path, converts both sources and checks each output with ffprobe. Manual mode types the input and output paths and converts the synthetic source without opening a chooser. A cancelled chooser cannot pass the selected path checks.
+
+Both modes exercise the real application with light and dark themes. The script opens the language, download format, conversion format, codec and quality menus. It checks visible popup pixels and selects conversion options through the desktop. Screenshots allow visual review. The pixel variation threshold is a heuristic, and does not certify text contrast.
+
+## Host requirements
+
+Use a fresh Xvfb display, Openbox and a D-Bus session with the AT-SPI accessibility bus active. Provide the GTK desktop portal and its file chooser backend when the packaged app uses the portal. Set the display size large enough for the application window and popup menus. Use the system Python 3.10 or newer with python3-pyatspi and python3-pil, including Pillow X11 capture support. The script calls /usr/bin/xdotool and /usr/bin/ffprobe. Install the application and its native runtime dependencies in the hosted environment according to the package under test.
+
+Use ASCII paths for the dedicated work directories because xdotool types their names through the active keyboard layout. Keep each directory isolated from user data. The script saves synthetic WAV inputs, converted outputs, screenshots and, on failure, a role count summary. It does not record accessibility names or application output. A missing accessibility control or unsupported popup representation fails the check and requires inspection of the screenshots and host setup.
+
+The host must run the application under the same X11 and D-Bus session as the script. Ubuntu package acceptance and Debian 12 compatibility are separate checks. A successful run on one distribution does not establish the other.

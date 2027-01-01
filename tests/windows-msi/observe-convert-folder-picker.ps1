@@ -653,14 +653,8 @@ public static class OpenAICodexIssue160NativeWindow {
     $panel = Wait-For { Find-ByProperty $window $idProperty 'panel-convert' } 'the Convert panel'
 
     Set-Stage 'select-and-cancel-convert-output-folder'
-    $save = Wait-For {
-        Find-ByCaption $panel $edit '^Output Location$'
-    } 'the read-only Convert output location'
-    $valuePattern = $null
-    if (-not $save.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref] $valuePattern) -or
-        -not $valuePattern.Current.IsReadOnly) {
-        throw 'The Convert output location is not the expected read-only folder-picker control.'
-    }
+    # OpenAI-Codex_Source_Code_5: require the native button even when the path is editable.
+    [void](Wait-For { Find-ByCaption $panel $button '^Choose Folder$' } 'the Convert folder button')
     Select-NativeOutputFolder $panel ([IO.Path]::GetFullPath($OutputDirectory))
     $evidence.selectedOutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
     Save-Evidence

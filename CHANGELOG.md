@@ -12,6 +12,9 @@
 
 ### Unreleased
 
+- Improve first-conversion guidance, manual output selection, theme readability,
+  Linux startup instructions and environment diagnostics. (OpenAI-Codex_Source_Code_5)
+
 ### [4.3.31] — 2026-12-31 (Public Beta)
 
 > Public Beta. Includes fixes delivered in earlier releases. (OpenAI-Codex_Source_Code)

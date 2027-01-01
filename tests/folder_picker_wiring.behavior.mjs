@@ -9,6 +9,7 @@ const api = read("frontend/src/api.ts");
 const download = read("frontend/src/tabs/DownloadTab.svelte");
 const convert = read("frontend/src/tabs/ConvertTab.svelte");
 const observer = read("tests/windows-msi/observe-download.ps1");
+const convertObserver = read("tests/windows-msi/observe-convert-folder-picker.ps1");
 
 assert.match(rust, /async fn select_output_folder[\s\S]*?blocking_pick_folder\(\)[\s\S]*?transpose\(\)/);
 assert.match(rust, /async fn select_convert_folder[\s\S]*?blocking_pick_folder\(\)[\s\S]*?transpose\(\)/);
@@ -19,7 +20,7 @@ assert.match(api, /invoke<string \| null>\("select_output_folder"\)/);
 assert.match(api, /invoke<string \| null>\("select_convert_folder"\)/);
 assert.match(api, /invoke<\{ files\?: unknown \}>\("scan_convert_folder", \{ folder \}\)/);
 for (const [name, source, label] of [["download", download, "sec_save"], ["convert", convert, "cv_output"]]) {
-  assert.match(source, /#if IS_TAURI[\s\S]*?readonly aria-label=\{tr\("\w+"\)\}/, `${name} has a read-only native path display`);
+  assert.match(source, /<textarea(?=[^>]*bind:value=\{savePath\})(?=[^>]*aria-label=\{tr\("\w+"\)\})/, `${name} has an editable native path field`);
   assert.match(source, /onclick=\{chooseSaveFolder\} disabled=\{pickingSaveFolder \|\| (?:pickingFiles \|\| )?\$busy\}/, `${name} blocks reentry and busy operations`);
   assert.match(source, /placeholder=\{tr\(IS_WEB \? "web_output_placeholder" : "local_output_placeholder"\)\}/, `${name} preserves non-desktop path behavior`);
   assert.ok(source.includes(`aria-label={tr("${label}")}`), `${name} keeps an accessible output label`);
@@ -36,11 +37,14 @@ assert.match(convert, /if \(uploading \|\| pickingSaveFolder\) return;/);
 assert.match(convert, /if \(selection\.changed\) \{\s*savePath = selection\.path;\s*invalidatePreview\(\);/);
 assert.match(convert, /async function pickFolder\(\)[\s\S]*?await selectConvertFolder\(\)[\s\S]*?await scanConvertFolder\(folder\)/);
 assert.match(convert, /onclick=\{pickFolder\}/);
-assert.match(observer, /if \(\$saveIsReadOnly\) \{\s*Select-NativeOutputFolder/);
-assert.match(observer, /else \{\s*if \(\$VerifyFolderPickerCancellation\) \{\s*throw 'The folder-picker acceptance build must expose a read-only native output control\.'\s*\}\s*# Keep the pinned v4\.3\.25 MSI regression path for its editable Save Location field\.\s*Set-Input \$save \(\[IO\.Path\]::GetFullPath\(\$OutputDirectory\)\)/);
+// OpenAI-Codex_Source_Code_5: an editable field must not bypass native acceptance.
+assert.match(observer, /\$chooseFolder = Find-ByCaption \$panel \$button '\^Choose Folder\$'\s*if \(\$null -ne \$chooseFolder\) \{\s*Select-NativeOutputFolder/);
+assert.match(observer, /else \{\s*if \(\$VerifyFolderPickerCancellation\) \{\s*throw 'The folder-picker acceptance build must expose the native Choose Folder button\.'\s*\}\s*# Keep the pinned v4\.3\.25 MSI regression path for its editable Save Location field\.\s*\$saveValue = \$null\s*if \(-not \$save\.TryGetCurrentPattern[\s\S]*?\$saveValue\.Current\.IsReadOnly\) \{\s*throw 'The legacy Save Location field is not editable\.'\s*\}\s*Set-Input \$save \(\[IO\.Path\]::GetFullPath\(\$OutputDirectory\)\)/);
 assert.match(observer, /function Set-NativePickerTextEntry[\s\S]*?SendWait\('\^a'\)[\s\S]*?foreach \(\$character in \$ExpectedPath\.ToCharArray\(\)\)[\s\S]*?GetControlText\(\$EditHandle\)[\s\S]*?\$PathEntry\.matched = \$true/);
 assert.match(observer, /function Set-NativeFolderPickerPath[\s\S]*?Set-NativePickerTextEntry \$dialogHandle \$editHandle \$edit \$expectedFullPath \$pathEntry[\s\S]*?if \(-not \$pathEntry\.matched\) \{ throw/);
 assert.match(observer, /function Select-NativeOutputFolder[\s\S]*?Set-NativeFolderPickerPath \$dialogHandle \$Directory[\s\S]*?Invoke-NativePickerCommand \$current 1[\s\S]*?Wait-NativePickerClosed/);
+assert.match(convertObserver, /\[void\]\(Wait-For \{ Find-ByCaption \$panel \$button '\^Choose Folder\$' \} 'the Convert folder button'\)\s*Select-NativeOutputFolder[\s\S]*?Cancel-NativeOutputFolder[\s\S]*?folderPickerCancellationPreservedPath = \$true/);
+assert.match(convertObserver, /function Select-NativeOutputFolder[\s\S]*?Wait-ForSelectedPath 'panel-convert' '\^Output Location\$'/);
 
 const selectionSource = read("frontend/src/lib/folderSelection.ts")
   .replace("export function resolveFolderSelection", "function resolveFolderSelection");
@@ -56,5 +60,44 @@ for (const key of ["local_output_hint", "local_output_pick_hint", "local_output_
 }
 assert.equal(new Set(locales.map((locale) => Object.keys(locale).sort().join("\n"))).size, 1,
   "all locale keys remain in parity");
+
+// OpenAI-Codex_Source_Code: exercise cancellation, errors and selection with synthetic paths.
+const operation = read("frontend/src/lib/operation.ts")
+  .match(/export function isAbsoluteNativePath[\s\S]*?\n}/)?.[0];
+assert.ok(operation, "native path validation is present");
+const isAbsoluteNativePath = new Function(stripTypeScriptTypes(
+  operation.replace("export function", "function"), { mode: "strip" },
+) + "\nreturn isAbsoluteNativePath;")();
+for (const [name, source] of [["download", download], ["convert", convert]]) {
+  const handler = source.match(/async function chooseSaveFolder\(\) \{[\s\S]*?\n  }/)?.[0];
+  assert.ok(handler, name + " has a folder handler");
+  const create = new Function("deps", "const { selectOutputFolder, isAbsoluteNativePath, resolveFolderSelection, toast, tr } = deps;" +
+    "const IS_TAURI = true; let savePath = 'C:/previous', pickingSaveFolder = false, pickingFiles = false, $busy = false, invalidations = 0;" +
+    "function invalidatePreview() { invalidations++; } " + handler +
+    "; return { chooseSaveFolder, state: () => ({ savePath, pickingSaveFolder, invalidations }) };");
+  for (const [selection, expected, invalidated, errors] of [
+    [null, "C:/previous", 0, 0],
+    ["relative", "C:/previous", 0, 1],
+    ["C:/next", "C:/next", name === "convert" ? 1 : 0, 0],
+    [new Error("synthetic"), "C:/previous", 0, 1],
+  ]) {
+    const messages = [];
+    const ui = create({
+      selectOutputFolder: async () => { if (selection instanceof Error) throw selection; return selection; },
+      isAbsoluteNativePath, resolveFolderSelection,
+      toast: (...args) => messages.push(args), tr: (key) => key,
+    });
+    await ui.chooseSaveFolder();
+    assert.deepEqual(ui.state(), { savePath: expected, pickingSaveFolder: false, invalidations: invalidated });
+    assert.equal(messages.length, errors);
+  }
+}
+assert.match(convert, /bind:value=\{savePath\} oninput=\{invalidatePreview\}/);
+assert.match(convert, /onclick=\{pickFiles\}/);
+assert.match(convert, /convert_picker_fallback/);
+for (const key of ["convert_first_steps", "convert_source_hint", "convert_picker_fallback",
+  "convert_next_add", "convert_next_output", "convert_next_preview", "convert_next_start"]) {
+  for (const locale of locales) assert.ok(locale[key], "missing translation " + key);
+}
 
 console.log("Folder-picker wiring checks passed; the native dialog was not simulated or opened.");

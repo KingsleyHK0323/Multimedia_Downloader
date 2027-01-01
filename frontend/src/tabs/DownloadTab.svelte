@@ -7,7 +7,7 @@
   import { api, selectOutputFolder, IS_TAURI, IS_WEB, IS_MOCK, type Formats, type PlaylistPreview, type PlaylistPreviewEntry } from "../api";
   import { t, progress, busy, activeOperation, eventReady, downloadItems, downloadMode } from "../store";
   import { toast } from "../lib/toast";
-  import { operationOutcome, redactLog, isAbsoluteNativePath } from "../lib/operation";
+  import { operationOutcome, redactLog, isAbsoluteNativePath, isSingleOutputPath } from "../lib/operation";
   import { safeAiErrorText } from "../lib/operation"; // OpenAI-Codex_app_ui
   import { isValidDownloadResult } from "../lib/downloadResult";
   import { resolveFolderSelection } from "../lib/folderSelection";
@@ -135,7 +135,7 @@
   const coverEmbeddingSupported = $derived(canEmbedCover(mode, audioFmt));
   const previewNeedsRefresh = $derived(previewRequiresRefresh ||
     (!!loadedPlaylistPreviewKey && loadedPlaylistPreviewKey !== playlistPreviewInputKey));
-  const validSavePath = $derived(!IS_TAURI || isAbsoluteNativePath(savePath.trim()));
+  const validSavePath = $derived(!IS_TAURI || isSingleOutputPath(savePath));
   const validCookieFile = $derived(!IS_TAURI || cookieFile === "" || isAbsoluteNativePath(cookieFile));
 
   $effect(() => {
@@ -761,7 +761,7 @@
         {#if IS_TAURI}
           <div class="flex flex-col gap-2">
             <textarea id={`download-save-location-${mode}`} class={inputCls + " min-w-0 flex-1 resize-y whitespace-pre-wrap break-all font-mono text-[13px]"}
-                      rows="2" readonly aria-label={tr("sec_save")} value={savePath}
+                      rows="2" aria-label={tr("sec_save")} bind:value={savePath} aria-invalid={savePath.length > 0 && !validSavePath} disabled={$busy || pickingSaveFolder}
                       placeholder={tr("local_output_unselected")} aria-describedby={`download-save-hint-${mode}`}></textarea>
             <button type="button" class="min-h-11 self-start rounded-lg border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700"
                     onclick={chooseSaveFolder} disabled={pickingSaveFolder || $busy}>{tr("btn_choose_folder")}</button>
@@ -769,6 +769,7 @@
         {:else}
           <input id={`download-save-location-${mode}`} class={inputCls} bind:value={savePath} placeholder={tr(IS_WEB ? "web_output_placeholder" : "local_output_placeholder")} aria-describedby={`download-save-hint-${mode}`} />
         {/if}
+        {#if IS_TAURI && savePath.length > 0 && !validSavePath}<p role="alert" class="text-xs text-red-600 dark:text-red-400">{tr("desktop_output_path_invalid")}</p>{/if}
         <span id={`download-save-hint-${mode}`} class="mt-1 block break-words text-xs text-zinc-600 dark:text-zinc-400">{tr(IS_WEB ? "web_output_hint" : IS_TAURI ? "local_output_pick_hint" : "local_output_hint")}</span>
       </div>
     </div>

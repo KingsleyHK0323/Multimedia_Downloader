@@ -5,7 +5,7 @@
   import { api, selectOutputFolder, selectConvertFolder, scanConvertFolder, IS_TAURI, IS_WEB, type Formats, type ConvertJob, type ConversionPreview, type ConversionQuality, type ConversionResolution, type VideoCodec, type VideoEncoder } from "../api";
   import { t, busy, activeOperation, eventReady } from "../store";
   import { toast } from "../lib/toast";
-  import { operationOutcome, redactLog, isAbsoluteNativePath, PreviewGeneration } from "../lib/operation";
+  import { operationOutcome, redactLog, isAbsoluteNativePath, isSingleOutputPath, PreviewGeneration } from "../lib/operation";
   import { safeAiErrorText } from "../lib/operation"; // OpenAI-Codex_app_ui
   import { isValidConversionResult } from "../lib/convertResult";
   import { resolveFolderSelection } from "../lib/folderSelection";
@@ -63,7 +63,7 @@
   const encoderFormatSupported = $derived(videoCodecSupported && (videoEncoder === "software" ||
     (videoCodec === "h264" || videoCodec === "auto") &&
     (formats?.hardware_video_formats ?? []).includes(dstFmt.toLowerCase())));
-  const validSavePath = $derived(!IS_TAURI || isAbsoluteNativePath(savePath.trim()));
+  const validSavePath = $derived(!IS_TAURI || isSingleOutputPath(savePath));
   const previewKey = $derived(JSON.stringify({
     files: entries.map((entry) => entry.path), dst_fmt: dstFmt,
     save_path: savePath.trim(), conflict_policy: conflictPolicy,
@@ -236,8 +236,8 @@
       }
       invalidatePreview();
       for (const path of paths) entries.push({ path });
-    } catch (error) {
-      toast(safeAiErrorText(() => redactLog(String(error))), "err");
+    } catch {
+      toast(tr("convert_picker_fallback"), "err");
     } finally {
       pickingFiles = false;
     }
@@ -268,7 +268,7 @@
       }
       toast(tr("folder_scan_added", { n: added.length }), "ok");
     } catch {
-      toast(tr("folder_scan_failed"), "err");
+      toast(tr("convert_picker_fallback"), "err");
     } finally {
       pickingFiles = false;
     }
@@ -464,6 +464,8 @@
   {/if}
 
   <Card title={tr("cv_file_list")}>
+    <!-- OpenAI-Codex_Source_Code: show the first conversion steps beside the source controls. -->
+    <p class="mb-3 text-xs text-zinc-600 dark:text-zinc-300">{tr("convert_first_steps")}</p>
     {#if IS_TAURI}
       <div class="mb-2 flex flex-wrap gap-2">
         <button type="button" class="rounded-lg border px-3 py-2 text-sm"
@@ -488,6 +490,8 @@
         aria-label={tr("btn_add_files")}
       >＋</button>
     </div>
+
+    {#if IS_TAURI}<p class="mt-2 text-xs text-zinc-600 dark:text-zinc-300">{tr("convert_source_hint")}</p>{/if}
 
     {#if entries.length > 0}
       <p class="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
@@ -620,7 +624,7 @@
         {#if IS_TAURI}
           <div class="flex flex-col gap-2">
             <textarea id="convert-save-location" class={inputCls + " min-w-0 flex-1 resize-y whitespace-pre-wrap break-all font-mono text-[13px]"}
-                      rows="2" readonly aria-label={tr("cv_output")} value={savePath}
+                      rows="2" aria-label={tr("cv_output")} bind:value={savePath} aria-invalid={savePath.length > 0 && !validSavePath} oninput={invalidatePreview} disabled={$busy || pickingSaveFolder}
                       placeholder={tr("local_output_unselected")} aria-describedby="convert-save-hint"></textarea>
             <button type="button" class="min-h-11 self-start rounded-lg border border-zinc-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-zinc-700"
                     onclick={chooseSaveFolder} disabled={pickingSaveFolder || pickingFiles || $busy}>{tr("btn_choose_folder")}</button>
@@ -628,6 +632,7 @@
         {:else}
           <input id="convert-save-location" class={inputCls} bind:value={savePath} oninput={invalidatePreview} placeholder={tr(IS_WEB ? "web_output_placeholder" : "local_output_placeholder")} aria-describedby="convert-save-hint" />
         {/if}
+        {#if IS_TAURI && savePath.length > 0 && !validSavePath}<p role="alert" class="text-xs text-red-600 dark:text-red-400">{tr("desktop_output_path_invalid")}</p>{/if}
         <span id="convert-save-hint" class="mt-1 block break-words text-xs text-zinc-600 dark:text-zinc-400">{tr(IS_WEB ? "web_output_hint" : IS_TAURI ? "local_output_pick_hint" : "local_output_hint")}</span>
       </div>
     </div>
@@ -635,6 +640,10 @@
     <p class="mt-2 text-xs text-zinc-600 dark:text-zinc-400">{tr("cv_preset_hint")}</p>
   </Card>
 
+  <!-- OpenAI-Codex_Source_Code: guide the next action beside the preview controls. -->
+  <p class="text-xs text-zinc-600 dark:text-zinc-300" aria-live="polite">
+    {tr(entries.length === 0 ? "convert_next_add" : !validSavePath ? "convert_next_output" : !planReady ? "convert_next_preview" : "convert_next_start")}
+  </p>
   <div class="flex gap-2.5">
     <button
       class="flex min-h-11 items-center justify-center rounded-xl border border-zinc-300 px-4 text-sm

@@ -1,10 +1,14 @@
 <script lang="ts">
   import { BookOpen, X, Download, RefreshCw, Cookie, ScrollText, Sparkles, Palette, HelpCircle } from "lucide-svelte";
-  import { t } from "../store";
+  import { t, lang } from "../store";
+  import EnvironmentDiagnostics from "./EnvironmentDiagnostics.svelte";
+  import { environmentText } from "../lib/environmentDiagnostics";
 
   let { onclose }: { onclose: () => void } = $props();
 
   const tr = $derived($t);
+  // OpenAI-Codex_Source_Code_3: keep diagnostic text independent of shared locale files.
+  const diagnosticTitle = $derived(environmentText($lang).title);
 
   type SectionIcon = typeof Download;
   const sections: { id: string; icon: SectionIcon; titleKey: string; bodyKey: string }[] = [
@@ -73,6 +77,8 @@
         {tr(s.titleKey)}
       </button>
     {/each}
+    <button class="shrink-0 rounded-full border border-zinc-300 px-3 py-1.5 text-[11px] dark:border-zinc-700"
+      onclick={() => jumpTo("environment")}>{diagnosticTitle}</button>
   </div>
 
   <div class="pb-safe flex-1 space-y-5 overflow-y-auto p-4">
@@ -89,5 +95,9 @@
         </p>
       </section>
     {/each}
+    <section bind:this={sectionEls.environment} class="scroll-mt-2 space-y-1.5">
+      <h3 class="text-sm font-semibold">{diagnosticTitle}</h3>
+      <EnvironmentDiagnostics />
+    </section>
   </div>
 </div>

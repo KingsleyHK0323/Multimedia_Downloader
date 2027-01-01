@@ -93,6 +93,11 @@ export function isAbsoluteNativePath(value: unknown): value is string {
     (/^[A-Za-z]:[\\/]/.test(value) || /^\\\\[^\\]/.test(value) || value.startsWith("/"));
 }
 
+// OpenAI-Codex_Source_Code: validate the raw output field before trimming whitespace.
+export function isSingleOutputPath(value: unknown): value is string {
+  return typeof value === "string" && !/[\r\n\0]/.test(value) && isAbsoluteNativePath(value.trim());
+}
+
 // OpenAI-Codex_app_ui: protect synchronous error formatting and redaction.
 export function safeAiErrorText(makeText: () => unknown): string {
   try {

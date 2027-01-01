@@ -629,11 +629,9 @@ public static class OpenAICodexIssue160NativeWindow {
 
     Set-Stage 'enter-fixture-and-wait-for-engine'
     Set-Input $url $MediaUrl.AbsoluteUri
-    $saveValue = $null
-    $saveIsReadOnly = -not $save.TryGetCurrentPattern(
-        [System.Windows.Automation.ValuePattern]::Pattern, [ref] $saveValue)
-    if (-not $saveIsReadOnly) { $saveIsReadOnly = $saveValue.Current.IsReadOnly }
-    if ($saveIsReadOnly) {
+    # OpenAI-Codex_Source_Code_5: the path field may also be editable in picker builds.
+    $chooseFolder = Find-ByCaption $panel $button '^Choose Folder$'
+    if ($null -ne $chooseFolder) {
         Select-NativeOutputFolder $panel ([IO.Path]::GetFullPath($OutputDirectory))
         $evidence.controls.savePathSelection = 'native-folder-picker'
         if ($VerifyFolderPickerCancellation) {
@@ -642,9 +640,14 @@ public static class OpenAICodexIssue160NativeWindow {
         }
     } else {
         if ($VerifyFolderPickerCancellation) {
-            throw 'The folder-picker acceptance build must expose a read-only native output control.'
+            throw 'The folder-picker acceptance build must expose the native Choose Folder button.'
         }
         # Keep the pinned v4.3.25 MSI regression path for its editable Save Location field.
+        $saveValue = $null
+        if (-not $save.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref] $saveValue) -or
+            $saveValue.Current.IsReadOnly) {
+            throw 'The legacy Save Location field is not editable.'
+        }
         Set-Input $save ([IO.Path]::GetFullPath($OutputDirectory))
         $evidence.controls.savePathSelection = 'legacy-editable-field'
     }

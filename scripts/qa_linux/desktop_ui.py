@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""Exercise the packaged Linux desktop UI on an isolated X11 display.
+
+OpenAI-Codex_Source_Code_4
+"""
+
+import argparse
+from collections import Counter
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import time
+import wave
+
+import pyatspi
+from PIL import ImageGrab
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True, timeout=15).strip()  # noqa: S603
+
+
+def xdo(*args):
+    argv = ["/usr/bin/xdotool", *map(str, args)]
+    subprocess.run(argv, check=True, timeout=15)  # noqa: S603
+
+
+def wait_for(fn, description, timeout=30):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        value = fn()
+        if value:
+            return value
+        time.sleep(0.25)
+    raise RuntimeError(f"Timed out waiting for {description}")
+
+
+def walk(root):
+    pending = [root]
+    visited = 0
+    while pending:
+        obj = pending.pop()
+        visited += 1
+        if visited > 30000:
+            raise RuntimeError("Accessibility tree exceeds safety limit")
+        try:
+            yield obj
+            pending.extend(reversed(list(obj)))
+        except (RuntimeError, AttributeError):
+            continue
+
+
+def visible(obj, showing=True):
+    try:
+        state = obj.getState()
+        return state.contains(pyatspi.STATE_VISIBLE) and (
+            not showing or state.contains(pyatspi.STATE_SHOWING)
+        )
+    except Exception:
+        return False
+
+
+def normalized(name):
+    return " ".join(re.sub(r"^[^A-Za-z0-9]+", "", name or "").split())
+
+
+def find_all(root, roles, name=None, showing=True):
+    found = []
+    for obj in walk(root):
+        try:
+            if obj.getRoleName() in roles and visible(obj, showing):
+                if name is None or normalized(obj.name) == normalized(name):
+                    found.append(obj)
+        except Exception:  # noqa: S112
+            continue
+    return found
+
+
+def bounds(obj):
+    rect = obj.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+    if rect.width < 2 or rect.height < 2 or rect.x < 0 or rect.y < 0:
+        raise RuntimeError("Control has no visible screen bounds")
+    return rect.x, rect.y, rect.width, rect.height
+
+
+def click(obj, scroll=True):
+    if scroll:
+        try:
+            obj.queryComponent().scrollTo(pyatspi.SCROLL_ANYWHERE)
+        except Exception:  # noqa: S110
+            pass
+    x, y, w, h = bounds(obj)
+    xdo("mousemove", "--sync", x + w // 2, y + h // 2, "click", "1")
+
+
+def accessible_text(obj):
+    try:
+        return obj.queryText().getText(0, -1) or ""
+    except Exception:
+        return obj.name or ""
+
+
+def listed_path(root, path):
+    return any(
+        text_present(item, path)
+        for item in find_all(root, {"list item"}, showing=False)
+    )
+
+
+def text_present(root, text):
+    return any(
+        text in accessible_text(obj)
+        for obj in walk(root)
+        if visible(obj, showing=False)
+    )
+
+
+def conversion_completed(root):
+    return any(
+        re.search(r"\bCompleted\b", accessible_text(obj), re.IGNORECASE)
+        for obj in walk(root)
+        if visible(obj, showing=False)
+    )
+
+
+def screenshot(work, name):
+    image = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+    image.save(work / f"{name}.png")
+    return image
+
+
+def check_option_pixels(image, obj):
+    x, y, w, h = bounds(obj)
+    if x + w > image.width or y + h > image.height or w < 20 or h < 10:
+        raise RuntimeError("Popup option is outside the visible screen")
+    # Limit the sample to the text area so wide menus do not dilute glyph pixels.
+    sample_width = min(w - 6, max(40, len(obj.name) * 12))
+    crop = image.crop((x + 3, y + 2, x + 3 + sample_width, y + h - 2)).convert("L")
+    histogram = crop.histogram()
+    total = sum(histogram)
+
+    def percentile(fraction):
+        count = 0
+        for level, n in enumerate(histogram):
+            count += n
+            if count >= total * fraction:
+                return level
+        return 255
+
+    if percentile(0.99) - percentile(0.01) < 35:
+        raise RuntimeError("Popup option has insufficient visible pixel variation")
+
+
+class Desktop:
+    def __init__(self, work):
+        self.work = work
+        self.desktop = pyatspi.Registry.getDesktop(0)
+
+    def window(self):
+        windows = find_all(self.desktop, {"frame"}, "Multimedia Downloader")
+        if len(windows) > 1:
+            raise RuntimeError("More than one application window on the test display")
+        return windows[0] if windows else None
+
+    def control(self, roles, name):
+        return wait_for(
+            lambda: (
+                next(iter(find_all(self.window(), roles, name, showing=False)), None)
+                if self.window()
+                else None
+            ),
+            f"{name} control",
+        )
+
+    def button(self, name):
+        return self.control({"push button", "button"}, name)
+
+    def tab(self, name):
+        click(self.control({"page tab", "tab"}, name))
+
+    def theme(self, target):
+        for _ in range(4):
+            window = self.window()
+            buttons = find_all(window, {"push button", "button"})
+            toggle = next(
+                (b for b in buttons if b.name.strip().startswith("Theme:")), None
+            )
+            if not toggle:
+                raise RuntimeError("Theme toggle is unavailable")
+            if toggle.name.strip() == f"Theme: {target}":
+                return
+            click(toggle)
+            time.sleep(0.5)
+        raise RuntimeError(f"Could not select {target} theme")
+
+    def popup(self, option, label, choose=False, combo_index=None):
+        # Open the actual WebKit select and require a showing option in the desktop tree.
+        combos = find_all(self.window(), {"combo box"}, showing=False)
+        target = next(
+            (
+                c
+                for c in combos
+                if any(
+                    getattr(child, "name", "").strip() == option for child in walk(c)
+                )
+            ),
+            None,
+        )
+        if target is None and combo_index is not None and combo_index < len(combos):
+            # Some WebKit versions expose options only while the select is open.
+            target = combos[combo_index]
+        if target is None:
+            raise RuntimeError(f"No combo box containing {option}")
+        click(target)
+        option_obj = wait_for(
+            lambda: next(
+                iter(
+                    find_all(
+                        self.desktop,
+                        {"menu item", "list item", "check menu item", "table cell"},
+                        option,
+                    )
+                ),
+                None,
+            ),
+            f"visible popup option {option}",
+            8,
+        )
+        image = screenshot(self.work, label)
+        check_option_pixels(image, option_obj)
+        if choose:
+            click(option_obj, scroll=False)
+
+            def selected():
+                try:
+                    selection = target.querySelection()
+                    if selection.nSelectedChildren:
+                        return selection.getSelectedChild(0).name.strip() == option
+                except Exception:  # noqa: S110
+                    pass
+                return any(
+                    (getattr(child, "name", "") or "").strip() == option
+                    and child.getState().contains(pyatspi.STATE_SELECTED)
+                    for child in walk(target)
+                )
+
+            wait_for(selected, f"selected option {option}", 8)
+        else:
+            xdo("key", "Escape")
+
+    def diagnostics(self, stage):
+        # Keep only role counts. Accessible names and values can contain private paths.
+        allowed = {
+            "frame",
+            "dialog",
+            "file chooser",
+            "combo box",
+            "menu",
+            "menu item",
+            "list box",
+            "list item",
+            "push button",
+            "text",
+            "page tab",
+            "web view",
+        }
+        counts = Counter()
+        paths = set()
+        for obj in walk(self.desktop):
+            try:
+                role = obj.getRoleName()
+                if role in allowed and visible(obj):
+                    counts[role] += 1
+                    chain = []
+                    current = obj
+                    for _ in range(12):
+                        if current is None:
+                            break
+                        parent_role = current.getRoleName()
+                        if parent_role in allowed:
+                            chain.append(parent_role)
+                        current = current.parent
+                    if len(paths) < 64:
+                        paths.add("/".join(reversed(chain)))
+            except Exception:  # noqa: S112
+                continue
+        with (self.work / "failure-roles.json").open("x", encoding="utf-8") as output:
+            json.dump(
+                {
+                    "stage": stage,
+                    "roles": dict(sorted(counts.items())),
+                    "role_paths": sorted(paths),
+                },
+                output,
+                indent=2,
+            )
+            output.write("\n")
+
+    def choose_folder(self, button_name, folder):
+        click(self.button(button_name))
+        dialog = wait_for(
+            lambda: next(
+                iter(find_all(self.desktop, {"dialog", "file chooser"})), None
+            ),
+            "native folder chooser",
+        )
+        if not dialog:
+            raise RuntimeError("No native folder chooser")
+        xdo("key", "ctrl+l")
+        xdo("type", "--clearmodifiers", str(folder))
+        xdo("key", "Return")
+        time.sleep(1)
+        if not find_all(self.desktop, {"dialog", "file chooser"}):
+            return
+
+        def confirm():
+            dialogs = find_all(self.desktop, {"dialog", "file chooser"})
+            for dlg in dialogs:
+                for name in (
+                    "Select",
+                    "Choose",
+                    "Open",
+                    "Select Folder",
+                    "Choose Folder",
+                ):
+                    buttons = find_all(dlg, {"push button", "button"}, name)
+                    if buttons:
+                        return buttons[0]
+            return None
+
+        click(wait_for(confirm, "folder chooser confirmation", 10))
+        wait_for(
+            lambda: not find_all(self.desktop, {"dialog", "file chooser"}),
+            "folder chooser to close",
+        )
+
+
+def make_wav(path, frequency):
+    rate = 22050
+    with wave.open(str(path), "wb") as out:
+        out.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        samples = (
+            int(8000 * math.sin(2 * math.pi * frequency * i / rate))
+            for i in range(rate)
+        )
+        out.writeframes(b"".join(n.to_bytes(2, "little", signed=True) for n in samples))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--app", required=True, type=Path)
+    parser.add_argument("--workdir", required=True, type=Path)
+    parser.add_argument("--mode", choices=("native", "manual"), default="native")
+    args = parser.parse_args()
+    work = args.workdir.resolve()
+    app = args.app.resolve()
+    if (
+        not args.app.is_absolute()
+        or not args.workdir.is_absolute()
+        or not app.is_file()
+        or not work.is_dir()
+        or any(work.iterdir())
+    ):
+        raise SystemExit(
+            "Provide an existing application and an empty dedicated work directory"
+        )
+    if not os.environ.get("DISPLAY") or not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        raise SystemExit("An isolated X11 display and D-Bus session are required")
+    for name in ("source", "manual", "output", "home", "config", "cache", "data"):
+        (work / name).mkdir()
+    first = work / "source" / "tone.wav"
+    second = work / "manual" / "manual.wav"
+    make_wav(first, 440)
+    make_wav(second, 660)
+    env = os.environ.copy()
+    env.update(
+        HOME=str(work / "home"),
+        XDG_CONFIG_HOME=str(work / "config"),
+        XDG_CACHE_HOME=str(work / "cache"),
+        XDG_DATA_HOME=str(work / "data"),
+        NO_AT_BRIDGE="0",
+        GTK_MODULES="gail:atk-bridge",
+    )
+    process = subprocess.Popen(  # noqa: S603
+        [str(app)],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    stage = "window"
+    try:
+        ui = Desktop(work)
+        wait_for(ui.window, "application window", 60)
+        for theme in ("Light", "Dark"):
+            stage = "theme-" + theme
+            ui.theme(theme)
+            ui.tab("Video Download")
+            ui.popup("English", f"{theme}-language", combo_index=0)
+            ui.popup("mp4", f"{theme}-download-format", combo_index=1)
+            ui.tab("Convert")
+            ui.popup("mp3", f"{theme}-convert-format", combo_index=1)
+            ui.popup("mp3", f"{theme}-select-audio", choose=True, combo_index=1)
+            ui.popup("mp4", f"{theme}-select-video", choose=True, combo_index=1)
+            ui.popup("H.264 / AVC", f"{theme}-codec", choose=True, combo_index=2)
+            ui.popup(
+                "Container default",
+                f"{theme}-codec-default",
+                choose=True,
+                combo_index=2,
+            )
+            ui.popup(
+                "High (approx. target bitrate)",
+                f"{theme}-quality",
+                choose=True,
+                combo_index=5,
+            )
+            ui.popup(
+                "FFmpeg default", f"{theme}-quality-default", choose=True, combo_index=5
+            )
+        stage = "input"
+        if args.mode == "native":
+            ui.choose_folder("＋  Add Folder", work / "source")
+            wait_for(lambda: listed_path(ui.window(), str(first)), "folder scan result")
+        field = ui.control({"text", "entry"}, "Input file paths")
+        click(field)
+        xdo("key", "ctrl+a")
+        xdo("type", "--clearmodifiers", str(second))
+        xdo("key", "Tab", "space")
+        wait_for(lambda: listed_path(ui.window(), str(second)), "manually added input")
+        stage = "output"
+        if args.mode == "native":
+            ui.choose_folder("Choose Folder", work / "output")
+        else:
+            field = ui.control({"text", "entry"}, "Output Location")
+            click(field)
+            xdo("key", "ctrl+a")
+            xdo("type", "--clearmodifiers", str(work / "output"))
+        wait_for(
+            lambda: text_present(ui.window(), str(work / "output")),
+            "selected output path",
+        )
+        ui.popup("mp3", "Dark-selected-format", choose=True, combo_index=1)
+        stage = "conversion"
+        preview_button = ui.button("Preview destinations")
+        wait_for(
+            lambda: preview_button.getState().contains(pyatspi.STATE_SENSITIVE),
+            "preview readiness",
+        )
+        click(preview_button)
+        start = ui.button("Start Convert")
+        wait_for(
+            lambda: start.getState().contains(pyatspi.STATE_SENSITIVE),
+            "conversion readiness",
+        )
+        click(start)
+        outputs = [work / "output" / "manual.mp3"]
+        if args.mode == "native":
+            outputs.append(work / "output" / "tone.mp3")
+        wait_for(
+            lambda: all(p.is_file() and p.stat().st_size > 0 for p in outputs),
+            "converted files",
+            90,
+        )
+        wait_for(
+            lambda: conversion_completed(ui.window()), "completed conversion status", 90
+        )
+        for path in outputs:
+            info = json.loads(
+                command(
+                    "/usr/bin/ffprobe",
+                    "-v",
+                    "error",
+                    "-show_streams",
+                    "-show_format",
+                    "-of",
+                    "json",
+                    str(path),
+                )
+            )
+            if not any(
+                s.get("codec_type") == "audio" and s.get("codec_name") == "mp3"
+                for s in info.get("streams", [])
+            ):
+                raise RuntimeError(f"ffprobe did not identify MP3 audio in {path.name}")
+        screenshot(work, "conversion-completed")
+        print(
+            f"PASS: {args.mode} mode, visible popups and {len(outputs)} ffprobe results"
+        )
+    except Exception:
+        try:
+            screenshot(work, "failure")
+            ui.diagnostics(stage)
+        except Exception:  # noqa: S110
+            pass
+        raise
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        # Do not print arbitrary accessibility, filesystem or application messages.
+        print(
+            f"Desktop acceptance failed ({type(error).__name__}); inspect the dedicated artifacts."
+        )
+        raise SystemExit(1) from None
