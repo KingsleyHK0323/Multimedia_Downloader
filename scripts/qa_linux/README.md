@@ -11,7 +11,9 @@ Run this script on the isolated GitHub hosted Linux desktop only. The caller sup
 
 Run both modes independently. Native mode selects the input and output folders through the desktop chooser, adds a second synthetic source by typing its path, converts both sources and checks each output with ffprobe. Manual mode types the input and output paths and converts the synthetic source without opening a chooser. A cancelled chooser cannot pass the selected path checks.
 
-Both modes exercise the real application with light and dark themes. The script opens the language, download format, conversion format, codec and quality menus. It checks visible popup pixels and selects conversion options through the desktop. Screenshots allow visual review. The pixel variation threshold is a heuristic, and does not certify text contrast.
+Both modes exercise the real application with light and dark themes. The script opens the language, download format, conversion format, codec and quality menus. It checks visible popup pixels, selects conversion options using the keyboard and verifies the selected option after reopening the menu. Screenshots allow visual review. The pixel variation threshold is a heuristic, and does not certify text contrast.
+
+Menu checks and conversion checks run independently after startup. A failure in either group fails the overall acceptance, while the other group is still attempted. Conversion still requires the expected output files, a completed UI status and ffprobe identification of each MP3.
 
 ## Host requirements
 
@@ -27,4 +29,4 @@ The X11 window is checked with xdotool, followed by the AT-SPI frame and the Web
 
 Failures report the stage, last action, a safe error message and script function names with line numbers. The same information is included in failure-roles.json with a bounded list of accessible role paths. The role report omits control names, values and filesystem paths. failure.png captures the isolated display for visual review.
 
-In run 53128550062, some failure screenshots showed only the application frame and the role reports contained no WebView controls. Other screenshots showed the theme tooltip at System. The earlier logs lacked stack traces, so they cannot establish the exact line for every failure. The new diagnostics identify the failing line on the next hosted run.
+In run 53128550062, some failure screenshots showed only the application frame and the role reports contained no WebView controls. Other screenshots showed the theme tooltip at System. The earlier logs lacked stack traces, so they cannot establish the exact line for every failure. In run 53130446375, the audio menu was visible but the selected option did not update after the pointer click. The script now navigates the actual menu with the keyboard and checks the selection after reopening. Group failures are recorded separately in the log and role report. Hosted verification remains pending.

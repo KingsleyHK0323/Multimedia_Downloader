@@ -243,60 +243,102 @@ class Desktop:
             )
         raise AcceptanceError(f"Could not select {target} theme")
 
-    def popup(self, option, label, choose=False, combo_index=None):
+    def popup(self, option, label, choose=False, combo_index=None, visual=True):
         self.action = label
-        # Open the actual WebKit select and require a showing option in the desktop tree.
         combos = find_all(self.window(), {"combo box"}, showing=False)
         target = next(
             (
                 c
                 for c in combos
                 if any(
-                    getattr(child, "name", "").strip() == option for child in walk(c)
+                    (getattr(child, "name", "") or "").strip() == option
+                    for child in walk(c)
                 )
             ),
             None,
         )
         if target is None and combo_index is not None and combo_index < len(combos):
-            # Some WebKit versions expose options only while the select is open.
             target = combos[combo_index]
         if target is None:
             raise AcceptanceError(f"No combo box containing {option}")
+        target_index = combos.index(target)
+        item_roles = {
+            "menu item",
+            "list item",
+            "check menu item",
+            "radio menu item",
+            "table cell",
+        }
+
+        def visible_option():
+            return next(iter(find_all(self.desktop, item_roles, option)), None)
+
+        def refreshed_combo():
+            current = find_all(self.window(), {"combo box"}, showing=False)
+            return current[target_index] if target_index < len(current) else None
+
         click(target)
-        option_obj = wait_for(
-            lambda: next(
-                iter(
-                    find_all(
-                        self.desktop,
-                        {"menu item", "list item", "check menu item", "table cell"},
-                        option,
-                    )
-                ),
-                None,
-            ),
-            f"visible popup option {option}",
-            8,
-        )
-        image = screenshot(self.work, label)
-        check_option_pixels(image, option_obj)
-        if choose:
-            click(option_obj, scroll=False)
+        try:
+            option_obj = wait_for(visible_option, f"visible popup option {option}", 8)
+            if visual:
+                image = screenshot(self.work, label)
+                check_option_pixels(image, option_obj)
+            if not choose:
+                return
+
+            # WebKitGTK can expose popup item bounds outside the parent window.
+            # Navigate the real menu by keyboard instead of clicking those bounds.
+            parent = option_obj.parent
+            if parent is None:
+                raise AcceptanceError("Popup option has no menu")
+            siblings = []
+            for child in parent:
+                if child.getRoleName() in item_roles:
+                    state = child.getState()
+                    if state.contains(pyatspi.STATE_SENSITIVE) or state.contains(
+                        pyatspi.STATE_ENABLED
+                    ):
+                        siblings.append(child)
+            matches = [
+                i
+                for i, child in enumerate(siblings)
+                if (child.name or "").strip() == option
+            ]
+            if len(matches) != 1:
+                raise AcceptanceError(f"Cannot identify keyboard position for {option}")
+            xdo("key", "Home")
+            if matches[0]:
+                xdo("key", "--repeat", matches[0], "--delay", 40, "Down")
+            xdo("key", "Return")
+        finally:
+            xdo("key", "Escape")
+
+        target = wait_for(refreshed_combo, "updated combo box", 8)
+        click(target)
+        try:
 
             def selected():
-                try:
-                    selection = target.querySelection()
-                    if selection.nSelectedChildren:
-                        return selection.getSelectedChild(0).name.strip() == option
-                except Exception:  # noqa: S110
-                    pass
-                return any(
-                    (getattr(child, "name", "") or "").strip() == option
-                    and child.getState().contains(pyatspi.STATE_SELECTED)
-                    for child in walk(target)
-                )
+                item = visible_option()
+                if item is None:
+                    return False
+                state = item.getState()
+                if state.contains(pyatspi.STATE_SELECTED) or state.contains(
+                    pyatspi.STATE_CHECKED
+                ):
+                    return True
+                for control in (target, item.parent):
+                    try:
+                        selection = control.querySelection()
+                        for i in range(selection.nSelectedChildren):
+                            child = selection.getSelectedChild(i)
+                            if (child.name or "").strip() == option:
+                                return True
+                    except Exception:  # noqa: S112
+                        continue
+                return False
 
             wait_for(selected, f"selected option {option}", 8)
-        else:
+        finally:
             xdo("key", "Escape")
 
     def diagnostics(self, stage, details):
@@ -436,6 +478,109 @@ def failure_details(stage, action, error):
     return {"stage": stage, "action": action, "message": message, "stack": frames}
 
 
+def check_menus(ui):
+    for theme in ("Light", "Dark"):
+        ui.action = "theme-" + theme
+        ui.theme(theme)
+        ui.tab("Video Download")
+        ui.popup("English", f"{theme}-language", combo_index=0)
+        ui.popup("mp4", f"{theme}-download-format", combo_index=1)
+        ui.tab("Convert")
+        ui.popup("mp3", f"{theme}-convert-format", combo_index=1)
+        ui.popup("mp3", f"{theme}-select-audio", choose=True, combo_index=1)
+        ui.popup("mp4", f"{theme}-select-video", choose=True, combo_index=1)
+        ui.popup("H.264 / AVC", f"{theme}-codec", choose=True, combo_index=2)
+        ui.popup(
+            "Container default",
+            f"{theme}-codec-default",
+            choose=True,
+            combo_index=2,
+        )
+        ui.popup(
+            "High (approx. target bitrate)",
+            f"{theme}-quality",
+            choose=True,
+            combo_index=5,
+        )
+        ui.popup(
+            "FFmpeg default", f"{theme}-quality-default", choose=True, combo_index=5
+        )
+
+
+def check_conversion(ui, work, mode):
+    first = work / "source" / "tone.wav"
+    second = work / "manual" / "manual.wav"
+    ui.theme("Dark")
+    ui.tab("Convert")
+    ui.action = "input"
+    if mode == "native":
+        ui.choose_folder("＋  Add Folder", work / "source")
+        wait_for(lambda: listed_path(ui.window(), str(first)), "folder scan result")
+    field = ui.control({"text", "entry"}, "Input file paths")
+    click(field)
+    xdo("key", "ctrl+a")
+    xdo("type", "--clearmodifiers", str(second))
+    xdo("key", "Tab", "space")
+    wait_for(lambda: listed_path(ui.window(), str(second)), "manually added input")
+    ui.action = "output"
+    if mode == "native":
+        ui.choose_folder("Choose Folder", work / "output")
+    else:
+        field = ui.control({"text", "entry"}, "Output Location")
+        click(field)
+        xdo("key", "ctrl+a")
+        xdo("type", "--clearmodifiers", str(work / "output"))
+    wait_for(
+        lambda: text_present(ui.window(), str(work / "output")),
+        "selected output path",
+    )
+    ui.popup("mp3", "Dark-selected-format", choose=True, combo_index=1, visual=False)
+    ui.action = "conversion"
+    preview_button = ui.button("Preview destinations")
+    wait_for(
+        lambda: preview_button.getState().contains(pyatspi.STATE_SENSITIVE),
+        "preview readiness",
+    )
+    click(preview_button)
+    start = ui.button("Start Convert")
+    wait_for(
+        lambda: start.getState().contains(pyatspi.STATE_SENSITIVE),
+        "conversion readiness",
+    )
+    click(start)
+    outputs = [work / "output" / "manual.mp3"]
+    if mode == "native":
+        outputs.append(work / "output" / "tone.mp3")
+    wait_for(
+        lambda: all(p.is_file() and p.stat().st_size > 0 for p in outputs),
+        "converted files",
+        90,
+    )
+    wait_for(
+        lambda: conversion_completed(ui.window()), "completed conversion status", 90
+    )
+    for path in outputs:
+        info = json.loads(
+            command(
+                "/usr/bin/ffprobe",
+                "-v",
+                "error",
+                "-show_streams",
+                "-show_format",
+                "-of",
+                "json",
+                str(path),
+            )
+        )
+        if not any(
+            s.get("codec_type") == "audio" and s.get("codec_name") == "mp3"
+            for s in info.get("streams", [])
+        ):
+            raise AcceptanceError(f"ffprobe did not identify MP3 audio in {path.name}")
+    screenshot(work, "conversion-completed")
+    print(f"PASS: {mode} mode, visible popups and {len(outputs)} ffprobe results")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", required=True, type=Path)
@@ -485,103 +630,37 @@ def main():
         wait_for(ui.window, "AT-SPI application frame", 60)
         stage = "webview-ready"
         wait_for(ui.theme_toggle, "WebView theme control", 60)
-        for theme in ("Light", "Dark"):
-            stage = "theme-" + theme
-            ui.theme(theme)
-            ui.tab("Video Download")
-            ui.popup("English", f"{theme}-language", combo_index=0)
-            ui.popup("mp4", f"{theme}-download-format", combo_index=1)
-            ui.tab("Convert")
-            ui.popup("mp3", f"{theme}-convert-format", combo_index=1)
-            ui.popup("mp3", f"{theme}-select-audio", choose=True, combo_index=1)
-            ui.popup("mp4", f"{theme}-select-video", choose=True, combo_index=1)
-            ui.popup("H.264 / AVC", f"{theme}-codec", choose=True, combo_index=2)
-            ui.popup(
-                "Container default",
-                f"{theme}-codec-default",
-                choose=True,
-                combo_index=2,
-            )
-            ui.popup(
-                "High (approx. target bitrate)",
-                f"{theme}-quality",
-                choose=True,
-                combo_index=5,
-            )
-            ui.popup(
-                "FFmpeg default", f"{theme}-quality-default", choose=True, combo_index=5
-            )
-        stage = "input"
-        if args.mode == "native":
-            ui.choose_folder("＋  Add Folder", work / "source")
-            wait_for(lambda: listed_path(ui.window(), str(first)), "folder scan result")
-        field = ui.control({"text", "entry"}, "Input file paths")
-        click(field)
-        xdo("key", "ctrl+a")
-        xdo("type", "--clearmodifiers", str(second))
-        xdo("key", "Tab", "space")
-        wait_for(lambda: listed_path(ui.window(), str(second)), "manually added input")
-        stage = "output"
-        if args.mode == "native":
-            ui.choose_folder("Choose Folder", work / "output")
-        else:
-            field = ui.control({"text", "entry"}, "Output Location")
-            click(field)
-            xdo("key", "ctrl+a")
-            xdo("type", "--clearmodifiers", str(work / "output"))
-        wait_for(
-            lambda: text_present(ui.window(), str(work / "output")),
-            "selected output path",
-        )
-        ui.popup("mp3", "Dark-selected-format", choose=True, combo_index=1)
-        stage = "conversion"
-        preview_button = ui.button("Preview destinations")
-        wait_for(
-            lambda: preview_button.getState().contains(pyatspi.STATE_SENSITIVE),
-            "preview readiness",
-        )
-        click(preview_button)
-        start = ui.button("Start Convert")
-        wait_for(
-            lambda: start.getState().contains(pyatspi.STATE_SENSITIVE),
-            "conversion readiness",
-        )
-        click(start)
-        outputs = [work / "output" / "manual.mp3"]
-        if args.mode == "native":
-            outputs.append(work / "output" / "tone.mp3")
-        wait_for(
-            lambda: all(p.is_file() and p.stat().st_size > 0 for p in outputs),
-            "converted files",
-            90,
-        )
-        wait_for(
-            lambda: conversion_completed(ui.window()), "completed conversion status", 90
-        )
-        for path in outputs:
-            info = json.loads(
-                command(
-                    "/usr/bin/ffprobe",
-                    "-v",
-                    "error",
-                    "-show_streams",
-                    "-show_format",
-                    "-of",
-                    "json",
-                    str(path),
+        stage = "checks"
+        failures = []
+        for group, check in (
+            ("menus", lambda: check_menus(ui)),
+            ("conversion", lambda: check_conversion(ui, work, args.mode)),
+        ):
+            try:
+                check()
+            except Exception as error:
+                details = failure_details(group, ui.action, error)
+                failures.append(details)
+                print(
+                    "Desktop check failed " + json.dumps(details, ensure_ascii=True),
+                    flush=True,
                 )
-            )
-            if not any(
-                s.get("codec_type") == "audio" and s.get("codec_name") == "mp3"
-                for s in info.get("streams", [])
-            ):
-                raise AcceptanceError(
-                    f"ffprobe did not identify MP3 audio in {path.name}"
-                )
-        screenshot(work, "conversion-completed")
-        print(
-            f"PASS: {args.mode} mode, visible popups and {len(outputs)} ffprobe results"
-        )
+                try:
+                    screenshot(
+                        work, "failure" if len(failures) == 1 else "failure-conversion"
+                    )
+                except Exception:  # noqa: S110
+                    pass
+                try:
+                    xdo("key", "Escape")
+                except Exception:  # noqa: S110
+                    pass
+        if failures:
+            try:
+                ui.diagnostics("checks", {"failures": failures})
+            except Exception:  # noqa: S110
+                pass
+            raise SystemExit(1)
     except Exception as error:
         details = failure_details(
             stage, getattr(locals().get("ui"), "action", "startup"), error
