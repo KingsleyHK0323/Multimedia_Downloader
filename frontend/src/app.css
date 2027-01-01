@@ -15,6 +15,27 @@ body {
   @apply bg-zinc-100 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
 }
 
+/* OpenAI-Codex_Source_Code_2: keep native select menus readable in WebKit. */
+:root { color-scheme: light; }
+:root.dark { color-scheme: dark; }
+
+@layer base {
+  :root select, :root select option { color: var(--color-zinc-900); }
+  :root select option { background-color: white; }
+  :root.dark select, :root.dark select option { color: var(--color-zinc-100); }
+  :root.dark select option { background-color: var(--color-zinc-900); }
+
+  /* Let the system palette govern native controls in forced colors mode. */
+  @media (forced-colors: active) {
+    :root select, :root select option,
+    :root.dark select, :root.dark select option {
+      color: CanvasText;
+      forced-color-adjust: auto;
+    }
+    :root select option, :root.dark select option { background-color: Canvas; }
+  }
+}
+
 /* iOS safe-area helpers (viewport-fit=cover in index.html) */
 .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
 .pt-safe { padding-top: env(safe-area-inset-top); }

@@ -93,16 +93,76 @@ function Show-Control($Element) {
     }
 }
 function Set-Input($Element, [string] $Text) {
-    Show-Control $Element
-    $Element.SetFocus()
-    [void](Wait-For { $Element.Current.HasKeyboardFocus } 'focus on the fixture input' 8)
-    [Windows.Forms.Clipboard]::SetText($Text)
-    [Windows.Forms.SendKeys]::SendWait('^a')
-    [Windows.Forms.SendKeys]::SendWait('^v')
-    [void](Wait-For {
-        $value = $Element.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-        $value.Current.Value.TrimEnd([char]13, [char]10) -ceq $Text
-    } ("the fixture value in " + $Element.Current.Name) 8)
+    # OpenAI-Codex_Source_Code_5: enter only the two known app fields without using the clipboard.
+    $name = $Element.Current.Name
+    if ($name -match '^URLs\b') { $pattern = '^URLs\b' }
+    elseif ($name -match '^Save Location\b') { $pattern = '^Save Location\b' }
+    else { throw 'Unexpected fixture input control.' }
+    $app.Refresh()
+    $handle = $app.MainWindowHandle
+    $deadline = $clock.Elapsed.TotalSeconds + 16
+    $attempts = 0
+    $nextAttempt = 0
+    do {
+        if ($app.HasExited) { throw 'The installed application exited while entering the fixture.' }
+        $app.Refresh()
+        if ($handle -eq [IntPtr]::Zero -or $app.MainWindowHandle -ne $handle -or
+            [OpenAICodexIssue160NativeWindow]::GetWindowProcessId($handle) -ne [uint32]$app.Id) {
+            throw 'The installed application window changed while entering the fixture.'
+        }
+        try {
+            $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+            if ($root.Current.ProcessId -ne $app.Id -or $root.Current.Name -cne 'Multimedia Downloader') {
+                throw 'The installed application window identity changed.'
+            }
+            $fieldPanel = Find-ByProperty $root $idProperty 'panel-video'
+            if ($null -eq $fieldPanel) { $fieldPanel = $root }
+            $field = Find-ByCaption $fieldPanel $edit $pattern
+            if ($field -and $field.Current.IsEnabled) {
+                $value = $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                if ($value.Current.Value.TrimEnd([char]13, [char]10) -ceq $Text) { return }
+                if ([OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -ne $handle) {
+                    [void][OpenAICodexIssue160NativeWindow]::SetForegroundWindow($handle)
+                } else {
+                    Show-Control $field
+                    if (-not $field.Current.HasKeyboardFocus) { $field.SetFocus() }
+                    if ($field.Current.HasKeyboardFocus -and $attempts -lt 3 -and
+                        $clock.Elapsed.TotalSeconds -lt $deadline -and $app.MainWindowHandle -eq $handle -and
+                        $clock.Elapsed.TotalSeconds -ge $nextAttempt -and
+                        [OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -eq $handle) {
+                        $attempts++
+                        [Windows.Forms.SendKeys]::SendWait('^a')
+                        foreach ($character in $Text.ToCharArray()) {
+                            if ($clock.Elapsed.TotalSeconds -ge $deadline -or
+                                [OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -ne $handle -or
+                                -not $field.Current.HasKeyboardFocus) { break }
+                            $key = switch ([string]$character) {
+                                '+' { '{+}'; break }
+                                '^' { '{^}'; break }
+                                '%' { '{%}'; break }
+                                '~' { '{~}'; break }
+                                '(' { '{(}'; break }
+                                ')' { '{)}'; break }
+                                '{' { '{{}'; break }
+                                '}' { '{}}'; break }
+                                '[' { '{[}'; break }
+                                ']' { '{]}'; break }
+                                default { [string]$character }
+                            }
+                            [Windows.Forms.SendKeys]::SendWait($key)
+                        }
+                        $nextAttempt = $clock.Elapsed.TotalSeconds + 1
+                    }
+                }
+            }
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            # The WebView may replace the field while it is being focused.
+        } catch [System.InvalidOperationException] {
+            # Retry transient focus failures within the same deadline.
+        }
+        Start-Sleep -Milliseconds 250
+    } while ($clock.Elapsed.TotalSeconds -lt $deadline)
+    throw 'Timed out waiting for the exact fixture value in the verified app field.'
 }
 # OpenAI-Codex_Source_Code: accept only the app's visible native #32770 dialog and its internal controls.
 function Get-NativePickerDialog([int] $ExpectedHandle = 0) {
@@ -629,11 +689,9 @@ public static class OpenAICodexIssue160NativeWindow {
 
     Set-Stage 'enter-fixture-and-wait-for-engine'
     Set-Input $url $MediaUrl.AbsoluteUri
-    $saveValue = $null
-    $saveIsReadOnly = -not $save.TryGetCurrentPattern(
-        [System.Windows.Automation.ValuePattern]::Pattern, [ref] $saveValue)
-    if (-not $saveIsReadOnly) { $saveIsReadOnly = $saveValue.Current.IsReadOnly }
-    if ($saveIsReadOnly) {
+    # OpenAI-Codex_Source_Code_5: the path field may also be editable in picker builds.
+    $chooseFolder = Find-ByCaption $panel $button '^Choose Folder$'
+    if ($null -ne $chooseFolder) {
         Select-NativeOutputFolder $panel ([IO.Path]::GetFullPath($OutputDirectory))
         $evidence.controls.savePathSelection = 'native-folder-picker'
         if ($VerifyFolderPickerCancellation) {
@@ -642,9 +700,14 @@ public static class OpenAICodexIssue160NativeWindow {
         }
     } else {
         if ($VerifyFolderPickerCancellation) {
-            throw 'The folder-picker acceptance build must expose a read-only native output control.'
+            throw 'The folder-picker acceptance build must expose the native Choose Folder button.'
         }
         # Keep the pinned v4.3.25 MSI regression path for its editable Save Location field.
+        $saveValue = $null
+        if (-not $save.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref] $saveValue) -or
+            $saveValue.Current.IsReadOnly) {
+            throw 'The legacy Save Location field is not editable.'
+        }
         Set-Input $save ([IO.Path]::GetFullPath($OutputDirectory))
         $evidence.controls.savePathSelection = 'legacy-editable-field'
     }

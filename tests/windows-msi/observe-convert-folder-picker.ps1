@@ -642,25 +642,92 @@ public static class OpenAICodexIssue160NativeWindow {
         }
     } 'the installed application main window' 60
 
+    # OpenAI-Codex_Source_Code_5: select only the tab in this running app instance.
     Set-Stage 'open-convert-tab'
-    $tab = Wait-For {
-        Find-ByCaption $window $tabItem 'Convert\s*$'
-    } 'the Convert tab'
-    Show-Control $tab
-    $tab.SetFocus()
-    [void](Wait-For { $tab.Current.HasKeyboardFocus } 'focus on the Convert tab' 8)
-    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    $panel = Wait-For { Find-ByProperty $window $idProperty 'panel-convert' } 'the Convert panel'
+    $tabDeadline = $clock.Elapsed.TotalSeconds + 45
+    $tabAttempts = 0
+    $nextTabAttempt = 0
+    $enterSent = $false
+    $panel = $null
+    do {
+        $app.Refresh()
+        if ($app.HasExited) { throw 'The installed application exited while opening Convert.' }
+        $handle = $app.MainWindowHandle
+        if ($handle -ne [IntPtr]::Zero -and
+            [OpenAICodexIssue160NativeWindow]::GetWindowProcessId($handle) -eq [uint32]$app.Id) {
+            try {
+                $currentWindow = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+                if ($currentWindow.Current.ProcessId -ne $app.Id -or
+                    $currentWindow.Current.Name -cne 'Multimedia Downloader') {
+                    throw 'The application window identity changed.'
+                }
+                if ([OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -ne $handle) {
+                    [void][OpenAICodexIssue160NativeWindow]::SetForegroundWindow($handle)
+                } else {
+                    $currentPanel = Find-ByProperty $currentWindow $idProperty 'panel-convert'
+                    if ($currentPanel -and -not $currentPanel.Current.IsOffscreen) {
+                        $window = $currentWindow
+                        $panel = $currentPanel
+                        break
+                    }
+                    $tab = Find-ByCaption $currentWindow $tabItem 'Convert\s*$'
+                    if ($tab) {
+                        $selection = $null
+                        $hasSelection = $tab.TryGetCurrentPattern(
+                            [System.Windows.Automation.SelectionItemPattern]::Pattern, [ref] $selection)
+                        $selected = $hasSelection -and $selection.Current.IsSelected
+                        if (-not $selected -and -not $enterSent -and $tabAttempts -lt 3 -and
+                            $clock.Elapsed.TotalSeconds -ge $nextTabAttempt -and $tab.Current.IsEnabled) {
+                            Show-Control $tab
+                            if (-not $tab.Current.HasKeyboardFocus) { $tab.SetFocus() }
+                            if ($tab.Current.HasKeyboardFocus -and
+                                [OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -eq $handle -and
+                                $app.MainWindowHandle -eq $handle) {
+                                $invoke = $null
+                                $hasInvoke = $tab.TryGetCurrentPattern(
+                                    [System.Windows.Automation.InvokePattern]::Pattern, [ref] $invoke)
+                                if ($tabAttempts -ge 2 -or (-not $hasSelection -and -not $hasInvoke)) {
+                                    # Reacquire and recheck the exact foreground window and focused tab.
+                                    $freshWindow = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+                                    $freshTab = Find-ByCaption $freshWindow $tabItem 'Convert\s*$'
+                                    $freshPanel = Find-ByProperty $freshWindow $idProperty 'panel-convert'
+                                    if ($freshWindow.Current.ProcessId -eq $app.Id -and
+                                        $freshWindow.Current.Name -ceq 'Multimedia Downloader' -and
+                                        $app.MainWindowHandle -eq $handle -and
+                                        [OpenAICodexIssue160NativeWindow]::GetWindowProcessId($handle) -eq [uint32]$app.Id -and
+                                        $freshTab -and $freshTab.Current.IsEnabled -and $freshTab.Current.HasKeyboardFocus -and
+                                        (-not $freshPanel -or $freshPanel.Current.IsOffscreen) -and
+                                        [OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -eq $handle) {
+                                        $enterSent = $true
+                                        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                                        $nextTabAttempt = $clock.Elapsed.TotalSeconds + 5
+                                    }
+                                } else {
+                                    $tabAttempts++
+                                    $nextTabAttempt = $clock.Elapsed.TotalSeconds + 5
+                                    if ($hasSelection -and ($tabAttempts -eq 1 -or -not $hasInvoke)) {
+                                        $selection.Select()
+                                    } elseif ($hasInvoke) {
+                                        $invoke.Invoke()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch [System.Windows.Automation.ElementNotAvailableException] {
+                # The WebView can replace its accessibility subtree during navigation.
+            } catch [System.InvalidOperationException] {
+                # Retry transient UI Automation focus or selection failures within the deadline.
+            }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ($clock.Elapsed.TotalSeconds -lt $tabDeadline)
+    if ($null -eq $panel) { throw 'Timed out opening the visible Convert panel in the installed application.' }
 
     Set-Stage 'select-and-cancel-convert-output-folder'
-    $save = Wait-For {
-        Find-ByCaption $panel $edit '^Output Location$'
-    } 'the read-only Convert output location'
-    $valuePattern = $null
-    if (-not $save.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref] $valuePattern) -or
-        -not $valuePattern.Current.IsReadOnly) {
-        throw 'The Convert output location is not the expected read-only folder-picker control.'
-    }
+    # OpenAI-Codex_Source_Code_5: require the native button even when the path is editable.
+    [void](Wait-For { Find-ByCaption $panel $button '^Choose Folder$' } 'the Convert folder button')
     Select-NativeOutputFolder $panel ([IO.Path]::GetFullPath($OutputDirectory))
     $evidence.selectedOutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
     Save-Evidence
@@ -674,19 +741,29 @@ public static class OpenAICodexIssue160NativeWindow {
     }
     $inputEvidence = Set-Input $panel $expectedInputPath
     $inputPathValue = $inputEvidence.observedValue
-    $typedAddButtons = @(
-        foreach ($candidate in $panel.FindAll(
-                [System.Windows.Automation.TreeScope]::Descendants,
-                [System.Windows.Automation.PropertyCondition]::new($typeProperty, $button))) {
-            if ($candidate.Current.Name -match '\+\s*Add Files$') { $candidate }
-        }
-    )
-    if ($typedAddButtons.Count -ne 2) {
-        throw "Expected exactly two Convert Add Files buttons, found $($typedAddButtons.Count)."
+    # OpenAI-Codex_Source_Code_5: accept only the legacy or distinct button layout.
+    $fileAdds = @()
+    $pathAdds = @()
+    foreach ($candidate in $panel.FindAll(
+            [System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.PropertyCondition]::new($typeProperty, $button))) {
+        if ($candidate.Current.Name -match '^\+\s*Add Files$') { $fileAdds += $candidate }
+        elseif ($candidate.Current.Name -ceq 'Add entered paths') { $pathAdds += $candidate }
     }
-    $typedAdd = $typedAddButtons[1]
+    if ($fileAdds.Count -eq 2 -and $pathAdds.Count -eq 0) {
+        $buttonMode = 'legacy'
+        $typedAdd = $fileAdds[1]
+        $buttonIndex = 1
+    } elseif ($fileAdds.Count -eq 1 -and $pathAdds.Count -eq 1) {
+        $buttonMode = 'distinct'
+        $typedAdd = $pathAdds[0]
+        $buttonIndex = 0
+    } else {
+        throw "Unexpected Convert add buttons: $($fileAdds.Count) file, $($pathAdds.Count) entered paths."
+    }
+    Show-Control $typedAdd
     if (-not $typedAdd.Current.IsEnabled -or $typedAdd.Current.IsOffscreen) {
-        throw 'The second Convert Add Files button is not enabled and visible.'
+        throw 'The Convert Add entered paths button is not enabled and visible.'
     }
     $addInvoke = $null
     if (-not $typedAdd.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $addInvoke)) {
@@ -694,14 +771,19 @@ public static class OpenAICodexIssue160NativeWindow {
     }
     $inputControlName = $inputEvidence.controlName
     $addFilesButtonName = $typedAdd.Current.Name
+    $fileButtonNames = @($fileAdds | ForEach-Object { $_.Current.Name })
+    $pathButtonNames = @($pathAdds | ForEach-Object { $_.Current.Name })
     $addInvoke.Invoke()
     $evidence.typedInput = [ordered]@{
         controlName = $inputControlName
         expectedPath = $expectedInputPath
         observedValue = $inputPathValue
         matched = [string]::Equals($inputPathValue, $expectedInputPath, [StringComparison]::Ordinal)
+        buttonMode = $buttonMode
         addFilesButtonName = $addFilesButtonName
-        addFilesButtonIndex = 1
+        addFilesButtonIndex = $buttonIndex
+        fileButtonNames = $fileButtonNames
+        pathButtonNames = $pathButtonNames
         valuePatternAvailable = $inputEvidence.valuePatternAvailable
         valuePatternSetValueSucceeded = $inputEvidence.valuePatternSetValueSucceeded
         valuePatternError = $inputEvidence.valuePatternError
@@ -710,11 +792,34 @@ public static class OpenAICodexIssue160NativeWindow {
     if (-not $evidence.typedInput.matched) { throw 'The Convert input path textarea did not retain the fixture path.' }
     Save-Evidence
 
+    # OpenAI-Codex_Source_Code_5: review the required plan before starting conversion.
+    Set-Stage 'preview-convert-destinations'
+    $previewButton = Wait-For {
+        $candidate = Find-ByCaption $panel $button '^Preview destinations$'
+        if ($candidate -and $candidate.Current.IsEnabled) { return $candidate }
+    } 'the enabled Preview destinations button' 60
+    Show-Control $previewButton
+    $previewButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+
+    Set-Stage 'verify-convert-plan-selection'
+    $includePattern = '^Include ' + [regex]::Escape($expectedInputPath) + ' in the conversion plan$'
+    $include = Wait-For {
+        $candidate = Find-ByCaption $panel ([System.Windows.Automation.ControlType]::CheckBox) $includePattern
+        if ($candidate) { return $candidate }
+    } 'the fixture checkbox in the conversion plan' 60
+    $toggle = $null
+    if (-not $include.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref] $toggle) -or
+        $toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
+        throw 'The fixture is not selected in the conversion plan.'
+    }
+    $evidence.convertPlanFixtureSelected = $true
+    Save-Evidence
+
     Set-Stage 'verify-start-convert-enabled'
     $start = Wait-For {
         $candidate = Find-ByCaption $panel $button 'Start Convert\s*$'
         if ($candidate -and $candidate.Current.IsEnabled) { return $candidate }
-    } 'the enabled Start Convert button after typed-path Add Files' 90
+    } 'the enabled Start Convert button after previewing entered paths' 90
     $evidence.convertStartEnabled = $start.Current.IsEnabled
     Save-Evidence
 

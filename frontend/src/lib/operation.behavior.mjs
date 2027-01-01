@@ -1,6 +1,6 @@
 // OpenAI-Codex_app_ui: focused, side-effect-free contract checks.
 import assert from "node:assert/strict";
-import { operationOutcome, redactLog, reconcileTaskStatuses, isAbsoluteNativePath, PreviewGeneration } from "./operation.ts";
+import { operationOutcome, redactLog, reconcileTaskStatuses, isAbsoluteNativePath, isSingleOutputPath, PreviewGeneration } from "./operation.ts";
 
 const summary = (overrides = {}) => ({
   total: 2, succeeded: 2, failed: 0, skipped: 0, cancelled: false, ...overrides,
@@ -36,6 +36,15 @@ assert.equal(isAbsoluteNativePath(String.raw`\\server\share\clip.mp4`), true);
 assert.equal(isAbsoluteNativePath("/home/user/clip.mp4"), true);
 assert.equal(isAbsoluteNativePath("clip.mp4"), false);
 assert.equal(isAbsoluteNativePath("C:clip.mp4"), false);
+
+// OpenAI-Codex_Source_Code: output fields accept one absolute path with ordinary spaces.
+for (const path of [" C:/Media/My Folder ", "/home/user/My Media", "\\\\server\\share\\My Media"]) {
+  assert.equal(isSingleOutputPath(path), true);
+}
+for (const path of ["", "relative", "C:relative", "C:/one\nC:/two", "C:/one\rC:/two",
+  "C:/one\r\nC:/two", "\nC:/one", "C:/one\r", "C:/one\0two"]) {
+  assert.equal(isSingleOutputPath(path), false);
+}
 assert.equal(isAbsoluteNativePath("/tmp/clip\u0000.mp4"), false);
 
 // OpenAI-Codex_Fork_Source_Code: previews cannot reappear after a conversion.

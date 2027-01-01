@@ -112,6 +112,20 @@ built with [Tauri](https://tauri.app), and as a deployable web app.
 No separate Python or ffmpeg install is required — both are bundled inside
 the app.
 
+### First conversion
+
+Open **Convert**, choose or enter local source files, choose the output format
+and folder, then review the conversion plan before starting. If the folder
+chooser is unavailable, enter an absolute local output path in the manual field.
+The start button requires a valid output location and a reviewed plan.
+Use the header theme control to cycle through Light, Dark and System. If a
+menu is difficult to read, switch themes and check its selected and expanded
+options. Open the application manual and select **Environment diagnostics**
+to test the native folder picker or WebGL renderer. The picker test discards
+the selected path. WebGL results do not identify the native graphics library.
+Open **Run Log** for dependency status and guidance after a failure.
+<!-- OpenAI-Codex_Source_Code_5 -->
+
 ## Using the AI Assistant
 
 > [!NOTE]
@@ -179,6 +193,17 @@ Linux desktop file selection uses Tauri's XDG Desktop Portal backend. Install
 `zenity` and a supported GTK, GNOME, or KDE portal backend; a wlroots portal
 backend alone is not supported. The Tauri desktop shell still uses GTK and
 WebKitGTK. See the [Tauri dialog setup notes](https://github.com/tauri-apps/plugins-workspace/blob/v2/plugins/dialog/README.md#linux-xdg-desktop-portal-support).
+
+If the desktop window closes at launch, start the installed application from a
+terminal to read the loader error. For missing graphics libraries such as
+`libGLESv2.so.2`, install the corresponding runtime package from your Linux
+distribution's repositories. AppImage and distribution packages may have
+different runtime requirements. Check the distribution's WebKitGTK and portal
+packages if the window or chooser still fails. In the application manual,
+**Environment diagnostics** can check the picker and renderer once the app
+starts. See the [Linux troubleshooting guide](docs/linux-troubleshooting.md)
+for startup and selection checks.
+<!-- OpenAI-Codex_Source_Code_5 -->
 
 The frontend's TypeScript major version is kept within the range supported by
 `svelte-check`; Dependabot updates to TypeScript 7 are paused until that peer

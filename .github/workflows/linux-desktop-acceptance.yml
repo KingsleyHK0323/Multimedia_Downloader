@@ -1,0 +1,142 @@
+# OpenAI-Codex_GitHub_REPO_Manager: validate hosted Linux desktop installers on relevant PRs.
+name: Linux desktop acceptance
+
+on:
+  pull_request:
+    branches: [Source_Code]
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/linux-desktop-acceptance.yml'
+      - '.github/scripts/linux-desktop-acceptance.sh'
+      - 'scripts/qa_linux/**'
+      - 'src-tauri/**'
+      - 'frontend/**'
+      - 'engine/**'
+      - 'i18n/**'
+      - 'locales/**'
+      - 'engine_sidecar.py'
+      - 'packaging/**'
+      - 'package.json'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    outputs:
+      artifact_id: ${{ steps.stage.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        id: build-python
+        with:
+          python-version: '3.12'
+          update-environment: false
+      - name: Check workflow syntax with actionlint
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/actionlint_1.7.12_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 --proto '=https' --tlsv1.2 \
+            'https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz' -o "$archive"
+          printf '%s  %s\n' '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8' "$archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -shellcheck= -pyflakes= .github/workflows/linux-desktop-acceptance.yml
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libappindicator3-dev libgles2 patchelf python3-venv
+          rustup toolchain install stable --profile minimal
+      - name: Build Linux installers
+        env:
+          BUILD_PYTHON: ${{ steps.build-python.outputs.python-path }}
+        run: bash .github/scripts/linux-desktop-acceptance.sh build
+      - name: Stage only the product installers
+        run: bash .github/scripts/linux-desktop-acceptance.sh stage
+      - name: Upload installers for this run
+        id: stage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-desktop-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/linux-desktop-build/
+          if-no-files-found: error
+          retention-days: 2
+
+  verify:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [appimage, ubuntu, debian]
+        mode: [native, manual]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      QA_ENV: ${{ matrix.environment }}
+      QA_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Record available system dependencies before installation
+        run: bash .github/scripts/linux-desktop-acceptance.sh probe
+      - name: Download this run's product installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/linux-desktop-build/
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Install Ubuntu desktop dependencies
+        if: matrix.environment != 'debian'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0 libgles2 libgl1-mesa-dri libegl-mesa0 libglx-mesa0 libatk-bridge2.0-0 x11-utils xdg-desktop-portal xdg-desktop-portal-gtk zenity libglib2.0-bin libayatana-appindicator3-1 librsvg2-2 libxdo3 python3-pyatspi python3-pil at-spi2-core xvfb xauth dbus-x11 openbox xdotool ffmpeg fonts-dejavu-core fonts-noto-cjk
+      - name: Verify the selected environment
+        run: bash .github/scripts/linux-desktop-acceptance.sh verify
+      - name: Validate and stage named evidence
+        id: collect
+        if: ${{ always() && !cancelled() }}
+        run: bash .github/scripts/linux-desktop-acceptance.sh collect
+      - name: Save only acceptance evidence
+        if: ${{ always() && !cancelled() && steps.collect.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-desktop-qa-${{ matrix.environment }}-${{ matrix.mode }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/linux-desktop-upload/preflight.json
+            ${{ runner.temp }}/linux-desktop-upload/debian-preflight.json
+            ${{ runner.temp }}/linux-desktop-upload/gui/failure-roles.json
+            ${{ runner.temp }}/linux-desktop-upload/gui/failure.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/conversion-completed.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Dark-selected-format.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Light-language.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Light-download-format.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Light-convert-format.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Light-select-audio.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Light-select-video.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Light-codec.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Light-codec-default.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Light-quality.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Light-quality-default.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Dark-language.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Dark-download-format.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Dark-convert-format.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Dark-select-audio.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Dark-select-video.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Dark-codec.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Dark-codec-default.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Dark-quality.png
+            ${{ runner.temp }}/linux-desktop-upload/gui/Dark-quality-default.png
+          if-no-files-found: warn
+          retention-days: 7
