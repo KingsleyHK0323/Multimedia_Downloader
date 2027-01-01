@@ -642,15 +642,88 @@ public static class OpenAICodexIssue160NativeWindow {
         }
     } 'the installed application main window' 60
 
+    # OpenAI-Codex_Source_Code_5: select only the tab in this running app instance.
     Set-Stage 'open-convert-tab'
-    $tab = Wait-For {
-        Find-ByCaption $window $tabItem 'Convert\s*$'
-    } 'the Convert tab'
-    Show-Control $tab
-    $tab.SetFocus()
-    [void](Wait-For { $tab.Current.HasKeyboardFocus } 'focus on the Convert tab' 8)
-    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    $panel = Wait-For { Find-ByProperty $window $idProperty 'panel-convert' } 'the Convert panel'
+    $tabDeadline = $clock.Elapsed.TotalSeconds + 45
+    $tabAttempts = 0
+    $nextTabAttempt = 0
+    $enterSent = $false
+    $panel = $null
+    do {
+        $app.Refresh()
+        if ($app.HasExited) { throw 'The installed application exited while opening Convert.' }
+        $handle = $app.MainWindowHandle
+        if ($handle -ne [IntPtr]::Zero -and
+            [OpenAICodexIssue160NativeWindow]::GetWindowProcessId($handle) -eq [uint32]$app.Id) {
+            try {
+                $currentWindow = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+                if ($currentWindow.Current.ProcessId -ne $app.Id -or
+                    $currentWindow.Current.Name -cne 'Multimedia Downloader') {
+                    throw 'The application window identity changed.'
+                }
+                if ([OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -ne $handle) {
+                    [void][OpenAICodexIssue160NativeWindow]::SetForegroundWindow($handle)
+                } else {
+                    $currentPanel = Find-ByProperty $currentWindow $idProperty 'panel-convert'
+                    if ($currentPanel -and -not $currentPanel.Current.IsOffscreen) {
+                        $window = $currentWindow
+                        $panel = $currentPanel
+                        break
+                    }
+                    $tab = Find-ByCaption $currentWindow $tabItem 'Convert\s*$'
+                    if ($tab) {
+                        $selection = $null
+                        $hasSelection = $tab.TryGetCurrentPattern(
+                            [System.Windows.Automation.SelectionItemPattern]::Pattern, [ref] $selection)
+                        $selected = $hasSelection -and $selection.Current.IsSelected
+                        if (-not $selected -and -not $enterSent -and $tabAttempts -lt 3 -and
+                            $clock.Elapsed.TotalSeconds -ge $nextTabAttempt -and $tab.Current.IsEnabled) {
+                            Show-Control $tab
+                            if (-not $tab.Current.HasKeyboardFocus) { $tab.SetFocus() }
+                            if ($tab.Current.HasKeyboardFocus -and
+                                [OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -eq $handle -and
+                                $app.MainWindowHandle -eq $handle) {
+                                $invoke = $null
+                                $hasInvoke = $tab.TryGetCurrentPattern(
+                                    [System.Windows.Automation.InvokePattern]::Pattern, [ref] $invoke)
+                                if ($tabAttempts -ge 2 -or (-not $hasSelection -and -not $hasInvoke)) {
+                                    # Reacquire and recheck the exact foreground window and focused tab.
+                                    $freshWindow = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+                                    $freshTab = Find-ByCaption $freshWindow $tabItem 'Convert\s*$'
+                                    $freshPanel = Find-ByProperty $freshWindow $idProperty 'panel-convert'
+                                    if ($freshWindow.Current.ProcessId -eq $app.Id -and
+                                        $freshWindow.Current.Name -ceq 'Multimedia Downloader' -and
+                                        $app.MainWindowHandle -eq $handle -and
+                                        [OpenAICodexIssue160NativeWindow]::GetWindowProcessId($handle) -eq [uint32]$app.Id -and
+                                        $freshTab -and $freshTab.Current.IsEnabled -and $freshTab.Current.HasKeyboardFocus -and
+                                        (-not $freshPanel -or $freshPanel.Current.IsOffscreen) -and
+                                        [OpenAICodexIssue160NativeWindow]::GetForegroundWindow() -eq $handle) {
+                                        $enterSent = $true
+                                        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                                        $nextTabAttempt = $clock.Elapsed.TotalSeconds + 5
+                                    }
+                                } else {
+                                    $tabAttempts++
+                                    $nextTabAttempt = $clock.Elapsed.TotalSeconds + 5
+                                    if ($hasSelection -and ($tabAttempts -eq 1 -or -not $hasInvoke)) {
+                                        $selection.Select()
+                                    } elseif ($hasInvoke) {
+                                        $invoke.Invoke()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch [System.Windows.Automation.ElementNotAvailableException] {
+                # The WebView can replace its accessibility subtree during navigation.
+            } catch [System.InvalidOperationException] {
+                # Retry transient UI Automation focus or selection failures within the deadline.
+            }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ($clock.Elapsed.TotalSeconds -lt $tabDeadline)
+    if ($null -eq $panel) { throw 'Timed out opening the visible Convert panel in the installed application.' }
 
     Set-Stage 'select-and-cancel-convert-output-folder'
     # OpenAI-Codex_Source_Code_5: require the native button even when the path is editable.
