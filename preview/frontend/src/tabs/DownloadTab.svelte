@@ -4,6 +4,9 @@
   import { Square, Link2, Clock, Loader2, CheckCircle2, XCircle } from "lucide-svelte";
   import { normalizeDemoLines, pasteDemoLines, firstInvalidDemoLine } from "../lib/demoInput";
   import Card from "../components/Card.svelte";
+  import PreviewNextSteps from "../components/PreviewNextSteps.svelte";
+  import { guidedCopy } from "../i18n/guidedCopy";
+  import { lang } from "../store";
   import ProgressBar from "../components/ProgressBar.svelte";
   import { api, demoPick, IS_TAURI, IS_WEB, IS_MOCK, type Formats, type PlaylistPreview, type PlaylistPreviewEntry } from "../api";
   import { t, progress, busy, activeOperation, eventReady, downloadItems, downloadMode } from "../store";
@@ -528,7 +531,7 @@
 
   const inputCls =
     "w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2.5 text-sm " +
-    "placeholder:text-zinc-400 dark:border-zinc-700 dark:bg-zinc-950 dark:placeholder:text-zinc-600";
+    "placeholder:text-zinc-600 dark:border-zinc-700 dark:bg-zinc-950 dark:placeholder:text-zinc-400";
   const labelCls = "mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400";
 </script>
 
@@ -547,7 +550,7 @@
       placeholder={tr("web_url_placeholder")}
     ></textarea>
     {#if showUrlValidation && invalidUrlLine}<p role="alert" class="mt-2 text-xs text-red-600 dark:text-red-400">{tr("preview_invalid_url", { line: invalidUrlLine })}</p>{/if}
-    <p class="mt-2 flex items-center gap-1.5 text-[11px] text-zinc-400 dark:text-zinc-500">
+    <p class="mt-2 flex items-center gap-1.5 text-[11px] text-zinc-600 dark:text-zinc-400">
       <Link2 class="size-3 shrink-0" aria-hidden="true" />{tr("urls_caption")}
     </p>
     <!-- OpenAI-Codex_Fork_Source_Code: explain playlist preview and input counts. -->
@@ -692,7 +695,7 @@
           <div class="flex flex-col gap-2 text-sm text-zinc-700 dark:text-zinc-300">
             <label class="flex items-start gap-2">
               <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-indigo-500 disabled:opacity-50" checked={includeSubtitles} onchange={(event) => setSubtitlesEnabled(event.currentTarget.checked)} disabled={$busy || !subtitlesSelectionReady} />
-              <span>{tr("download_option_subtitles")} <span class="text-xs text-zinc-500">({availabilityLabel(subtitlesAvailability)})</span></span>
+              <span>{tr("download_option_subtitles")} <span class="text-xs text-zinc-600 dark:text-zinc-400">({availabilityLabel(subtitlesAvailability)})</span></span>
             </label>
             {#if includeSubtitles && commonLanguages.length > 0}
               <fieldset class="ml-6 max-h-40 overflow-y-auto rounded border border-zinc-300 p-2 dark:border-zinc-700">
@@ -717,17 +720,17 @@
             </label>
             <label class="flex items-start gap-2">
               <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-indigo-500 disabled:opacity-50" bind:checked={embedChapters} disabled={$busy || chaptersAvailability !== "supported"} />
-              <span>{tr("download_option_chapters")} <span class="text-xs text-zinc-500">({availabilityLabel(chaptersAvailability)})</span></span>
+              <span>{tr("download_option_chapters")} <span class="text-xs text-zinc-600 dark:text-zinc-400">({availabilityLabel(chaptersAvailability)})</span></span>
             </label>
             {#if mode === "audio"}
               <label class="flex items-start gap-2">
                 <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-indigo-500 disabled:opacity-50" bind:checked={embedCover} disabled={$busy || coverAvailability !== "supported" || !coverEmbeddingSupported} />
-                <span>{tr("download_option_cover")} <span class="text-xs text-zinc-500">({availabilityLabel(coverAvailability)})</span>{#if !coverEmbeddingSupported}<span class="ml-1 text-xs text-amber-700 dark:text-amber-400">({tr("download_cover_format_unsupported")})</span>{/if}</span>
+                <span>{tr("download_option_cover")} <span class="text-xs text-zinc-600 dark:text-zinc-400">({availabilityLabel(coverAvailability)})</span>{#if !coverEmbeddingSupported}<span class="ml-1 text-xs text-amber-700 dark:text-amber-400">({tr("download_cover_format_unsupported")})</span>{/if}</span>
               </label>
             {/if}
             <label class="flex items-start gap-2">
               <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-indigo-500 disabled:opacity-50" bind:checked={embedMetadata} disabled={$busy || metadataAvailability !== "supported"} />
-              <span>{tr("download_option_metadata")} <span class="text-xs text-zinc-500">({availabilityLabel(metadataAvailability)})</span></span>
+              <span>{tr("download_option_metadata")} <span class="text-xs text-zinc-600 dark:text-zinc-400">({availabilityLabel(metadataAvailability)})</span></span>
             </label>
           </div>
         </section>
@@ -785,6 +788,11 @@
   </Card>
 
   <Card title={tr("sec_cookie")}>
+    <label class="mb-3 flex items-center gap-2 text-sm">
+      <input type="checkbox" checked={!!cookieFile} disabled={$busy} aria-describedby={"download-cookie-hint-" + mode}
+        onchange={(event) => (cookieFile = event.currentTarget.checked ? "C:\\Demo\\Samples\\cookies.txt" : "")} />
+      {guidedCopy[$lang].cookie}
+    </label>
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <label>
         <span class={labelCls}>{tr("cookie_m1")}</span>
@@ -802,8 +810,8 @@
           <span id={`download-cookie-error-${mode}`} role="alert" class="mt-1 block text-xs text-red-600 dark:text-red-400">{tr("cookie_local_path_invalid")}</span>
         {/if}
       </label>
-      <p id={`download-cookie-hint-${mode}`} class="text-xs text-zinc-500 dark:text-zinc-400">{tr(IS_WEB ? "cookie_server_hint" : "cookie_local_hint")}</p>
-      <p class="self-end pb-1 text-[11px] leading-snug text-zinc-400 dark:text-zinc-500">
+      <p id={`download-cookie-hint-${mode}`} class="text-xs text-zinc-500 dark:text-zinc-400">{guidedCopy[$lang].cookieHint}</p>
+      <p class="self-end pb-1 text-[11px] leading-snug text-zinc-600 dark:text-zinc-400">
         {tr("cookie_warning")}
       </p>
     </div>
@@ -813,7 +821,7 @@
     {#if !terminalSummary && milestone > 0}{tr("download_progress_milestone", { pct: milestone })}{/if}
   </div>
   {#if terminalSummary}
-    <Card><p>{tr(`operation_${operationOutcome(terminalSummary)}`, terminalSummary)}</p></Card>
+    <Card><p>{tr(`operation_${operationOutcome(terminalSummary)}`, terminalSummary)}</p>{#if mode === "video" && operationOutcome(terminalSummary) === "succeeded"}<PreviewNextSteps />{/if}</Card>
   {:else if liveProgress}
     <Card>
       <ProgressBar

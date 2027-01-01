@@ -509,7 +509,7 @@
 
   const inputCls =
     "w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2.5 text-sm " +
-    "placeholder:text-zinc-400 dark:border-zinc-700 dark:bg-zinc-950 dark:placeholder:text-zinc-600";
+    "placeholder:text-zinc-600 dark:border-zinc-700 dark:bg-zinc-950 dark:placeholder:text-zinc-400";
 </script>
 
 <!-- Backdrop (click to close) -->
@@ -542,7 +542,7 @@
     </div>
     <div class="min-w-0 flex-1 leading-tight">
       <strong class="block text-sm">{tr("ai_assistant")}</strong>
-      <span class="text-[10px] text-zinc-400 dark:text-zinc-500">{tr("ai_powered_by")}</span>
+      <span class="text-[10px] text-zinc-600 dark:text-zinc-400">{tr("ai_powered_by")}</span>
     </div>
     <button
       class="grid size-9 place-items-center rounded-lg text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
@@ -601,7 +601,7 @@
           <input class={inputCls} readonly value={defaultSavePath} aria-haspopup="dialog" onclick={chooseDefaultOutput}
                  onkeydown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void chooseDefaultOutput(); } else if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); defaultSavePath = ""; } }}
                  placeholder={tr(IS_WEB ? "ai_web_output_placeholder" : "local_output_placeholder")} aria-describedby="ai-save-hint" />
-          <span id="ai-save-hint" class="mt-1 block text-xs text-zinc-500">{tr("ai_save_path_hint")}</span>
+          <span id="ai-save-hint" class="mt-1 block text-xs text-zinc-600 dark:text-zinc-400">{tr("ai_save_path_hint")}</span>
         </label>
       </div>
     {/if}
@@ -642,7 +642,7 @@
         <label class="block">
           <span class="mb-1 block text-xs">{tr("ai_local_destination_name")}</span>
           <input class={inputCls} bind:value={localConvertDestination} autocomplete="off" spellcheck="false" placeholder="converted.mp4" />
-          <span class="mt-1 block text-xs text-zinc-500">{tr("ai_local_destination_name_hint")}</span>
+          <span class="mt-1 block text-xs text-zinc-600 dark:text-zinc-400">{tr("ai_local_destination_name_hint")}</span>
         </label>
         {#if localTaskError}<p role="alert" class="text-xs text-red-600 dark:text-red-400">{localTaskError}</p>{/if}
         <button type="button" class="min-h-11 rounded-lg border border-zinc-300 px-3 text-xs underline dark:border-zinc-700"
@@ -695,7 +695,7 @@
                   <RefreshCw class="size-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
                 {/if}
                 <div class="min-w-0 flex-1">
-                  <span class="block text-[10px] text-zinc-400">
+                  <span class="block text-[10px] text-zinc-600 dark:text-zinc-400">
                     {task.kind === "download" ? tr("ai_task_download") : tr("ai_task_convert")}
                   </span>
                   <span class="block break-all font-mono text-zinc-700 dark:text-zinc-300">{taskLine(task)}</span>
@@ -712,7 +712,7 @@
                           onpaste={pasteDemoLines}
                           onblur={(event) => { const value = normalizeDemoLines(event.currentTarget.value); event.currentTarget.value = value; updateRecoveryUrl(task.task_id ?? "", value); }}
                           autocomplete="off" aria-describedby={`ai-recovery-url-hint-${i}`} />
-                        <span id={`ai-recovery-url-hint-${i}`} class="mt-1 block text-zinc-500">{tr("ai_recovery_url_hint")}</span>
+                        <span id={`ai-recovery-url-hint-${i}`} class="mt-1 block text-zinc-600 dark:text-zinc-400">{tr("ai_recovery_url_hint")}</span>
                         {#if urlDrafts[task.task_id ?? ""] && firstInvalidDemoLine(urlDrafts[task.task_id ?? ""])}<span role="alert" class="mt-1 block text-red-600 dark:text-red-400">{tr("preview_invalid_url", { line: 1 })}</span>{/if}
                       </label>
                     {/if}

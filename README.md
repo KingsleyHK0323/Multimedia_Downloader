@@ -6,11 +6,15 @@ The official guide and resource entry point for Multimedia Downloader. Visitors 
 
 The preview presents the desktop interface from v4.3.31 inside an isolated, opaque-origin iframe. It uses fictional in-memory data and a simulated operation engine. The frame has no network, file, credential, clipboard, download, or popup access. It cannot inspect the device or run the installed application.
 
-The website supplies the selected language and the selected theme after a visitor changes it to the frame. The preview supports English, Traditional Chinese, and Simplified Chinese, matching the desktop release. Other website languages fall back to English. The default preview theme is dark. The same frame remains mounted when expanded, so its state is preserved. Reset creates a fresh preview. Website workflow and comparison links can select a preview tab or open the AI panel without starting a task. On narrow screens the desktop viewport can be scrolled horizontally or expanded. Actual media work requires the installed application.
+The website supplies the selected language and the selected theme after a visitor changes it to the frame. The preview supports English, Traditional Chinese, and Simplified Chinese, matching the desktop release. Other website languages fall back to English. The default preview theme is dark. The same frame remains mounted when expanded, so its state is preserved. Reset creates a fresh preview. Website workflow and comparison links can select a preview tab or open the AI panel without starting a task. On narrow screens the website and preview adapt to the available width. The compact preview guides visitors through choosing a sample, running it, and viewing results. Completion links lead to the download center or installation guide. Actual media work requires the installed application.
 
 The four built-in AI examples in English, Traditional Chinese, and Simplified Chinese simulate one video task, one conversion task, one audio task, or two conversion tasks using fictional sources without reading real media.
 
 The preview source is based on the v4.3.31 frontend. Platform integrations are replaced by the local simulator. Its desktop UI flags select layout only and do not enable a native shell.
+
+## Downloads and installation
+
+Get the app opens the local download center. It recommends the detected operating system when available and lets visitors choose a platform and architecture manually. Release assets, package types, installation steps, and frequently asked questions are shown with links to the published release notes. Check the selected architecture before downloading. (OpenAI-Codex)
 
 ## Installation file reference
 

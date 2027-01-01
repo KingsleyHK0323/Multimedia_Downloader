@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased — Website UX and QA
+
+- Added a release-backed download center with platform and architecture selection, installation guidance, and FAQs. Clarified the product headline, sample routes, language scope, and compact preview guidance. (OpenAI-Codex)
+
 ## 2026-12-31 — Desktop preview remake
 
 - Corrected the four built-in AI examples in English, Traditional Chinese, and Simplified Chinese to simulate one video, one conversion, one audio, or two conversions using fictional sources without reading real media. (OpenAI-Codex)

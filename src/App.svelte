@@ -8,6 +8,8 @@
   import { policyCopy } from './policies';
   import { installFilesCopy } from './install-files-i18n';
   import { installFilesUi } from './install-files-ui-copy';
+  import { ux64Copy } from './ux64-copy';
+  import DownloadCenter from './DownloadCenter.svelte';
   import PreviewFrame from './PreviewFrame.svelte';
   type ThemeMode = 'system' | 'light' | 'dark';
   type Preset = 'video' | 'audio' | 'convert';
@@ -28,6 +30,7 @@
   let fullDemoOpen = $state(false);
   let selectedPreset = $state<Preset>('video');
   const t = $derived({ ...messages[locale], ...messageExtras[locale], ...extendedMessages[locale] });
+  const ux = $derived(ux64Copy[locale]);
   const direction = $derived(isRtl(locale) ? 'rtl' : 'ltr');
   const policyLocale = $derived(locale === 'zh-Hant' ? 'zh-TW' : locale === 'zh-Hans' ? 'zh-CN' : 'en');
   const policyLang = $derived(policyLocale);
@@ -38,8 +41,22 @@
       ? { source: 'night-train.mkv', output: 'night-train.mp3', detail: 'MKV → MP3' }
       : { source: 'sample-video.example', output: 'sample-video.mp4', detail: '1080p · MP4' });
   function focusDemo(tab: PreviewRoute) {
+    if (tab === 'ai') {
+      fullDemoOpen = true;
+      void tick().then(() => previewFrame?.route('ai'));
+      return;
+    }
     previewFrame?.route(tab);
     document.getElementById('demo')?.scrollIntoView({ behavior: 'auto', block: 'start' });
+  }
+  function openSection(section: 'download' | 'guide') {
+    fullDemoOpen = false;
+    if (window.location.hash !== '#' + section) window.location.hash = section;
+    void tick().then(() => {
+      const target = document.getElementById(section);
+      target?.scrollIntoView({ block: 'start' });
+      if (target) { target.tabIndex = -1; target.focus({ preventScroll: true }); }
+    });
   }
   onMount(() => {
     const syncRoute = () => {
@@ -53,6 +70,9 @@
       });
     };
     syncRoute();
+    if (['#download', '#guide'].includes(window.location.hash)) {
+      void tick().then(() => document.getElementById(window.location.hash.slice(1))?.scrollIntoView());
+    }
     window.addEventListener('hashchange', syncRoute);
     return () => window.removeEventListener('hashchange', syncRoute);
   });
@@ -95,13 +115,15 @@
     </a>
     <nav class="site-nav" aria-label={t.navigationLabel}>
       <a href="#workflows">{t.workflowTitle}</a>
+      <a href="#download">{t.getApp}</a>
       <a href="#compare">{t.compareTitle}</a>
       <a href="#resources">{t.resourcesTitle}</a>
       <a href="#/install-files" aria-current={installFilesOpen ? "page" : undefined}>{installFilesCopy[locale].title}</a>
     </nav>
     <label class="site-language">
         <Languages aria-hidden="true" />
-        <select bind:value={locale} aria-label={t.language + " · 18"} aria-keyshortcuts="Alt+Shift+L">
+        <span>{t.language}</span>
+        <select bind:value={locale} aria-label={ux.languageScope} title={ux.languageScope} aria-keyshortcuts="Alt+Shift+L">
           {#each locales as code}<option value={code}>{localeNames[code]}</option>{/each}
         </select>
       </label>
@@ -125,31 +147,37 @@
   <section class="hero section-wrap" id="project" aria-labelledby="hero-title">
     <div class="hero-copy" inert={fullDemoOpen}>
       <p class="hero-tag"><span class="signal-dot" aria-hidden="true"></span>{t.heroTag}</p>
-      <h1 id="hero-title">{t.heroTitle}</h1>
-      <p class="hero-intro">{t.heroIntro}</p>
+      <h1 id="hero-title">{ux.title}</h1>
+      <p class="hero-intro">{ux.intro}</p>
       <div class="hero-actions">
-        <a class="button button-primary" href={RELEASES_URL} target="_blank" rel="noopener noreferrer">{t.getApp}<ArrowUpRight aria-hidden="true" /></a>
+        <a class="button button-primary" href="#download">{t.getApp}<Download aria-hidden="true" /></a>
         <a class="button button-quiet" href="#demo">{t.tryDemo}<Play aria-hidden="true" /></a>
       </div>
     </div>
 
     <section class="app-stage" id="demo" aria-labelledby="demo-title">
       <div class="stage-caption" inert={fullDemoOpen}><h2 id="demo-title">{t.demoTitle}</h2></div>
-      <PreviewFrame bind:this={previewFrame} bind:locale bind:theme={themeMode} bind:expanded={fullDemoOpen} />
+      <PreviewFrame bind:this={previewFrame} bind:locale bind:theme={themeMode} bind:expanded={fullDemoOpen}
+        onDownload={() => openSection('download')} onGuide={() => openSection('guide')} />
     </section>
   </section>
+
+  <div inert={fullDemoOpen}><DownloadCenter {locale} /></div>
 
   <section class="workflow-section section-wrap" id="workflows" aria-labelledby="workflow-title" inert={fullDemoOpen}>
     <div class="section-intro"><p class="section-overline">{t.workflowTitle}</p><h2 id="workflow-title">{t.workflowIntro}</h2></div>
     <div class="workflow-rows">
       <button class="workflow-row" type="button" onclick={() => focusDemo("video")}>
-        <span class="workflow-icon"><Download aria-hidden="true" /></span><span class="workflow-copy"><strong>{t.videoTab} · {t.presetVideo}</strong><span>{t.downloadCopy}</span></span><span class="workflow-arrow"><ArrowUpRight aria-hidden="true" /></span>
+        <span class="workflow-icon"><Download aria-hidden="true" /></span><span class="workflow-copy"><strong>{ux.video}</strong><span>{ux.videoHelp}</span></span><span class="workflow-arrow"><ArrowUpRight aria-hidden="true" /></span>
+      </button>
+      <button class="workflow-row" type="button" onclick={() => focusDemo("music")}>
+        <span class="workflow-icon"><Play aria-hidden="true" /></span><span class="workflow-copy"><strong>{ux.audio}</strong><span>{ux.audioHelp}</span></span><span class="workflow-arrow"><ArrowUpRight aria-hidden="true" /></span>
       </button>
       <button class="workflow-row" type="button" onclick={() => focusDemo("convert")}>
-        <span class="workflow-icon"><RefreshCw aria-hidden="true" /></span><span class="workflow-copy"><strong>{t.convertTab} · {t.presetConvert}</strong><span>{t.convertCopy}</span></span><span class="workflow-arrow"><ArrowUpRight aria-hidden="true" /></span>
+        <span class="workflow-icon"><RefreshCw aria-hidden="true" /></span><span class="workflow-copy"><strong>{ux.convert}</strong><span>{ux.convertHelp}</span></span><span class="workflow-arrow"><ArrowUpRight aria-hidden="true" /></span>
       </button>
       <button class="workflow-row" type="button" onclick={() => focusDemo('ai')}>
-        <span class="workflow-icon"><Sparkles aria-hidden="true" /></span><span class="workflow-copy"><strong>{t.aiTitle}</strong><span>{t.assistantCopy}</span></span><span class="workflow-arrow"><ArrowUpRight aria-hidden="true" /></span>
+        <span class="workflow-icon"><Sparkles aria-hidden="true" /></span><span class="workflow-copy"><strong>{t.aiTitle}</strong><span>{ux.aiHelp}</span></span><span class="workflow-arrow"><ArrowUpRight aria-hidden="true" /></span>
       </button>
     </div>
   </section>

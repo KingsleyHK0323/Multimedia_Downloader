@@ -40,6 +40,10 @@ The website is static and has no application backend. Its desktop preview runs i
 - Keep the original terms, privacy, cookies, disclaimer, copyright, and accessibility policy text and anchors.
 - Keep demo state ephemeral. Reset affects only the current page session.
 
+## Download and first-use guidance
+
+The download center provides operating-system suggestions, manual platform and architecture selection, release information, installation steps, and frequently asked questions. The website introduces video, audio extraction, and conversion through separate sample routes. Compact guidance and completion links connect the preview to the download center and installation guide. Website language selection covers the site; the preview follows the three available desktop languages and otherwise uses English. (OpenAI-Codex)
+
 ## Design References and Decisions
 
 The product-design references were [Raycast](https://www.raycast.com/), [HandBrake](https://handbrake.fr/), and [Linear](https://linear.app/). Their role was limited to broad direction: a direct keyboard path, plain product purpose and download access, and strong editorial hierarchy. No code, artwork, or copy was reused.

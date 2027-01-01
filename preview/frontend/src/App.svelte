@@ -8,6 +8,8 @@
   import type { ConnectionState } from "./lib/eventStream";
   import { Translator } from "./i18n";
   import Header from "./components/Header.svelte";
+  import GuidedPreview from "./components/GuidedPreview.svelte";
+  import type { GuidedDemoId } from "./demoGuided";
   import TabBar from "./components/TabBar.svelte";
   import type { TabId } from "./lib/tabs";
   import Toasts from "./components/Toasts.svelte";
@@ -23,6 +25,10 @@
   import AiPanel from "./ai/AiPanel.svelte";
   import ManualPanel from "./components/ManualPanel.svelte";
 
+  const embedded = window.parent !== window;
+  let guided = $state(embedded);
+  let parentGuided: boolean | null = null;
+  let guidedPreview = $state<{ selectPreset: (id: GuidedDemoId) => void } | null>(null);
   let active = $state<TabId>("video");
   let showAi = $state(false);
   let showManual = $state(false);
@@ -143,13 +149,21 @@
       if (window.parent === window || event.source !== window.parent || !event.data || typeof event.data !== "object") return;
       const data = event.data;
       if (data.type === "mmdl-preview:route") {
-        if (data.tab === "ai") { showAi = true; showManual = false; }
-        else if (data.tab === "video" || data.tab === "music" || data.tab === "convert") {
-          active = data.tab; showAi = false; showManual = false;
+        if (get(busy)) return;
+        if (data.tab === "ai") {
+          guided = false; showAi = true; showManual = false;
+        } else if (data.tab === "video" || data.tab === "music" || data.tab === "convert") {
+          const preset: GuidedDemoId = data.tab === "music" ? "audio" : data.tab;
+          guided = true; showAi = false; showManual = false;
+          guidedPreview?.selectPreset(preset);
         }
         return;
       }
       if (data.type !== "mmdl-preview:init") return;
+      if (typeof data.guided === "boolean" && data.guided !== parentGuided) {
+        parentGuided = data.guided;
+        guided = data.guided;
+      }
       const languages = ["en", "zh-Hant", "zh-Hans", "zh_tw", "zh_cn", "ja", "ko", "es", "fr", "de", "pt-BR", "it", "nl", "ru", "uk", "pl", "tr", "id", "vi", "ar"];
       if (typeof data.lang === "string" && languages.includes(data.lang) && data.lang !== parentLanguage) {
         parentLanguage = data.lang;
@@ -177,6 +191,11 @@
 </script>
 
 <div class="flex min-h-dvh flex-col">
+  <div style:display={guided ? "contents" : "none"}>
+    <GuidedPreview bind:this={guidedPreview} />
+  </div>
+  <div style:display={guided ? "none" : "contents"}>
+
   <Header {langNames} onToggleAi={toggleAi} onToggleManual={toggleManual} />
 
 
@@ -263,4 +282,5 @@
 
   <ConfirmDialog />
   <Toasts />
+  </div>
 </div>

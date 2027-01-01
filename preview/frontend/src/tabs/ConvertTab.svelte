@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Play, Square, X, FileVideo } from "lucide-svelte";
   import Card from "../components/Card.svelte";
+  import PreviewNextSteps from "../components/PreviewNextSteps.svelte";
   import { api, demoPick, scanConvertFolder, IS_TAURI, IS_WEB, type Formats, type ConvertJob, type ConversionPreview, type ConversionQuality, type ConversionResolution, type VideoCodec, type VideoEncoder } from "../api";
   import { t, busy, activeOperation, eventReady } from "../store";
   import { toast } from "../lib/toast";
@@ -327,7 +328,7 @@
 
   const inputCls =
     "w-full rounded-lg border border-zinc-300 bg-zinc-50 px-3 py-2.5 text-sm " +
-    "placeholder:text-zinc-400 dark:border-zinc-700 dark:bg-zinc-950 dark:placeholder:text-zinc-600";
+    "placeholder:text-zinc-600 dark:border-zinc-700 dark:bg-zinc-950 dark:placeholder:text-zinc-400";
   const labelCls = "mb-1.5 block text-xs font-medium text-zinc-600 dark:text-zinc-400";
 </script>
 
@@ -511,6 +512,7 @@
 
   {#if jobs.length}
     <Card title={tr("conversion_results")}>
+      {#if jobs.every((job) => job.status === "done")}<PreviewNextSteps />{/if}
       <ul class="space-y-2">
         {#each jobs as job}
           <li class="rounded-lg bg-zinc-50 p-3 text-xs dark:bg-zinc-950">
