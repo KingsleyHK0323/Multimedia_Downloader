@@ -130,17 +130,39 @@ gui() {
 }
 
 run_gui() {
-  local app="$1" home workdir
+  local app="$1" workdir
   [[ "$app" == /* && -f "$app" && -x "$app" ]]
-  home="$temp/linux-qa-home"
   workdir="$temp/linux-desktop-evidence/gui"
-  mkdir -p "$home" "$workdir"
-  mkdir -m 700 "$temp/linux-qa-runtime"
+  mkdir -p "$workdir"
+  session "$app" "$workdir"
+}
+
+session() (
+  local app="$1" workdir="$2" home helper
+  [[ "$app" == /* && -f "$app" && -x "$app" && "$workdir" == /* && -d "$workdir" && ! -L "$workdir" ]]
   [[ -z "$(find "$workdir" -mindepth 1 -print -quit)" ]]
+  case "${QA_MODE:?}" in native|manual) ;; *) exit 2 ;; esac
+  helper="$(realpath -- "${BASH_SOURCE[0]}")"
+  [[ -f "$helper" ]]
+  home="$temp/linux-qa-home"
+  (
+    umask 077
+    mkdir -m 700 "$home" "$temp/linux-qa-runtime"
+    mkdir -p "$home/config/gtk-3.0"
+    if [[ "$QA_MODE" == native ]]; then
+      # The portal's GTK backend reads this isolated config before the app starts.
+      /usr/bin/python3 - "$workdir" "$home/config/gtk-3.0/bookmarks" <<'PYTHON'
+import pathlib, sys
+work = pathlib.Path(sys.argv[1]).resolve(strict=True)
+with open(sys.argv[2], "x", encoding="utf-8") as bookmarks:
+    bookmarks.write(work.as_uri() + " Multimedia QA workspace\n")
+PYTHON
+    fi
+  )
   HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache" \
     XDG_CURRENT_DESKTOP=Openbox XDG_SESSION_DESKTOP=openbox XDG_RUNTIME_DIR="$temp/linux-qa-runtime" \
-    xvfb-run -a dbus-run-session -- bash "$root/.github/scripts/linux-desktop-acceptance.sh" gui "$app" "$workdir"
-}
+    xvfb-run -a dbus-run-session -- bash "$helper" gui "$app" "$workdir"
+)
 
 verify() {
   local image="$temp/linux-desktop-build/product.AppImage" deb="$temp/linux-desktop-build/product.deb"
@@ -200,11 +222,10 @@ package="$(dpkg-deb -f /input/product.deb Package)"
 dpkg -i /input/product.deb
 test "$(dpkg-query -W -f='${Status}' "$package")" = "install ok installed"
 test -x /usr/bin/multimedia-downloader
-install -d -o qa -g qa -m 700 /tmp/qa-runtime
 install -d -o qa -g qa -m 755 /evidence/gui
 runuser -u qa -- env HOME=/home/qa XDG_CURRENT_DESKTOP=Openbox XDG_SESSION_DESKTOP=openbox \
-  XDG_RUNTIME_DIR=/tmp/qa-runtime GITHUB_WORKSPACE=/workspace RUNNER_TEMP=/tmp \
-  xvfb-run -a dbus-run-session -- bash /qa-helper.sh gui /usr/bin/multimedia-downloader /evidence/gui
+  GITHUB_WORKSPACE=/workspace RUNNER_TEMP=/tmp \
+  bash /qa-helper.sh session /usr/bin/multimedia-downloader /evidence/gui
 CONTAINER
       ;;
     *) exit 2 ;;
@@ -252,6 +273,7 @@ case "${1:-}" in
   probe) [[ $# == 1 ]]; probe ;;
   collect) [[ $# == 1 ]]; collect ;;
   verify) [[ $# == 1 ]]; verify ;;
+  session) [[ $# == 3 && "$2" == /* && "$3" == /* ]]; session "$2" "$3" ;;
   gui) [[ $# == 3 && "$2" == /* && "$3" == /* && -x "$2" && -d "$3" ]]; gui "$2" "$3" ;;
   *) exit 2 ;;
 esac

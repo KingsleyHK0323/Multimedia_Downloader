@@ -470,79 +470,156 @@ class Desktop:
 
     def choose_folder(self, button_name, folder):
         self.action = "folder-chooser"
+        if folder.parent != self.work or folder.name not in {"source", "output"}:
+            raise AcceptanceError("Folder is outside the dedicated test locations")
         previous_window = active_window()
         click(self.button(button_name))
 
-        def dialogs():
-            return find_all(self.desktop, {"dialog", "file chooser"})
+        def dialog():
+            found = find_all(self.desktop, {"dialog", "file chooser"})
 
-        def focused_dialog():
-            found = dialogs()
-            if found and active_window() != previous_window:
-                return found[0]
+            def nested(candidate):
+                parent = candidate.parent
+                for _ in range(64):
+                    if parent is None:
+                        return False
+                    if any(parent == other for other in found):
+                        return True
+                    parent = parent.parent
+                raise AcceptanceError("Folder chooser hierarchy exceeds safety limit")
+
+            outer = [candidate for candidate in found if not nested(candidate)]
+            if len(outer) > 1:
+                raise AcceptanceError(
+                    "Multiple independent folder choosers are visible"
+                )
+            if not outer or active_window() == previous_window:
+                return None
+            chooser = outer[0]
+            buttons = {"Select", "Choose", "Open", "Select Folder", "Choose Folder"}
+            if any(
+                find_all(chooser, {"push button", "button"}, name) for name in buttons
+            ):
+                return chooser
             return None
 
-        wait_for(focused_dialog, "focused native folder chooser")
-        xdo("key", "ctrl+l")
-        field = wait_for(
-            lambda: focused_edit(focused_dialog()), "folder location entry", 8
+        dlg = wait_for(dialog, "focused native folder chooser")
+        bookmark_roles = {
+            "list item",
+            "tree item",
+            "table cell",
+            "label",
+            "text",
+            "push button",
+            "button",
+        }
+        bookmark = wait_for(
+            lambda: next(
+                iter(find_all(dlg, bookmark_roles, "Multimedia QA workspace")), None
+            ),
+            "isolated workspace bookmark",
+            10,
         )
-        xdo("key", "ctrl+a")
-        xdo("type", "--clearmodifiers", "--delay", 20, str(folder))
-        wait_for(
-            lambda: accessible_text(field).strip().rstrip("/")
-            == str(folder).rstrip("/"),
-            "typed folder location",
-            8,
-        )
-        for _ in range(3):
-            if not dialogs():
-                return
-            dialog = focused_dialog()
-            current = focused_edit(dialog)
+        click(bookmark)
+
+        row_roles = {"list item", "tree item", "table row", "table cell", "icon"}
+        container_roles = {"list item", "tree item", "table row", "table cell"}
+
+        def matches_name(row, name):
+            pending = [(row, 0)]
+            while pending:
+                obj, depth = pending.pop()
+                if (obj.name or "").strip() == name:
+                    return True
+                if (
+                    obj.getRoleName() in {"text", "label"}
+                    and accessible_text(obj).strip() == name
+                ):
+                    return True
+                if depth < 2:
+                    pending.extend((child, depth + 1) for child in obj)
+            return False
+
+        def folder_row(name):
+            current = dialog()
             if current is None:
-                break
-            if accessible_text(current).strip().rstrip("/") != str(folder).rstrip("/"):
-                raise AcceptanceError("Folder location changed before navigation")
-            xdo("key", "Return")
-            try:
-                wait_for(
-                    lambda: not dialogs()
-                    or (
-                        focused_dialog() is not None
-                        and focused_edit(focused_dialog()) is None
-                    ),
-                    "folder navigation",
-                    3,
-                )
-                break
-            except AcceptanceError:
-                # GTK may apply path completion on the first Return.
-                continue
-        else:
-            raise AcceptanceError("Folder location did not navigate")
-        if not dialogs():
-            return
+                return None
+            for row in find_all(current, row_roles):
+                if matches_name(row, name):
+                    return row
+            return None
+
+        # AT-SPI objects may have a false truth value even when present.
+        wait_for(
+            lambda: folder_row("source") is not None
+            and folder_row("output") is not None,
+            "workspace folder rows",
+            15,
+        )
+        row = wait_for(lambda: folder_row(folder.name), "target folder row", 8)
+        click(row)
+
+        def selected():
+            row = folder_row(folder.name)
+            if row is None:
+                return False
+            current = row
+            for _ in range(4):
+                if current is None:
+                    break
+                if (
+                    current.getRoleName() in container_roles
+                    and current.getState().contains(pyatspi.STATE_SELECTED)
+                ):
+                    return True
+                parent = current.parent
+                if parent is not None:
+                    try:
+                        selection = parent.querySelection()
+                        for i in range(min(selection.nSelectedChildren, 100)):
+                            child = selection.getSelectedChild(i)
+                            if child is not None and matches_name(child, folder.name):
+                                return True
+                    except Exception:  # noqa: S110
+                        pass
+                if parent is None or parent.getRoleName() not in container_roles:
+                    break
+                current = parent
+            return False
+
+        wait_for(selected, "target folder selection", 8)
 
         def confirm():
-            dlg = focused_dialog()
-            if dlg is not None:
-                for name in (
-                    "Select",
-                    "Choose",
-                    "Open",
-                    "Select Folder",
-                    "Choose Folder",
-                ):
-                    buttons = find_all(dlg, {"push button", "button"}, name)
-                    for button in buttons:
-                        if button.getState().contains(pyatspi.STATE_SENSITIVE):
-                            return button
+            current = dialog()
+            if current is None:
+                return None
+            for name in ("Select", "Choose", "Open", "Select Folder", "Choose Folder"):
+                for button in find_all(current, {"push button", "button"}, name):
+                    if button.getState().contains(pyatspi.STATE_SENSITIVE):
+                        return button
             return None
 
-        click(wait_for(confirm, "folder chooser confirmation", 10))
+        try:
+            button = wait_for(confirm, "enabled folder confirmation", 4)
+        except AcceptanceError:
+            # Some GTK versions require entering the selected directory first.
+            row = wait_for(lambda: folder_row(folder.name), "selected folder row", 4)
+            if not selected():
+                raise AcceptanceError("Folder selection changed before navigation")
+            x, y, width, height = bounds(row)
+            xdo(
+                "mousemove",
+                x + width // 2,
+                y + height // 2,
+                "click",
+                "--repeat",
+                2,
+                "1",
+            )
+            button = wait_for(confirm, "folder confirmation after navigation", 10)
+        click(button)
         wait_for(
-            lambda: not dialogs(),
+            lambda: not find_all(self.desktop, {"dialog", "file chooser"}),
             "folder chooser to close",
         )
 

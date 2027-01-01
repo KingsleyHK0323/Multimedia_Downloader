@@ -10,6 +10,16 @@ const download = read("frontend/src/tabs/DownloadTab.svelte");
 const convert = read("frontend/src/tabs/ConvertTab.svelte");
 const observer = read("tests/windows-msi/observe-download.ps1");
 const convertObserver = read("tests/windows-msi/observe-convert-folder-picker.ps1");
+const english = JSON.parse(read("locales/en.json"));
+
+// OpenAI-Codex_Source_Code_5: verify distinct native and manual button names.
+assert.equal(english.convert_add_paths, "Add entered paths");
+assert.match(english.btn_add_files, /^\+\s*Add Files$/);
+assert.match(convert, /onclick=\{pickFiles\}[^>]*>\{tr\("btn_add_files"\)\}/);
+assert.match(convert, /onclick=\{addTyped\}[^>]*>\{tr\("convert_add_paths"\)\}<\/button>/);
+// OpenAI-Codex_Source_Code_5: support the pinned base's duplicate labels and the new layout only.
+assert.match(convertObserver, /\$fileAdds\.Count -eq 2 -and \$pathAdds\.Count -eq 0[\s\S]*?\$typedAdd = \$fileAdds\[1\]/);
+assert.match(convertObserver, /\$fileAdds\.Count -eq 1 -and \$pathAdds\.Count -eq 1[\s\S]*?\$typedAdd = \$pathAdds\[0\]/);
 
 assert.match(rust, /async fn select_output_folder[\s\S]*?blocking_pick_folder\(\)[\s\S]*?transpose\(\)/);
 assert.match(rust, /async fn select_convert_folder[\s\S]*?blocking_pick_folder\(\)[\s\S]*?transpose\(\)/);

@@ -668,13 +668,26 @@ public static class OpenAICodexIssue160NativeWindow {
     }
     $inputEvidence = Set-Input $panel $expectedInputPath
     $inputPathValue = $inputEvidence.observedValue
-    # OpenAI-Codex_Source_Code_5: distinguish the native picker from the manual action.
-    $nativeAdd = Wait-For {
-        Find-ByCaption $panel $button '^\+\s*Add Files$'
-    } 'the unique native Convert Add Files button' 8
-    $typedAdd = Wait-For {
-        Find-ByCaption $panel $button '^Add entered paths$'
-    } 'the unique Convert Add entered paths button' 8
+    # OpenAI-Codex_Source_Code_5: accept only the legacy or distinct button layout.
+    $fileAdds = @()
+    $pathAdds = @()
+    foreach ($candidate in $panel.FindAll(
+            [System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.PropertyCondition]::new($typeProperty, $button))) {
+        if ($candidate.Current.Name -match '^\+\s*Add Files$') { $fileAdds += $candidate }
+        elseif ($candidate.Current.Name -ceq 'Add entered paths') { $pathAdds += $candidate }
+    }
+    if ($fileAdds.Count -eq 2 -and $pathAdds.Count -eq 0) {
+        $buttonMode = 'legacy'
+        $typedAdd = $fileAdds[1]
+        $buttonIndex = 1
+    } elseif ($fileAdds.Count -eq 1 -and $pathAdds.Count -eq 1) {
+        $buttonMode = 'distinct'
+        $typedAdd = $pathAdds[0]
+        $buttonIndex = 0
+    } else {
+        throw "Unexpected Convert add buttons: $($fileAdds.Count) file, $($pathAdds.Count) entered paths."
+    }
     Show-Control $typedAdd
     if (-not $typedAdd.Current.IsEnabled -or $typedAdd.Current.IsOffscreen) {
         throw 'The Convert Add entered paths button is not enabled and visible.'
@@ -684,16 +697,20 @@ public static class OpenAICodexIssue160NativeWindow {
         throw 'The typed-path Add Files button has no InvokePattern.'
     }
     $inputControlName = $inputEvidence.controlName
-    $enteredPathsButtonName = $typedAdd.Current.Name
-    $nativeFilesButtonName = $nativeAdd.Current.Name
+    $addFilesButtonName = $typedAdd.Current.Name
+    $fileButtonNames = @($fileAdds | ForEach-Object { $_.Current.Name })
+    $pathButtonNames = @($pathAdds | ForEach-Object { $_.Current.Name })
     $addInvoke.Invoke()
     $evidence.typedInput = [ordered]@{
         controlName = $inputControlName
         expectedPath = $expectedInputPath
         observedValue = $inputPathValue
         matched = [string]::Equals($inputPathValue, $expectedInputPath, [StringComparison]::Ordinal)
-        addEnteredPathsButtonName = $enteredPathsButtonName
-        nativeAddFilesButtonName = $nativeFilesButtonName
+        buttonMode = $buttonMode
+        addFilesButtonName = $addFilesButtonName
+        addFilesButtonIndex = $buttonIndex
+        fileButtonNames = $fileButtonNames
+        pathButtonNames = $pathButtonNames
         valuePatternAvailable = $inputEvidence.valuePatternAvailable
         valuePatternSetValueSucceeded = $inputEvidence.valuePatternSetValueSucceeded
         valuePatternError = $inputEvidence.valuePatternError

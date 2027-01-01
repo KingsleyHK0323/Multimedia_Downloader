@@ -438,6 +438,54 @@ def collect_convert_output_diagnostics(output_directory, expected_output, report
     return errors
 
 
+# OpenAI-Codex_Source_Code_5: validate the complete observed button layout.
+def valid_convert_add_buttons(typed_input):
+    """Check the clicked button against the exact observed layout.
+
+    >>> legacy = dict(buttonMode="legacy", fileButtonNames=["+ Add Files"] * 2,
+    ...               pathButtonNames=[], addFilesButtonIndex=1, addFilesButtonName="+ Add Files")
+    >>> distinct = dict(buttonMode="distinct", fileButtonNames=["+ Add Files"],
+    ...                 pathButtonNames=["Add entered paths"], addFilesButtonIndex=0,
+    ...                 addFilesButtonName="Add entered paths")
+    >>> valid_convert_add_buttons(legacy), valid_convert_add_buttons(distinct)
+    (True, True)
+    >>> valid_convert_add_buttons(dict(legacy, pathButtonNames=["Add entered paths"]))
+    False
+    >>> valid_convert_add_buttons(dict(distinct, addFilesButtonName="+ Add Files"))
+    False
+    >>> valid_convert_add_buttons(dict(legacy, addFilesButtonIndex=True))
+    False
+    >>> valid_convert_add_buttons(dict(distinct, fileButtonNames=["+ Add Files"] * 2))
+    False
+    >>> valid_convert_add_buttons(dict(legacy, addFilesButtonIndex=0))
+    False
+    >>> valid_convert_add_buttons(dict(distinct, pathButtonNames=[]))
+    False
+    """
+    files = typed_input.get("fileButtonNames")
+    paths = typed_input.get("pathButtonNames")
+    index = typed_input.get("addFilesButtonIndex")
+    if (
+        not isinstance(files, list)
+        or not isinstance(paths, list)
+        or not all(
+            isinstance(name, str) and re.fullmatch(r"\+\s*Add Files", name)
+            for name in files
+        )
+        or not all(
+            isinstance(name, str) and name == "Add entered paths" for name in paths
+        )
+        or type(index) is not int
+    ):
+        return False
+    mode = typed_input.get("buttonMode")
+    if mode == "legacy" and len(files) == 2 and not paths and index == 1:
+        return typed_input.get("addFilesButtonName") == files[1]
+    if mode == "distinct" and len(files) == 1 and len(paths) == 1 and index == 0:
+        return typed_input.get("addFilesButtonName") == paths[0]
+    return False
+
+
 def run_convert(
     app, conversion_input, output_directory, evidence_path, context, report
 ):
@@ -522,8 +570,7 @@ def run_convert(
         or typed_input.get("matched") is not True
         or not isinstance(typed_input.get("expectedPath"), str)
         or not isinstance(typed_input.get("observedValue"), str)
-        or typed_input.get("addEnteredPathsButtonName") != "Add entered paths"
-        or not isinstance(typed_input.get("nativeAddFilesButtonName"), str)
+        or not valid_convert_add_buttons(typed_input)
         or not isinstance(typed_input.get("valuePatternAvailable"), bool)
         or not isinstance(typed_input.get("valuePatternSetValueSucceeded"), bool)
         or typed_input.get("valuePatternAvailable") is not True
@@ -531,7 +578,6 @@ def run_convert(
         or typed_input.get("keyboardCharacterInput") is not True
         or typed_input.get("expectedPath") != expected_input_path
         or typed_input.get("observedValue") != expected_input_path
-        or not re.fullmatch(r"\+\s*Add Files", typed_input["nativeAddFilesButtonName"])
     ):
         raise RuntimeError(
             "Convert GUI evidence did not confirm the typed path and distinct add buttons."
