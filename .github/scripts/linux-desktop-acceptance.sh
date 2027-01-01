@@ -11,21 +11,32 @@ build() {
   "${BUILD_PYTHON:?}" -m venv "$temp/linux-qa-venv"
   "$temp/linux-qa-venv/bin/python" -m pip install pyinstaller yt-dlp mutagen brotli certifi requests websockets
   "$temp/linux-qa-venv/bin/pyinstaller" packaging/engine_sidecar.spec --noconfirm --distpath packaging/dist --workpath packaging/build
-  local url fetched=false binary
-  for url in \
-    https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz \
-    https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz; do
-    if curl -fL --retry 3 --max-time 300 -o "$temp/linux-qa-ffmpeg.tar.xz" "$url" && xz -t "$temp/linux-qa-ffmpeg.tar.xz"; then
-      fetched=true
-      break
-    fi
-  done
-  [[ "$fetched" == true ]]
-  mkdir "$temp/linux-qa-ffmpeg"
-  tar -xf "$temp/linux-qa-ffmpeg.tar.xz" -C "$temp/linux-qa-ffmpeg"
-  binary="$(find "$temp/linux-qa-ffmpeg" -type f -name ffmpeg -print -quit)"
-  [[ -n "$binary" ]]
-  cp "$binary" packaging/dist/engine_sidecar/ffmpeg
+  # OpenAI-Codex_GitHub_REPO_Manager: PyPI imageio-ffmpeg 0.6.0, Linux x86_64.
+  local wheel="$temp/imageio-ffmpeg-0.6.0-linux-x86_64.whl"
+  local url="https://files.pythonhosted.org/packages/a0/2d/43c8522a2038e9d0e7dbdf3a61195ecc31ca576fb1527a528c877e87d973/imageio_ffmpeg-0.6.0-py3-none-manylinux2014_x86_64.whl"
+  local sha="c7e46fcec401dd990405049d2e2f475e2b397779df2519b544b8aab515195282"
+  curl --fail --location --silent --show-error --retry 3 --max-time 300 --proto '=https' --proto-redir '=https' --tlsv1.2 \
+    --output "$wheel" "$url"
+  printf '%s  %s\n' "$sha" "$wheel" | sha256sum --check -
+  /usr/bin/python3 - "$wheel" packaging/dist/engine_sidecar/ffmpeg <<'PYTHON'
+import shutil, stat, sys, zipfile
+
+def extract_ffmpeg(wheel, output):
+    name = "imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2"
+    with zipfile.ZipFile(wheel) as archive:
+        matches = [entry for entry in archive.infolist() if entry.filename == name]
+        if len(matches) != 1:
+            raise SystemExit("Expected exactly one FFmpeg entry")
+        entry = matches[0]
+        kind = stat.S_IFMT(entry.external_attr >> 16)
+        if entry.is_dir() or kind not in (0, stat.S_IFREG) or entry.file_size <= 0:
+            raise SystemExit("Invalid FFmpeg entry")
+        with archive.open(entry) as source:
+            shutil.copyfileobj(source, output)
+
+with open(sys.argv[2], "wb") as output:
+    extract_ffmpeg(sys.argv[1], output)
+PYTHON
   chmod +x packaging/dist/engine_sidecar/ffmpeg
   packaging/dist/engine_sidecar/ffmpeg -version >/dev/null
   npm ci --no-audit --no-fund
