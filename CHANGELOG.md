@@ -12,6 +12,12 @@
 
 ### Unreleased
 
+- Add a unified Video/Audio Download page with separate drafts and previews,
+  and desktop update checks with verified installation, explicit consent and
+  manual fallback for unsupported or unconfigured installations. Document
+  Tauri updater signing, its distinction from OS publisher certification, and
+  the manual upgrade required for older installations.
+  (OpenAI-Codex_Source_Code_5)
 - Improve first-conversion guidance, manual output selection, theme readability,
   Linux startup instructions and environment diagnostics. (OpenAI-Codex_Source_Code_5)
 

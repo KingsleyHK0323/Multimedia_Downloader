@@ -109,7 +109,14 @@ assert.ok(/detail\.kind !== "media"/.test(component), "inspection rejects a non-
 assert.ok(/entry\.media_id.*inspected\.media_id/.test(component), "inspection confirms media identity before merging");
 assert.ok(/entry\.extractor.*inspected\.extractor/.test(component), "inspection rejects a conflicting extractor identity");
 assert.ok(/url: item\.url/.test(component), "inspection retains the original entry URL");
-assert.ok(/aria-describedby="download-subtitle-choice-help"/.test(component), "subtitle selection limit is associated with each language checkbox");
+// OpenAI-Codex_Source_Code: each mounted mode has its own subtitle help reference.
+const helpId = component.match(/<p id=\{`([^`]+)`\}[^>]*class="mb-2 text-xs/)?.[1];
+const helpReference = component.match(/aria-describedby=\{`([^`]+)`\}/)?.[1];
+assert.equal(helpId, "download-subtitle-choice-help-${mode}", "subtitle help must be unique per mode");
+assert.equal(helpReference, helpId, "each language checkbox must reference its own help");
+const helpFor = (mode) => helpId.replace("${mode}", mode);
+assert.notEqual(helpFor("video"), helpFor("audio"));
+assert.match(component, /<label[^>]*>\s*<input type="checkbox"(?:(?!<\/label>)[\s\S])*?aria-describedby=\{`download-subtitle-choice-help-\$\{mode\}`/);
 
 const subtitleHandlers = component.match(/function setSubtitlesEnabled\(enabled: boolean\) \{[\s\S]*?\r?\n  \}(?=\r?\n\s*function toggleSubtitleLanguage)/)?.[0] +
   "\n" + component.match(/function toggleSubtitleLanguage\(language: string, checked: boolean\) \{[\s\S]*?\r?\n  \}/)?.[0];

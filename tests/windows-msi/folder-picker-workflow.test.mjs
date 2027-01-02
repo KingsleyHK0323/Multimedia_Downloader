@@ -83,6 +83,14 @@ assert.doesNotMatch(downloadObserver, /SetWindowTextNative/);
 assert.match(downloadObserver, /observedNormalizedPath = \$normalizedPath/);
 assert.match(downloadObserver, /mechanism = 'UIA ValuePattern\.SetValue when supported, then focused per-character keyboard input and WM_GETTEXT'/);
 assert.match(downloadObserver, /Find-ByProperty \$window \$idProperty \$PanelId/);
+// OpenAI-Codex_Source_Code_4: retain legacy MSI coverage while navigating unified tabs.
+assert.match(downloadObserver, /Find-ByProperty \$window \$idProperty 'panel-download'/);
+assert.match(downloadObserver, /Select-InstalledTab \$downloadTab 'panel-download'/);
+assert.match(downloadObserver, /Find-ByProperty \$window \$idProperty 'download-mode-video'/);
+assert.match(downloadObserver, /Select-InstalledTab \$videoTab 'panel-video'/);
+assert.ok(downloadObserver.indexOf("Select-InstalledTab $videoTab 'panel-video'") <
+  downloadObserver.indexOf("Set-Stage 'find-video-download-controls'"));
+assert.match(downloadObserver, /if \(\$null -ne \$unifiedPanel\)/);
 assert.match(downloadObserver, /Wait-ForSelectedPath 'panel-video' '\^Save Location\\b'/);
 assert.match(downloadObserver, /TrimEnd\(\[char\]13, \[char\]10\)/);
 assert.match(downloadObserver, /nativePathVerificationObservations/);

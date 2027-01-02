@@ -1,2 +1,3 @@
 /** Shared tab identifiers — used by App (routing) and TabBar (navigation). */
-export type TabId = "video" | "music" | "convert" | "log";
+// OpenAI-Codex_Source_Code: group the download modes under one navigation tab.
+export type TabId = "download" | "convert" | "log";
