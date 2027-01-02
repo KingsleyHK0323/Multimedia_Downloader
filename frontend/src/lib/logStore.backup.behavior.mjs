@@ -6,7 +6,8 @@ import { stripTypeScriptTypes } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redactLog } from "./operation.ts";
-import { verificationCode, diagnoseExecutionError } from "./executionDiagnostics.ts"; // OpenAI-Codex_Source_Code_3
+import { supportCodeFor, supportCatalog, isSupportCode } from "./supportCodes.ts";
+import { verificationCode, diagnoseExecutionError, latestExecutionFailure } from "./executionDiagnostics.ts"; // OpenAI-Codex_Source_Code_3
 
 export function runLogStoreChecks(overrides = {}) {
   const source = (name, path) => {
@@ -17,7 +18,7 @@ export function runLogStoreChecks(overrides = {}) {
   const store = source("store", "../store.ts");
   const app = source("app", "../App.svelte");
   const log = source("log", "../tabs/LogTab.svelte");
-  const signature = 'export function pushLog(level: string, text: string, metadata?: Pick<LogEntry, "eventKey" | "operationId" | "diagnosticCode" | "itemIndex" | "itemTotal">): void {';
+  const signature = 'export function pushLog(level: string, text: string, metadata?: Pick<LogEntry, "eventKey" | "operationId" | "diagnosticCode" | "supportCode" | "itemIndex" | "itemTotal">): void {';
   const start = store.indexOf(signature);
   const end = store.indexOf("\n}", start);
   assert.ok(start >= 0 && end > start, "log append function must exist");
@@ -29,7 +30,7 @@ export function runLogStoreChecks(overrides = {}) {
   function appender(scrub = redactLog) {
     let entries = [];
     const logs = { update: (fn) => { entries = fn(entries); } };
-    const pushLog = new Function("logs", "redactLog", `let _seq = 0; const MAX_LOGS = 2000; ${appendCode}; return pushLog;`)(logs, scrub);
+    const pushLog = new Function("logs", "redactLog", "isSupportCode", `let _seq = 0; const MAX_LOGS = 2000; ${appendCode}; return pushLog;`)(logs, scrub, isSupportCode);
     return { pushLog, entries: () => entries };
   }
   const exportLine = log.split("\n").find((line) => line.trimStart().startsWith("const text = $logs.map("));
@@ -89,28 +90,87 @@ export function runLogStoreChecks(overrides = {}) {
   assert.ok(callbackStart >= 0 && callbackEnd > callbackStart, "app event callback must exist");
   const callbackCode = stripTypeScriptTypes(`function handle(e: unknown) {${app.slice(callbackStart + marker.length, callbackEnd)}\n}`);
   const marks = [], progressUpdates = [];
-  class Translator { t(key, fmt) { return key === "log_item_error" ? `[${fmt.i}/${fmt.t}] Error: ${fmt.err}` : key.startsWith("diagnostic_") ? key : `Fetch ${fmt?.url}`; } }
-  const handle = new Function("pushLog", "Translator", "$lang", "$activeOperation", "markDownloadItem", "progress", "busy", "verificationCode", "diagnoseExecutionError", `${callbackCode}; return handle;`)(
+  class Translator { t(key, fmt) { return key === "log_item_error" ? `[${fmt.i}/${fmt.t}] Error: ${fmt.err}` : (key.startsWith("diagnostic_") || key.startsWith("support_")) ? key : `Fetch ${fmt?.url}`; } }
+  const handle = new Function("pushLog", "Translator", "$lang", "$activeOperation", "markDownloadItem", "progress", "busy", "verificationCode", "diagnoseExecutionError", "supportCodeFor", "supportCatalog", `${callbackCode}; return handle;`)(
     current.pushLog, Translator, "en", "download", (...args) => marks.push(args),
-    { set: (value) => progressUpdates.push(value) }, { set: () => {} }, verificationCode, diagnoseExecutionError,
+    { set: (value) => progressUpdates.push(value) }, { set: () => {} }, verificationCode, diagnoseExecutionError, supportCodeFor, supportCatalog,
   );
+  handle({ type: "log", key: "log_convert_error", level: "err", operation_id: "conversion-a",
+    fmt: { i: 1, t: 2, err: "Permission denied\n/private/SYNTHETIC_SECRET" } });
+  const converted = current.entries().at(-1);
+  equal(converted.supportCode, "MMD-2002", "conversion retains the safe per-item code");
+  equal([converted.itemIndex, converted.itemTotal], [1, 2], "conversion retains its item position");
+  ok(!JSON.stringify(converted).includes("SYNTHETIC_SECRET"), "conversion omits raw details");
+  handle({ type: "log", key: "log_item_error", level: "err", operation_id: "download-a",
+    fmt: { i: 2, t: 3, err: "No space left on device\n/private/SYNTHETIC_SECRET" } });
+  equal(marks.at(-1), [1, "error", undefined, "MMD-2001"], "download receives the confirmed item code");
+  ok(!JSON.stringify(current.entries().at(-1)).includes("SYNTHETIC_SECRET"), "download omits raw details");
   // OpenAI-Codex_Source_Code_3: keep only safe diagnostic metadata from real event wiring.
   handle({ type: "log", key: "log_item_error", level: "err", operation_id: "synthetic", fmt: {
     i: 2, t: 3, err: "[YOUTUBE_VERIFICATION_REQUIRED] https://example.invalid/?token=SYNTHETIC_PRIVATE_42",
   } });
   const diagnostic = current.entries().at(-1);
-  equal(diagnostic.text, "[2/3] Error: diagnostic_cause_youtube_verification", "item position and translated cause are retained");
+  equal(diagnostic.text, "[2/3] Error: support_1001_cause", "item position and translated cause are retained");
   equal(diagnostic.diagnosticCode, "[YOUTUBE_VERIFICATION_REQUIRED]", "only the fixed code is stored");
   ok(!JSON.stringify(diagnostic).includes("SYNTHETIC_PRIVATE_42"), "raw diagnostic is not stored");
+  const markStart = store.indexOf("export function markDownloadItem(");
+  const markEnd = store.indexOf("\n}", markStart);
+  assert.ok(markStart >= 0 && markEnd > markStart, "live item updater exists");
+  const markSource = stripTypeScriptTypes(store.slice(markStart, markEnd + 2)).replace(/^export /, "");
+  let rows = [{ url: "synthetic", status: "pending" }], live = true;
+  const update = new Function("downloadItems", "downloadBatchAcceptsEvents", "isSupportCode", "supportCatalog", markSource + "; return markDownloadItem;")(
+    { update: (fn) => { rows = fn(rows); } }, () => live, isSupportCode, supportCatalog);
+  update(0, "error", undefined, "MMD-2001");
+  equal(rows[0].supportCode, "MMD-2001", "known download failure is retained");
+  update(0, "error", "[YOUTUBE_VERIFICATION_REQUIRED]", "MMD-2001");
+  equal([rows[0].diagnosticCode, rows[0].supportCode], ["[YOUTUBE_VERIFICATION_REQUIRED]", undefined], "conflicting codes are rejected");
+  update(0, "error", undefined, "MMD-9999");
+  equal(rows[0].supportCode, undefined, "unknown code is rejected");
+  update(0, "error", undefined, "MMD-4002");
+  equal(rows[0].supportCode, undefined, "operation notices cannot become item failures");
+  const beforeInvalid = rows; update("length", "error", undefined, "MMD-2001");
+  equal(rows, beforeInvalid, "invalid indices do not change the batch");
+  live = false; update(0, "error", undefined, "MMD-2001");
+  equal(rows[0].supportCode, undefined, "late events cannot change terminal rows");
+  const noticeMarker = "api.onOperationUncertain((notice) => {";
+  const noticeStart = app.indexOf(noticeMarker), noticeEnd = app.indexOf("\n    });", noticeStart);
+  assert.ok(noticeStart >= 0 && noticeEnd > noticeStart, "operation notice handler exists");
+  const noticeBody = app.slice(noticeStart + noticeMarker.length, noticeEnd);
+  const notices = new Function("let disposed=false, operationUncertain=false, showUncertainNotice=false, operationOutcome=null, noticeOperation=\"operation\", $activeOperation=null; const send=(notice)=>{" + noticeBody +
+    "}; return { send, active(value){$activeOperation=value;}, state(){return {operationUncertain,showUncertainNotice,operationOutcome,noticeOperation};} };")();
+  notices.active("download"); notices.send("result_lost");
+  equal(notices.state().noticeOperation, "download", "lost result captures download operation");
+  notices.send("result_unknown");
+  equal(notices.state().noticeOperation, "download", "unknown result captures download operation");
+  for (const branch of ["operationUncertain && showUncertainNotice", "operationOutcome"]) {
+    const start = app.indexOf("{#if " + branch + "}");
+    const end = app.indexOf("\n  {/if}", start);
+    assert.ok(start >= 0 && end > start, "notice branch exists: " + branch);
+    ok(app.slice(start, end).includes("<SupportNotice code={outcomeCode} operation={noticeOperation} compact />"),
+      "notice branch uses its captured operation: " + branch);
+  }
+  notices.active("convert"); notices.send("uncertain");
+  equal(notices.state(), { operationUncertain: true, showUncertainNotice: true, operationOutcome: null, noticeOperation: "convert" }, "uncertainty clears an old outcome");
+  notices.active(null); notices.send("result_unknown");
+  equal(notices.state().noticeOperation, "operation", "unknown operation uses a generic scope");
+  notices.send("recovered");
+  equal(notices.state(), { operationUncertain: false, showUncertainNotice: false, operationOutcome: null, noticeOperation: "operation" }, "recovery clears stale notices");
   const displaySource = log.match(/function displayLog\(line: LogEntry\): string \{[\s\S]*?\n  \}/)?.[0];
   assert.ok(displaySource, "localized log renderer must exist");
-  const renderFor = (language) => new Function("tr", "diagnoseExecutionError",
+  const renderFor = (language) => new Function("tr", "diagnoseExecutionError", "supportCatalog",
     `${stripTypeScriptTypes(displaySource)}; return displayLog;`)(
       (key, fmt) => key === "log_item_error" ? `${language} [${fmt.i}/${fmt.t}] ${fmt.err}` : `${language} ${key}`,
-      diagnoseExecutionError,
+      diagnoseExecutionError, supportCatalog,
     );
-  equal(renderFor("en")(diagnostic), "en [2/3] en diagnostic_cause_youtube_verification", "English keeps the item position");
-  equal(renderFor("zh_tw")(diagnostic), "zh_tw [2/3] zh_tw diagnostic_cause_youtube_verification", "language changes retranslate the safe code");
+  equal(renderFor("en")(diagnostic), "MMD-1001 · en [2/3] en support_1001_cause", "English keeps the item position");
+  equal(renderFor("zh_tw")(diagnostic), "MMD-1001 · zh_tw [2/3] zh_tw support_1001_cause", "language changes retranslate the safe code");
+  const first = { level: "err", eventKey: "log_item_error", operationId: "a", supportCode: "MMD-1003" };
+  const other = { level: "err", eventKey: "log_convert_error", operationId: "b", supportCode: "MMD-2002" };
+  equal(latestExecutionFailure([first, other, { level: "err", eventKey: "log_all_failed", operationId: "a" }]), first, "aggregate selects its own item");
+  equal(latestExecutionFailure([other, { level: "err", eventKey: "log_all_failed", operationId: "a" }]), null, "aggregate never selects another operation");
+  equal(latestExecutionFailure([first, { level: "info", eventKey: "log_item_start", operationId: "b" }]), null, "new operation hides old failure");
+  const noFfmpeg = { level: "err", eventKey: "log_no_ffmpeg", operationId: "b" };
+  equal(latestExecutionFailure([noFfmpeg, { level: "err", eventKey: "log_all_convert_failed", operationId: "b" }]), noFfmpeg, "legacy tool failure remains available");
   for (const key of ["log_hint_youtube_verification", "log_hint_cookie_database"]) {
     equal(renderFor("zh_tw")({ eventKey: key, text: "old language" }), `zh_tw ${key}`, "known hints retranslate");
   }

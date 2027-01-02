@@ -3,6 +3,8 @@
   import { localizedVerification, previewVerificationGroups } from "../lib/executionDiagnostics";
   import { Square, Link2, Clock, Loader2, CheckCircle2, XCircle } from "lucide-svelte";
   import Card from "../components/Card.svelte";
+  import SupportNotice from "../components/SupportNotice.svelte";
+  import { isSupportCode, supportCodeFor, type SupportCode } from "../lib/supportCodes";
   import ProgressBar from "../components/ProgressBar.svelte";
   import { api, selectOutputFolder, IS_TAURI, IS_WEB, IS_MOCK, type Formats, type PlaylistPreview, type PlaylistPreviewEntry } from "../api";
   import { t, progress, busy, activeOperation, eventReady, downloadItems, downloadMode } from "../store";
@@ -60,6 +62,8 @@
   let playlistPreviewInFlight = $state(false);
   let previewDetailInFlight = $state(0);
   let playlistPreviewError = $state("");
+  let previewSupportCode = $state<SupportCode | null>(null);
+  let downloadSupportCode = $state<SupportCode | null>(null);
   // OpenAI-Codex_Source_Code_3: distinguish a bounded wait from a preview failure.
   let playlistPreviewTimedOut = $state(false);
   let playlistSelectedEntryIds = $state<string[]>([]);
@@ -185,6 +189,7 @@
       playlistPreview = null;
       playlistSelectedEntryIds = [];
       playlistPreviewError = "";
+      previewSupportCode = null;
       playlistPreviewTimedOut = false;
     }
     observedPlaylistPreviewInputKey = key;
@@ -193,6 +198,7 @@
   async function previewPlaylist() {
     if (IS_MOCK || !urlList.length || playlistPreviewLoading || playlistPreviewInFlight || $busy || !$eventReady || !validCookieFile) return;
     previewRequiresRefresh = true;
+    previewSupportCode = null;
     playlistPreviewTimedOut = false;
     let requestedUrls: string[];
     try {
@@ -259,6 +265,8 @@
       loadedPlaylistPreviewKey = "";
       playlistSelectedEntryIds = [];
       playlistPreviewTimedOut = timedOut;
+      previewSupportCode = timedOut ? null : supportCodeFor(e);
+      if (!timedOut && !previewSupportCode) return;
       playlistPreviewError = timedOut ? tr("download_preview_timeout")
         : localizedVerification(e, tr) ?? safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
     } finally {
@@ -336,6 +344,8 @@
     const requestId = playlistPreviewRequestId;
     previewDetailLoadingIds = [...previewDetailLoadingIds, entry.entry_id];
     previewDetailInFlight++;
+    previewSupportCode = null;
+    playlistPreviewError = "";
     try {
       const detail = await api.previewPlaylist({
         url: entry.url, mode, video_fmt: videoFmt, audio_fmt: audioFmt,
@@ -360,6 +370,9 @@
           : item),
       };
     } catch (e) {
+      if (requestId !== playlistPreviewRequestId || key !== playlistPreviewInputKey || !playlistPreview) return;
+      previewSupportCode = supportCodeFor(e);
+      if (!previewSupportCode) return;
       playlistPreviewError = localizedVerification(e, tr) ?? safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
     } finally {
       previewDetailInFlight--;
@@ -410,6 +423,7 @@
     lastPreviewSelectionIndex = null;
     previewDetailLoadingIds = [];
     playlistPreviewError = "";
+    previewSupportCode = null;
     playlistPreviewTimedOut = false;
   }
 
@@ -426,6 +440,7 @@
     if (!batchToken || $busy) return;
     busy.set(true);
     activeOperation.set("download");
+    downloadSupportCode = null;
     downloadResultUnreliable = false;
     const startedUrls = playlistPreviewForRun ? selectedEntries.map((entry) => entry.url) : [...urlList];
     // Lives in the shared store (not local state) so it survives switching
@@ -478,6 +493,9 @@
           status: result.results[i] ? (result.results[i][1] ? "done" : "error") : "skipped",
           // OpenAI-Codex_web_ai: preserve validated per-item terminal errors.
           error: result.results[i]?.[2] ?? "",
+          // OpenAI-Codex_Source_Code: a terminal detail supersedes a provisional event code.
+          diagnosticCode: result.results[i]?.[1] === false && !result.results[i]?.[2]?.trim() ? item.diagnosticCode : undefined,
+          supportCode: result.results[i]?.[1] === false && !result.results[i]?.[2]?.trim() && isSupportCode(item.supportCode) ? item.supportCode : undefined,
         })));
       }
       if (!isCurrentDownloadBatch(batchToken)) return;
@@ -492,12 +510,12 @@
         : notice === "not_started" ? "operation_not_started"
         : notice === "result_unknown" ? "operation_result_unknown"
         : notice === "response_error" ? "operation_response_error" : null;
-      setDownloadBatchPhase(batchToken, noticeKey ? "resolved" : "unknown");
+      const busyCode = notice !== "result_lost" && notice !== "result_unknown" && supportCodeFor(e, false) === "MMD-4001" ? "MMD-4001" : null;
+      setDownloadBatchPhase(batchToken, noticeKey || busyCode ? "resolved" : "unknown");
       if (!isCurrentDownloadBatch(batchToken)) return;
       downloadResultUnreliable = true;
-      // OpenAI-Codex_Source_Code_3: only confirmed errors may include safe detail.
-      const detail = () => safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
-      toast(noticeKey ? (notice === "response_error" ? `${tr(noticeKey)} ${detail()}` : tr(noticeKey)) : detail(), "err");
+      downloadSupportCode = busyCode ?? (notice === "response_error" ? supportCodeFor(e) : null);
+      if (!downloadSupportCode && !noticeKey) toast(tr("support_unconfirmed"), "err");
     } finally {
       if (isCurrentDownloadBatch(batchToken)) {
       busy.set(false);
@@ -537,9 +555,10 @@
   // OpenAI-Codex_Source_Code: reuse the existing stop guard from the other mode.
   export function requestStop() { return stop(); }
 
-  // OpenAI-Codex_web_ai: fail closed when formatting an item error.
-  function downloadItemErrorText(error: string): string {
-    return localizedVerification(error, tr) ?? safeAiErrorText(() => redactLog(error));
+  // OpenAI-Codex_Source_Code: classify only confirmed item failures.
+  function downloadItemSupportCode(item: { status: string; error?: string; supportCode?: unknown }): SupportCode | null {
+    if (item.status !== "error") return null;
+    return isSupportCode(item.supportCode) ? item.supportCode : supportCodeFor({ ...item, message: item.error });
   }
 
   const inputCls =
@@ -600,7 +619,9 @@
     {:else if urlList.length > 20}
       <p class="mt-2 text-xs text-amber-700 dark:text-amber-400">{tr("download_preview_url_limit", { limit: 20 })}</p>
     {/if}
-    {#if playlistPreviewError}
+    {#if previewSupportCode}
+      <SupportNotice code={previewSupportCode} operation="preview" compact />
+    {:else if playlistPreviewError}
       <p role="alert" class="mt-2 text-xs text-red-600 dark:text-red-400">{#if playlistPreviewTimedOut}{playlistPreviewError}{:else}{tr("playlist_preview_failed")} {playlistPreviewError}{/if}</p>
     {/if}
     {#if playlistPreviewInFlight && !playlistPreviewLoading && !playlistPreviewError}
@@ -644,16 +665,17 @@
       {#if activePlaylistPreview.failed_input_indices?.length}
         <div role="alert" aria-live="polite">
         {#if otherPreviewFailures.length}
-          <p class="mb-2 text-xs text-amber-700 dark:text-amber-400">
+          <div class="mb-2 text-xs text-amber-700 dark:text-amber-400">
             {tr("playlist_preview_failed_sources", { indices: otherPreviewFailures.join(", ") })}
-          </p>
+            <SupportNotice code="MMD-9000" operation="preview" itemIndex={otherPreviewFailures.length === 1 ? otherPreviewFailures[0] : undefined} itemTotal={activePlaylistPreview.input_count ?? urlList.length} compact />
+          </div>
         {/if}
         <!-- OpenAI-Codex_Source_Code_3: show only recognized diagnostics for failed inputs. -->
         {#each previewDiagnosticGroups as group (group.code)}
-          <p class="mb-2 text-xs text-amber-700 dark:text-amber-400">
+          <div class="mb-2 text-xs text-amber-700 dark:text-amber-400">
             {tr("playlist_preview_failed_sources", { indices: group.indices.join(", ") })}
-            {localizedVerification(group.code, tr)}
-          </p>
+            <SupportNotice code={supportCodeFor(group.code)} operation="preview" itemIndex={group.indices.length === 1 ? group.indices[0] : undefined} itemTotal={activePlaylistPreview.input_count ?? urlList.length} compact />
+          </div>
         {/each}
         </div>
       {/if}
@@ -869,7 +891,7 @@
   {#if $downloadItems.length > 0 && $downloadMode === mode}
     <Card title={tr("ai_tasks_title")}>
       <ul class="flex flex-col gap-1.5">
-        {#each $downloadItems as item}
+        {#each $downloadItems as item, itemIndex}
           <li class="flex flex-wrap items-center gap-2.5 rounded-lg bg-zinc-50 px-3 py-2 text-xs dark:bg-zinc-950">
             {#if item.status === "pending"}<Clock class="size-3.5 shrink-0 text-zinc-400" aria-hidden="true" />
             {:else if item.status === "running"}<Loader2 class="size-3.5 shrink-0 animate-spin text-indigo-500" aria-hidden="true" />
@@ -878,15 +900,8 @@
             {:else}<Clock class="size-3.5 shrink-0 text-amber-500" aria-hidden="true" />{/if}
             <span class="sr-only">{tr(`task_status_${item.status}`)}</span>
             <span class="truncate min-w-0 flex-1 text-zinc-700 dark:text-zinc-300" title={item.url}>{item.label ?? item.url}</span>
-            <!-- OpenAI-Codex_web_ai: display redacted terminal details. -->
-            {#if item.status === "error" && item.error?.trim()}
-            {#if item.error}
-              <span class="basis-full pl-6 whitespace-pre-wrap break-words text-red-600 dark:text-red-400">{downloadItemErrorText(item.error)}</span>
-            {/if}
-            {/if}
-            <!-- OpenAI-Codex_web_ai: show the localized fallback when details are missing. -->
-            {#if item.status === "error" && !item.error?.trim()}
-              <span class="basis-full pl-6 whitespace-pre-wrap break-words text-red-600 dark:text-red-400">{tr("conversion_error_no_details")}</span>
+            {#if downloadItemSupportCode(item)}
+              <div class="basis-full pl-6"><SupportNotice code={downloadItemSupportCode(item)} operation="download" itemIndex={itemIndex + 1} itemTotal={$downloadItems.length} compact /></div>
             {/if}
           </li>
         {/each}
@@ -895,12 +910,10 @@
   {/if}
   {/if}
   {/if}
-  {#if downloadBatchUnknown($downloadItems, mode)}
-  {#if downloadResultUnreliable && $downloadMode === mode}
-    <p role="alert" class="text-sm text-amber-700 dark:text-amber-400">{tr("operation_state_unknown")}</p>
+  {#if downloadSupportCode && $downloadMode === mode}
+    <SupportNotice code={downloadSupportCode} operation="download" />
   {/if}
-  {#if !downloadResultUnreliable && $downloadMode === mode}
-    <p role="alert" class="text-sm text-amber-700 dark:text-amber-400">{tr("operation_state_unknown")}</p>
-  {/if}
+  {#if downloadBatchUnknown($downloadItems, mode) && $downloadMode === mode}
+    <p role="alert" class="text-sm text-amber-700 dark:text-amber-400">{tr("support_unconfirmed")}</p>
   {/if}
 </div>

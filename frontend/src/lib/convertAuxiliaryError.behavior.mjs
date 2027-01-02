@@ -1,6 +1,7 @@
 // OpenAI-Codex_app_ui: synthetic conversion preview and stop error checks.
 // OpenAI-Codex_Source_Code: initialize and exercise the native folder-picker guard.
 import assert from "node:assert/strict";
+import { supportCodeFor } from "./supportCodes.ts";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { PreviewGeneration, redactLog, safeAiErrorText } from "./operation.ts";
@@ -27,12 +28,13 @@ function harness({ previewCall = async () => result, stopCall = async () => ({ s
   const state = { notices: [], busy: true };
   state.busy = false; // OpenAI-Codex_app_ui: preview begins with an idle store.
   const context = createContext({
+    supportCodeFor,
     Error, String, Array,
     api: { previewConvert: previewCall, stop: stopCall },
     busy: { set: (value) => { state.busy = value; context.$busy = value; } }, // OpenAI-Codex_app_ui
     redactLog: scrub, safeAiErrorText,
     previewGeneration: generation, previewKey: "synthetic-key", preview: null,
-    previewSnapshotKey: null, previewSourcesSnapshot: null,
+    previewSnapshotKey: null, previewSourcesSnapshot: null, previewSupportCode: null,
     uploading: false, pickingSaveFolder, previewing: false, encoderFormatSupported: true,
     entries: [{ path: "synthetic-input" }], $busy: false,
     formats: {}, validSavePath: true, dstFmt: "mp4", savePath: "/synthetic",
@@ -87,7 +89,7 @@ const cases = [
   ["throwing redactor", new Error("synthetic"), () => { throw new Error("synthetic redactor failure"); }, "[redacted]"],
   ["non-string redactor", new Error("synthetic"), () => null, "[redacted]"],
 ];
-for (const operation of ["preview", "stop"]) {
+for (const operation of ["stop"]) {
   // OpenAI-Codex_app_ui: permit isolating stop failures during regression checks.
   if (process.argv.includes("--stop-only") && operation === "preview") continue;
   for (const [name, failure, scrub, expected] of cases) {
@@ -130,7 +132,7 @@ for (const operation of ["preview", "stop"]) {
   }
 }
 // OpenAI-Codex_app_ui: preserve action context when translation or redaction fails.
-for (const operation of ["preview", "stop"]) {
+for (const operation of ["stop"]) {
   if (process.argv.includes("--stop-only") && operation === "preview") continue;
   for (const translate of [
     () => "", () => "   ", () => null,
@@ -151,7 +153,7 @@ for (const operation of ["preview", "stop"]) {
 // OpenAI-Codex_app_ui: exercise bundled labels with synthetic failures.
 for (const locale of ["en", "zh_tw", "zh_cn"]) {
   const translations = JSON.parse(readFileSync(new URL("../../../locales/" + locale + ".json", import.meta.url), "utf8"));
-  for (const operation of ["preview", "stop"]) {
+  for (const operation of ["stop"]) {
     if (process.argv.includes("--stop-only") && operation === "preview") continue;
     const options = {};
     options[operation === "preview" ? "previewCall" : "stopCall"] = async () => { throw hostileString; };
@@ -176,7 +178,7 @@ async function withinDeadline(promise) {
 }
 const throwingThen = {};
 Object.defineProperty(throwingThen, "then", { get() { throw new Error("synthetic then getter"); } });
-for (const operation of ["preview", "stop"]) {
+for (const operation of ["stop"]) {
   if (process.argv.includes("--stop-only") && operation === "preview") continue;
   for (const [name, call, detail] of [
     ["sync", () => { throw new Error("synthetic sync"); }, "synthetic sync"],

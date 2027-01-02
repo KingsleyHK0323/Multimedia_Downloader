@@ -1,10 +1,12 @@
+# OpenAI-Codex_repo_manager
 name: 🐛 Bug report
 description: Something isn't working as expected
 labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Thanks for taking the time to file a report. Please fill in as much as you can.
+      value: |
+        Please complete the required fields. Review all text before posting to this public repository. Do not include cookies, credentials, URLs, file paths or personal information.
   - type: input
     id: version
     attributes:
@@ -35,7 +37,7 @@ body:
       label: Steps to reproduce
       placeholder: |
         1. Open the ... tab
-        2. Paste ...
+        2. Select ...
         3. Click ...
     validations:
       required: true
@@ -45,12 +47,23 @@ body:
       label: What did you expect to happen, and what happened instead?
     validations:
       required: true
+  - type: input
+    id: support_code
+    attributes:
+      label: Support code (optional)
+      description: If the app shows a code, enter it here.
+      placeholder: MMD-1001
+  - type: textarea
+    id: support_summary
+    attributes:
+      label: Support summary (optional)
+      description: Copy the summary from the app and paste it here after reviewing it. The app does not send it automatically.
+      placeholder: MMD-1001 · v4.4.0 · Windows · download · failed
   - type: textarea
     id: log
     attributes:
-      label: Run Log output
-      description: Copy the contents of the **Run Log** tab (or the terminal, for the web app). This is the single most useful thing for diagnosis.
-      render: shell
+      label: Additional details (optional)
+      description: Describe any relevant behavior in your own words. Do not paste full logs or include cookies, credentials, URLs, file paths or personal information.
   - type: checkboxes
     id: checks
     attributes:

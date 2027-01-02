@@ -1,5 +1,6 @@
 // OpenAI-Codex_engine_cli: isolated conversion result contract checks.
 import assert from "node:assert/strict";
+import { supportCodeFor } from "./supportCodes.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { operationOutcome } from "./operation.ts";
 import { safeAiErrorText } from "./operation.ts"; // OpenAI-Codex_app_ui
@@ -44,7 +45,7 @@ for (const job of [
   { status: "done" },
 ]) {
   const actual = present(payload(job));
-  assert.deepEqual(actual.messages, [{ key: "conversion_result_unreliable", kind: "err" }]);
+  assert.deepEqual(actual.messages, [{ key: "support_unconfirmed", kind: "err" }]);
   assert.deepEqual(actual.jobs, []);
 }
 assert.deepEqual(present(payload(done)).messages, [{ key: "operation_succeeded", kind: "ok" }]);
@@ -66,7 +67,7 @@ for (const result of [
   payload({ ...done, status: "skipped", download_url: "/files/old" },
     { ...summary, succeeded: 0, skipped: 1 }),
 ]) {
-  assert.deepEqual(present(result).messages, [{ key: "conversion_result_unreliable", kind: "err" }]);
+  assert.deepEqual(present(result).messages, [{ key: "support_unconfirmed", kind: "err" }]);
   assert.deepEqual(present(result).jobs, []);
 }
 
@@ -75,11 +76,10 @@ const catchStart = source.indexOf("    } catch (e) {", oldAssignment);
 const catchEnd = source.indexOf("    } finally {", catchStart);
 assert.ok(catchStart > oldAssignment && catchEnd > catchStart);
 const catchBody = source.slice(catchStart + "    } catch (e) {".length, catchEnd);
-const handleError = new Function("e", "toast", "tr", "redactLog", "safeAiErrorText", "let conversionResultUnreliable = false; let conversionError = \"\";\n" + catchBody);
+const handleError = new Function("e", "toast", "tr", "redactLog", "safeAiErrorText", "supportCodeFor", "let conversionResultUnreliable = false; let conversionSupportCode = null;\n" + catchBody);
 const errors = [];
-handleError(new Error("transport failed"), (key, kind) => errors.push({ key, kind }), (key) => key, (value) => value, safeAiErrorText);
+handleError(new Error("transport failed"), (key, kind) => errors.push({ key, kind }), (key) => key, (value) => value, safeAiErrorText, supportCodeFor);
 assert.deepEqual(errors, [
-  { key: "conversion_result_unreliable", kind: "err" },
-  { key: "transport failed", kind: "err" },
+  { key: "support_unconfirmed", kind: "err" },
 ]);
 console.log("Conversion result presentation contract passed.");

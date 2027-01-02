@@ -25,7 +25,7 @@ const summary = { level: "err", eventKey: "log_all_failed", operationId: "a" };
 assert.equal(latestExecutionFailure([item, summary]), item);
 assert.equal(latestExecutionFailure([item, summary, { level: "info", operationId: "b" }]), null);
 const otherSummary = { ...summary, operationId: "b" };
-assert.equal(latestExecutionFailure([item, summary, otherSummary]), otherSummary);
+assert.equal(latestExecutionFailure([item, summary, otherSummary]), null, "an aggregate without a matching item cannot replace its cause");
 const yt = "[YOUTUBE_VERIFICATION_REQUIRED]", chrome = "[CHROME_COOKIE_DATABASE_UNAVAILABLE]";
 assert.deepEqual(previewVerificationGroups({}), []);
 assert.deepEqual(previewVerificationGroups({ input_count: 4, failed_input_indices: [1, 2, 3, 4, 9], failed_input_diagnostics: [

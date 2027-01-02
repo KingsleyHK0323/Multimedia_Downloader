@@ -1,6 +1,7 @@
 // OpenAI-Codex_app_ui: synthetic conversion error presentation checks.
 // OpenAI-Codex_Source_Code: include native folder-picker state in the start-handler harness.
 import assert from "node:assert/strict";
+import { supportCodeFor } from "./supportCodes.ts";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { operationOutcome, redactLog, safeAiErrorText } from "./operation.ts";
@@ -15,18 +16,18 @@ let checks = 0;
 function equal(actual, expected, message) { assert.deepEqual(actual, expected, message); checks++; }
 function ok(value, message) { assert.ok(value, message); checks++; }
 function harness({ run, scrub = redactLog, initialUnreliable = false, initialError = "", pickingSaveFolder = false }) {
-  const factory = new Function("api", "redactLog", "safeAiErrorText", "operationOutcome", "isValidConversionResult", "settings", [
+  const factory = new Function("api", "redactLog", "safeAiErrorText", "operationOutcome", "isValidConversionResult", "supportCodeFor", "settings", [
     'let uploading=false, pickingSaveFolder=settings.pickingSaveFolder, entries=[{path:"/synthetic/a.mkv"}], $busy=false, $eventReady=true, formats={}, validSavePath=true, encoderFormatSupported=true;',
     'let conflictPolicy="rename", dstFmt="mp4", savePath="/synthetic/out", videoEncoder="software", videoCodec="auto", resolution="source", quality="source", stopping=false, jobs=[];',
-    'let conversionResultUnreliable=settings.initialUnreliable, conversionError=settings.initialError, currentOperation=null;',
+    'let conversionResultUnreliable=settings.initialUnreliable, conversionSupportCode=settings.initialError || null, currentOperation=null;',
     'let preview={jobs:[{src:"display-only",dst:"display-output",source_index:0,included:true}]},previewKey="fresh",previewSnapshotKey="fresh",previewSourcesSnapshot=["/synthetic/a.mkv"];',
     'const messages=[], busy={set(v){$busy=v;}}, activeOperation={set(v){currentOperation=v;}};',
     'const IS_WEB=false, tr=(key)=>key, toast=(text,kind)=>messages.push({text,kind});',
     'function invalidatePreview(){}',
     startCode,
-    'return {start,state:()=>({unreliable:conversionResultUnreliable,error:conversionError,jobs,busy:$busy,currentOperation,messages})};',
+    'return {start,state:()=>({unreliable:conversionResultUnreliable,error:conversionSupportCode || "",jobs,busy:$busy,currentOperation,messages})};',
   ].join("\n"));
-  return factory({startConvert:run}, scrub, safeAiErrorText, operationOutcome, isValidConversionResult, {initialUnreliable,initialError,pickingSaveFolder});
+  return factory({startConvert:run}, scrub, safeAiErrorText, operationOutcome, isValidConversionResult, supportCodeFor, {initialUnreliable,initialError,pickingSaveFolder});
 }
 const summary = {total:1,succeeded:1,failed:0,skipped:0,cancelled:false};
 const done = {src:"/synthetic/a.mkv",dst:"/synthetic/out/a.mp4",status:"done",error:""};
@@ -50,7 +51,7 @@ const normal = {jobs:[done],summary};
   equal(state.unreliable,true,"failed request must leave the warning visible");
   equal(state.busy,false,"failed request clears busy after settlement");
   equal(state.currentOperation,null,"failed request clears active operation");
-  ok(state.error.includes("[redacted]") && !state.error.includes(secret),"persistent error is redacted");
+  equal(state.error,"","unconfirmed results do not expose diagnostics");
   ok(state.messages.every((item)=>typeof item.text === "string" && !item.text.includes(secret)),"toasts do not expose the synthetic secret");
 }
 
@@ -62,7 +63,7 @@ for (const [name, failure, scrub] of [
   const h = harness({run:async()=>{throw failure;},scrub});
   await h.start();
   equal(h.state().unreliable,true,name+" warning");
-  equal(h.state().error,"[redacted]",name+" fallback");
+  equal(h.state().error,"",name+" hides unconfirmed diagnostics");
   equal(h.state().busy,false,name+" cleanup");
   ok(h.state().messages.every((item)=>typeof item.text === "string"),name+" toast is safe text");
 }
@@ -103,18 +104,5 @@ for (const [name, job, resultSummary, notice] of [
   equal(h.state().messages.at(-1)?.text,notice,name+" notice");
 }
 
-// Check the real component markup and evaluate its failure-only fallback condition.
-assert.match(source,/\{#if conversionResultUnreliable\}[\s\S]*?role="alert"[\s\S]*?tr\("conversion_result_unreliable"\)[\s\S]*?conversionError[\s\S]*?\{\/if\}/);
-checks++;
-assert.match(source,/safeAiErrorText\(\(\) => redactLog\(job\.error\)\)/); checks++;
-const fallback = source.match(/\{#if ([^}\n]*job\.status[^}\n]*)\}<p[^>]*>\{tr\("conversion_error_no_details"\)\}<\/p>\{\/if\}/);
-assert.ok(fallback,"failure-detail fallback must exist"); checks++;
-const showFallback = new Function("job", "return ("+fallback[1]+");");
-for (const [status,error,want] of [["error","",true],["error","  ",true],["no_ffmpeg","",true],["error","details",false],["skipped","",false],["done","",false]]) {
-  equal(showFallback({status,error}),want,"fallback for "+status);
-}
-for (const locale of ["en","zh_tw","zh_cn"]) {
-  const data = JSON.parse(readFileSync(new URL("../../../locales/"+locale+".json", import.meta.url),"utf8"));
-  ok(typeof data.conversion_error_no_details === "string" && data.conversion_error_no_details.trim().length > 0,locale+" fallback translation");
-}
+// OpenAI-Codex_Source_Code: terminal classifications are exercised in convertSupportPresentation.
 console.log("Conversion failure presentation: "+checks+" synthetic checks passed.");

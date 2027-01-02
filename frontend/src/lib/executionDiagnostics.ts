@@ -45,20 +45,30 @@ export function previewVerificationGroups(preview: { failed_input_indices?: unkn
   return groups;
 }
 
-// OpenAI-Codex_Source_Code_3: associate a batch summary only with its own item failures.
+// OpenAI-Codex_codes67_core: never associate errors across operation boundaries.
 export function latestExecutionFailure<T extends { level: string; eventKey?: string; operationId?: string; diagnosticCode?: string }>(logs: readonly T[]): T | null {
   let currentOperation: string | undefined;
   for (let i = logs.length - 1; i >= 0; i--) {
-    const latest = logs[i];
-    if (!currentOperation && latest.operationId) currentOperation = latest.operationId;
-    if (latest.level !== "err") continue;
-    if (currentOperation && latest.operationId && latest.operationId !== currentOperation) return null;
-    if (latest.eventKey === "log_all_failed" && latest.operationId) {
-      for (let j = i - 1; j >= 0 && logs[j].operationId === latest.operationId; j--) {
-        if (logs[j].eventKey === "log_item_error" && logs[j].diagnosticCode) return logs[j];
-      }
+    if (logs[i].operationId) { currentOperation = logs[i].operationId; break; }
+  }
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const line = logs[i];
+    if (line.level !== "err") continue;
+    if (currentOperation && line.operationId !== currentOperation) {
+      if (line.operationId) continue;
+      return null;
     }
-    return latest;
+    if (line.eventKey === "log_all_failed" || line.eventKey === "log_all_convert_failed") {
+      if (!line.operationId) return null;
+      const download = line.eventKey === "log_all_failed";
+      for (let j = i - 1; j >= 0; j--) {
+        const item = logs[j];
+        if (item.operationId === line.operationId && (download ? item.eventKey === "log_item_error"
+          : item.eventKey === "log_convert_error" || item.eventKey === "log_no_ffmpeg")) return item;
+      }
+      return null;
+    }
+    return line;
   }
   return null;
 }

@@ -7,6 +7,7 @@ import { createContext, runInContext, SourceTextModule, SyntheticModule } from "
 import { isValidDownloadResult } from "./downloadResult.ts";
 import { operationOutcome, redactLog, safeAiErrorText } from "./operation.ts";
 import { localizedVerification, verificationCode, diagnoseExecutionError } from "./executionDiagnostics.ts"; // OpenAI-Codex_Source_Code_3
+import { supportCodeFor, supportCatalog, isSupportCode } from "./supportCodes.ts";
 import { OperationCoordinator } from "./operationCoordinator.ts";
 
 const queue = [];
@@ -47,6 +48,7 @@ function synthetic(exports) {
 const dependencies = {
   "svelte/store": synthetic({ writable, derived, get }),
   "./i18n": synthetic({ Translator: class { t(key) { return key; } }, DEFAULT_LANG: "en" }),
+  "./lib/supportCodes": synthetic({ isSupportCode, supportCatalog }),
   "./lib/operation": synthetic({ redactLog }),
 };
 const storeSource = readFileSync(new URL("../store.ts", import.meta.url), "utf8");
@@ -74,7 +76,7 @@ function mount(mode, urls, pickingSaveFolder = false) {
     downloadResultUnreliable: false, videoFmt: "mp4", audioFmt: "mp3", quality: "best",
     savePath: "/synthetic", browser: "none", cookieFile: "", bitrate: "192", stopping: false,
     api: { startDownload: () => { const pending = deferred(); requests.push(pending); return pending.promise; } },
-    isValidDownloadResult, operationOutcome, redactLog, safeAiErrorText,
+    isValidDownloadResult, operationOutcome, redactLog, safeAiErrorText, supportCodeFor, isSupportCode,
     toast: () => {}, tr: (key) => key,
     ...Object.fromEntries([
       "busy", "activeOperation", "eventReady", "downloadItems", "downloadMode", "progress",
@@ -93,44 +95,29 @@ function reset() {
 }
 const items = () => get(store.downloadItems);
 
-// OpenAI-Codex_web_ai: evaluate the real item-error template branches with fake data.
-const rowStart = component.indexOf("<!-- OpenAI-Codex_web_ai: display redacted terminal details. -->");
-const rowEnd = component.indexOf("</li>", rowStart);
-assert.ok(rowStart >= 0 && rowEnd > rowStart);
-const row = component.slice(rowStart, rowEnd);
-const branchPattern = /\{#if\s+([^}]+)\}|\{:else\}|\{\/if\}|\{(downloadItemErrorText\(item\.error\)|tr\("conversion_error_no_details"\))\}/g;
-let branchCode = "const output = [];";
-for (const match of row.matchAll(branchPattern)) {
-  if (match[1]) branchCode += `if (${match[1]}) {`;
-  else if (match[0] === "{:else}") branchCode += "} else {";
-  else if (match[0] === "{/if}") branchCode += "}";
-  else branchCode += `output.push(${match[2]});`;
+// OpenAI-Codex_Source_Code: evaluate the same classification used by each row.
+const helperSource = component.match(/function downloadItemSupportCode\([\s\S]*?\n  \}/)?.[0];
+assert.ok(helperSource);
+const formatter = createContext({ supportCodeFor, isSupportCode });
+runInContext(stripTypeScriptTypes(helperSource) + "\nthis.classify = downloadItemSupportCode;", formatter);
+function renderItem(item) { return formatter.classify(item); }
+for (const error of [undefined, "", "   \t\n"]) {
+  assert.equal(renderItem({ status: "error", error }), "MMD-9000", "confirmed empty failure has a safe code");
 }
-const renderBranches = new Function("item", "tr", "downloadItemErrorText", branchCode + "return output.join('');");
-const formatterSource = component.match(/function downloadItemErrorText\(error: string\): string \{[\s\S]*?\n  \}/)?.[0];
-assert.ok(formatterSource);
-const formatter = createContext({ redactLog, safeAiErrorText, localizedVerification, tr: (key) => key });
-runInContext(stripTypeScriptTypes(`${formatterSource}\nthis.format = downloadItemErrorText;`), formatter);
-const locales = Object.fromEntries(["en", "zh_tw", "zh_cn"].map((locale) => [locale,
-  JSON.parse(readFileSync(new URL(`../../../locales/${locale}.json`, import.meta.url), "utf8"))]));
-function renderItem(item, locale) {
-  return renderBranches(item, (key) => locales[locale][key], formatter.format);
-}
-for (const locale of Object.keys(locales)) {
-  const fallback = locales[locale].conversion_error_no_details;
-  assert.ok(typeof fallback === "string" && fallback.trim(), `${locale} fallback must be translated`);
-  for (const error of [undefined, "", "   \t\n"]) {
-    assert.equal(renderItem({ status: "error", error }, locale), fallback,
-      `${locale} missing or blank failure details must show the fallback`);
-  }
-  for (const status of ["pending", "running", "done", "skipped"]) {
-    assert.equal(renderItem({ status, error: "old error" }, locale), "", `${status} must not display a failure`);
-  }
+for (const status of ["pending", "running", "done", "skipped"]) {
+  assert.equal(renderItem({ status, error: "HTTP 403" }), null, status + " must not display a failure");
 }
 
 reset();
 const first = mount("video", ["synthetic-a", "synthetic-b", "synthetic-c"]);
 const firstRun = first.vm.startDownload();
+// OpenAI-Codex_Source_Code: accept only valid, compatible per-item event codes.
+store.markDownloadItem(0, "error", undefined, "MMD-2001");
+store.markDownloadItem(1, "error", "[YOUTUBE_VERIFICATION_REQUIRED]", "MMD-1003");
+store.markDownloadItem(2, "error", undefined, "MMD-9999");
+assert.equal(items()[0].supportCode, "MMD-2001");
+assert.equal(items()[1].supportCode, undefined, "conflicting codes are rejected");
+assert.equal(items()[2].supportCode, undefined, "unregistered codes are rejected");
 const detail = "Request failed https://example.invalid/media?token=SYNTHETIC_SECRET";
 requests[0].resolve({
   results: [["synthetic-a", false, detail], ["synthetic-b", true, ""]],
@@ -165,7 +152,7 @@ const app = readFileSync(new URL("../App.svelte", import.meta.url), "utf8");
 const eventBody = app.match(/void api\.onEvent\(\(e: EngineEvent\) => \{([\s\S]*?)\n    \}\)\.then/)?.[1];
 assert.ok(eventBody, "application event callback must exist");
 const eventContext = createContext({
-  verificationCode, diagnoseExecutionError,
+  verificationCode, diagnoseExecutionError, supportCodeFor, supportCatalog,
   $lang: "en", $activeOperation: "download",
   Translator: class { t(key) { return key; } }, pushLog: () => {},
   markDownloadItem: store.markDownloadItem, progress: store.progress,
@@ -183,18 +170,18 @@ const event = (value) => { if (coordinator.acceptsEvent(value)) eventContext.han
 event({ type: "log", key: "log_item_done", level: "ok", fmt: { i: 1 }, operation_id: "old-operation" });
 event({ type: "log", key: "log_item_done", level: "ok", fmt: { i: 1 } });
 assert.equal(items()[0].status, "pending", "old or untagged events must not affect the new batch");
-event({ type: "log", key: "log_item_error", level: "err", fmt: { i: 1 }, operation_id: "current-operation" });
+event({ type: "log", key: "log_item_error", level: "err", fmt: { i: 1, err: "[YOUTUBE_VERIFICATION_REQUIRED]" }, operation_id: "current-operation" });
 assert.equal(items()[0].status, "error", "current events still update live items");
-assert.equal(renderItem(items()[0], "en"), locales.en.conversion_error_no_details,
+assert.equal(renderItem(items()[0], "en"), "MMD-1001",
   "an SSE error without details must show the fallback");
-requests[1].resolve({ results: [["synthetic-new", false, "new error"]],
+requests[1].resolve({ results: [["synthetic-new", false, "HTTP 429"]],
   summary: { total: 1, succeeded: 0, failed: 1, skipped: 0, cancelled: false } });
 await newRun;
-assert.equal(items()[0].error, "new error");
-assert.equal(renderItem(items()[0], "en"), "new error", "terminal detail must replace the provisional fallback");
+assert.equal(items()[0].error, "HTTP 429");
+assert.equal(renderItem(items()[0], "en"), "MMD-1004", "terminal detail must replace the provisional fallback");
 event({ type: "log", key: "log_item_done", level: "ok", fmt: { i: 1 }, operation_id: "current-operation" });
 assert.equal(items()[0].status, "error", "late events must not alter terminal status");
-assert.equal(items()[0].error, "new error", "late events must not replace terminal detail");
+assert.equal(items()[0].error, "HTTP 429", "late events must not replace terminal detail");
 work.resolve("synthetic terminal result");
 await coordinatedRun;
 older.unmount(); newer.unmount();
@@ -209,21 +196,7 @@ assert.equal(store.downloadBatchUnknown(items(), "video"), true);
 assert.equal(items()[0].error, undefined, "invalid results must not supply item errors");
 invalid.unmount();
 
-const helper = component.match(/function downloadItemErrorText\(error: string\): string \{[\s\S]*?\n  \}/)?.[0];
-assert.ok(helper, "download errors need a safe formatting helper");
-const display = component.match(/\{#if item\.error\}([\s\S]*?)\{\/if\}/)?.[1];
-assert.ok(display && /\{downloadItemErrorText\(item\.error\)\}/.test(display), "nonempty item errors must use the safe formatter");
-assert.doesNotMatch(display, /\{@html/);
-const renderContext = createContext({ redactLog, safeAiErrorText, localizedVerification, tr: (key) => key });
-runInContext(stripTypeScriptTypes(`${helper}\nthis.renderError = downloadItemErrorText;`), renderContext);
-const safe = renderContext.renderError(detail);
-assert.ok(!safe.includes("SYNTHETIC_SECRET"), "URL credentials must not appear in displayed errors");
-assert.ok(safe.includes("[redacted]"));
-const safeHeader = renderContext.renderError("Authorization: SYNTHETIC_HEADER_SECRET");
-assert.ok(!safeHeader.includes("SYNTHETIC_HEADER_SECRET"), "header credentials must not appear in displayed errors");
-assert.equal(renderContext.renderError(""), "");
-renderContext.redactLog = () => { throw new Error("synthetic formatter failure"); };
-assert.equal(renderContext.renderError(detail), "[redacted]", "formatter failures must fall back safely");
-renderContext.redactLog = () => undefined;
-assert.equal(renderContext.renderError(detail), "[redacted]", "non-string formatter results must fall back safely");
+// OpenAI-Codex_Source_Code: sensitive text is never included in a support code.
+assert.equal(renderItem({ status: "error", error: detail }), "MMD-9000");
+assert.equal(renderItem({ status: "error", error: "Authorization: SYNTHETIC_HEADER_SECRET" }), "MMD-9000");
 console.log("Synthetic download-item error checks passed.");

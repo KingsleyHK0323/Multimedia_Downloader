@@ -9,6 +9,7 @@ import { isValidDownloadResult } from "./downloadResult.ts";
 import { operationOutcome } from "./operation.ts";
 import { safeAiErrorText } from "./operation.ts"; // OpenAI-Codex_app_ui
 import { OperationCoordinator } from "./operationCoordinator.ts";
+import { supportCodeFor, supportCatalog, isSupportCode } from "./supportCodes.ts";
 import { verificationCode, diagnoseExecutionError } from "./executionDiagnostics.ts"; // OpenAI-Codex_Source_Code_3
 
 const queue = [];
@@ -58,6 +59,7 @@ function synthetic(exports) {
 const dependencies = {
   "svelte/store": synthetic({ writable, derived, get }),
   "./i18n": synthetic({ Translator: class { t(key) { return key; } }, DEFAULT_LANG: "en" }),
+  "./lib/supportCodes": synthetic({ isSupportCode, supportCatalog }),
   "./lib/operation": synthetic({ redactLog: (value) => value }),
 };
 const source = readFileSync(new URL("../store.ts", import.meta.url), "utf8");
@@ -139,7 +141,7 @@ const startSource = componentSource.match(/async function start\(\) \{[\s\S]*?\r
 const stopSource = componentSource.match(/async function stop\(\) \{[\s\S]*?\r?\n  \}(?=\s*\/\/|\s*const inputCls)/)?.[0];
 assert.ok(startSource && stopSource);
 assert.match(componentSource, /\{#if canDisplayDownloadBatch\(\$downloadItems, mode\)\}/);
-assert.match(componentSource, /\{#if downloadBatchUnknown\(\$downloadItems, mode\)\}/);
+assert.match(componentSource, /\{#if downloadBatchUnknown\(\$downloadItems, mode\) && \$downloadMode === mode\}/);
 assert.match(componentSource, /downloadBatchToken\(\$downloadItems, mode\)/);
 function deferred() {
   let resolve, reject;
@@ -157,7 +159,7 @@ function mountSynthetic(mode, urls, pickingSaveFolder = false) {
     downloadResultUnreliable: false, videoFmt: "mp4", audioFmt: "mp3", quality: "best",
     savePath: "/synthetic", browser: "none", cookieFile: "", bitrate: "192", stopping: false,
     api: fakeApi, isValidDownloadResult, operationOutcome, redactLog: (value) => value,
-    safeAiErrorText, // OpenAI-Codex_app_ui
+    supportCodeFor, safeAiErrorText, // OpenAI-Codex_app_ui
     toast: (message, kind) => toasts.push([message, kind]), tr: (key) => key,
     ...Object.fromEntries([
       "busy", "activeOperation", "eventReady", "downloadItems", "downloadMode", "progress",
@@ -388,7 +390,7 @@ const eventBody = appSource.match(/void api\.onEvent\(\(e: EngineEvent\) => \{([
 assert.ok(eventBody, "App event callback must exist");
 const eventLogs = [];
 const eventVm = createContext({
-  verificationCode, diagnoseExecutionError,
+  verificationCode, diagnoseExecutionError, supportCodeFor, supportCatalog,
   $lang: "en", $activeOperation: null,
   Translator: class { t(key) { return key; } },
   pushLog: (...args) => eventLogs.push(args),

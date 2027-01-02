@@ -2,6 +2,8 @@
   import { onMount } from "svelte";
   import { Play, Square, X, FileVideo } from "lucide-svelte";
   import Card from "../components/Card.svelte";
+  import SupportNotice from "../components/SupportNotice.svelte";
+  import { supportCodeFor, type SupportCode } from "../lib/supportCodes";
   import { api, selectOutputFolder, selectConvertFolder, scanConvertFolder, IS_TAURI, IS_WEB, type Formats, type ConvertJob, type ConversionPreview, type ConversionQuality, type ConversionResolution, type VideoCodec, type VideoEncoder } from "../api";
   import { t, busy, activeOperation, eventReady } from "../store";
   import { toast } from "../lib/toast";
@@ -29,7 +31,8 @@
   let jobs = $state<ConvertJob[]>([]);
   // OpenAI-Codex_app_ui: keep unconfirmed results and safe diagnostics visible.
   let conversionResultUnreliable = $state(false);
-  let conversionError = $state("");
+  let conversionSupportCode = $state<SupportCode | null>(null);
+  let previewSupportCode = $state<SupportCode | null>(null);
   let stopping = $state(false);
   let nativeDropReady = $state(false);
   let nativeDropOver = $state(false);
@@ -73,6 +76,7 @@
   const qualityOutput = $derived(videoOutput || !["flac", "wav"].includes(dstFmt.toLowerCase()));
 
   function invalidatePreview() {
+    previewSupportCode = null;
     previewGeneration.invalidate();
     preview = null;
     previewSnapshotKey = null;
@@ -311,6 +315,12 @@
     return path.split(/[\\/]/).pop() || tr("preview_unavailable");
   }
 
+  // OpenAI-Codex_Source_Code: only terminal failures receive a support code.
+  function conversionJobSupportCode(job: ConvertJob): SupportCode | null {
+    if (job.status !== "error" && job.status !== "no_ffmpeg") return null;
+    return supportCodeFor({ ...job, message: job.error, ...(job.status === "no_ffmpeg" ? { error_code: "no_ffmpeg" } : {}) });
+  }
+
   async function previewConversion() {
     if (uploading) return;
     if (pickingSaveFolder || previewing || entries.length === 0 || $busy || !formats || !validSavePath || !encoderFormatSupported) return;
@@ -319,6 +329,8 @@
     const files = entries.map((entry) => entry.path);
     previewing = true;
     preview = null;
+    previewSupportCode = null;
+    let invalidPreview = false;
     try {
       const result = await api.previewConvert({
         files, dst_fmt: dstFmt, save_path: savePath.trim(), conflict_policy: conflictPolicy,
@@ -330,7 +342,7 @@
           ["exists", "missing", "unknown"].includes(job.existing) &&
           typeof job.batch_duplicate === "boolean" &&
           ["yes", "no", "unknown"].includes(job.source_matches));
-      if (!valid) throw new Error(tr("preview_failed"));
+      if (!valid) { invalidPreview = true; throw new Error(tr("preview_failed")); }
       if (previewGeneration.isCurrent(generation) && key === previewKey) {
         preview = { jobs: result.jobs.map((job) => ({ ...job, included: true })) };
         previewSnapshotKey = key;
@@ -338,6 +350,8 @@
       }
     } catch (e) {
       if (previewGeneration.isCurrent(generation) && key === previewKey) {
+        previewSupportCode = invalidPreview ? null : supportCodeFor(e);
+        if (!invalidPreview) return;
         // OpenAI-Codex_app_ui: retain a localized preview-error label.
         let previewErrorLabel = "Preview error";
         try {
@@ -392,7 +406,7 @@
     stopping = false;
     jobs = [];
     conversionResultUnreliable = false;
-    conversionError = "";
+    conversionSupportCode = null;
     try {
       const result = await api.startConvert({
         files: startedFiles,
@@ -408,7 +422,7 @@
       // OpenAI-Codex_engine_cli: never render or report inconsistent results as success.
       if (!isValidConversionResult(result, startedFiles, !IS_WEB)) {
         conversionResultUnreliable = true;
-        toast(tr("conversion_result_unreliable"), "err", 9000);
+        toast(tr("support_unconfirmed"), "err", 9000);
         return;
       }
       jobs = Array.isArray(result?.jobs) ? result.jobs : [];
@@ -416,12 +430,12 @@
       const outcome = consistent ? operationOutcome(result?.summary) : "unknown";
       toast(tr(`operation_${outcome}`, result?.summary), outcome === "succeeded" ? "ok" : outcome === "cancelled" ? "info" : "err");
     } catch (e) {
-      // OpenAI-Codex_app_ui: retain only a safely formatted diagnostic.
-      conversionResultUnreliable = true;
-      conversionError = safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
-      e = conversionError;
-      toast(tr("conversion_result_unreliable"), "err", 9000);
-      toast(safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e))), "err");
+      // OpenAI-Codex_Source_Code: a busy rejection is confirmed; other results remain unconfirmed.
+      conversionSupportCode = supportCodeFor(e, false) === "MMD-4001" ? "MMD-4001" : null;
+      if (!conversionSupportCode) {
+        conversionResultUnreliable = true;
+        toast(tr("support_unconfirmed"), "err", 9000);
+      }
     } finally {
       invalidatePreview();
       busy.set(false);
@@ -671,6 +685,9 @@
     </button>
   </div>
 
+  {#if previewSupportCode}
+    <SupportNotice code={previewSupportCode} operation="preview" compact />
+  {/if}
   {#if preview}
     <Card title={tr("preview_title")}>
       <p class="mb-3 text-xs text-zinc-600 dark:text-zinc-400">{tr("preview_snapshot_hint")}</p>
@@ -693,23 +710,26 @@
     </Card>
   {/if}
 
+  {#if conversionSupportCode}
+    <SupportNotice code={conversionSupportCode} operation="convert" />
+  {/if}
   {#if conversionResultUnreliable}
-    <!-- OpenAI-Codex_app_ui: retain a safe diagnostic until the next operation. -->
+    <!-- OpenAI-Codex_Source_Code: the final outcome could not be confirmed. -->
     <div role="alert" class="rounded-lg bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950 dark:text-amber-100">
-      <p>{tr("conversion_result_unreliable")}</p>
-      {#if conversionError}<p class="mt-1 break-all">{conversionError}</p>{/if}
+      <p>{tr("support_unconfirmed")}</p>
     </div>
   {/if}
 
   {#if jobs.length}
     <Card title={tr("conversion_results")}>
       <ul class="space-y-2">
-        {#each jobs as job}
+        {#each jobs as job, itemIndex}
           <li class="rounded-lg bg-zinc-50 p-3 text-xs dark:bg-zinc-950">
             <p class="break-all">{job.src} → {job.dst}</p>
             <p>{tr(`task_status_${job.status}`)}</p>
-            {#if job.error}<p class="break-all text-red-600 dark:text-red-400">{safeAiErrorText(() => redactLog(job.error))}</p>{/if}
-            {#if (job.status === "error" || job.status === "no_ffmpeg") && !job.error.trim()}<p class="break-all text-red-600 dark:text-red-400">{tr("conversion_error_no_details")}</p>{/if}
+            {#if conversionJobSupportCode(job)}
+              <SupportNotice code={conversionJobSupportCode(job)} operation="convert" itemIndex={itemIndex + 1} itemTotal={jobs.length} compact />
+            {/if}
             {#if downloadLink(job.download_url)}<a class="underline" href={downloadLink(job.download_url) ?? undefined}>{tr("download_output")}</a>{/if}
           </li>
         {/each}

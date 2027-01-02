@@ -1,6 +1,8 @@
 <script lang="ts">
   // OpenAI-Codex_Source_Code_3: retain diagnostic identifiers without raw verification details.
-  import { verificationCode, diagnoseExecutionError } from "./lib/executionDiagnostics";
+  import { supportCodeFor, supportCatalog, type SupportCode, type SupportOperation } from "./lib/supportCodes";
+  import { type VerificationCode } from "./lib/executionDiagnostics";
+  import SupportNotice from "./components/SupportNotice.svelte";
   import { onMount } from "svelte";
   import { Sparkles } from "lucide-svelte";
   import { api, IS_MOCK, IS_TAURI, type Formats, type EngineEvent } from "./api";
@@ -36,8 +38,10 @@
   let eventState = $state<ConnectionState>("connecting");
   let eventGap = $state(false);
   let operationUncertain = $state(false);
+  let noticeOperation = $state<SupportOperation>("operation");
   let showUncertainNotice = $state(false);
   let operationOutcome = $state<"result_lost" | "not_started" | "result_unknown" | "response_error" | null>(null);
+  const outcomeCode = $derived<SupportCode | null>(operationUncertain ? "MMD-4004" : operationOutcome === "result_lost" ? "MMD-4002" : operationOutcome === "result_unknown" ? "MMD-4003" : null);
   // Display names (English / 繁體中文 / 简体中文) are static, bundled at build
   // time from the locale JSON's `_meta.name` — no need to round-trip through
   // the engine sidecar just to fetch 3 strings that never change. (Previously
@@ -74,11 +78,15 @@
     });
     const offUncertain = api.onOperationUncertain((notice) => {
       if (disposed) return;
+      const current = $activeOperation;
+      noticeOperation = current === "download" || current === "convert" ? current : "operation";
       if (notice === "recovered") {
         operationUncertain = false;
         showUncertainNotice = false;
         operationOutcome = null;
+        noticeOperation = "operation";
       } else if (notice === "uncertain") {
+        operationOutcome = null;
         operationUncertain = true;
         showUncertainNotice = true;
       } else { operationUncertain = false; showUncertainNotice = false; operationOutcome = notice; }
@@ -89,19 +97,28 @@
     void api.onEvent((e: EngineEvent) => {
       if (e.type === "log") {
         const translate = new Translator($lang);
-        const code = verificationCode(e.fmt?.err);
-        const cause = code ? translate.t(diagnoseExecutionError(code).causeKey) : null;
+        // OpenAI-Codex_codes67_core: retain only fixed per-item diagnostics.
+        const itemFailure = e.key === "log_item_error" || e.key === "log_convert_error" || e.key === "log_no_ffmpeg";
+        const supportCode = e.key === "log_no_ffmpeg" ? "MMD-3001" : itemFailure ? supportCodeFor(e.fmt?.err) : null;
+        const code: VerificationCode | undefined = supportCode === "MMD-1001" ? "[YOUTUBE_VERIFICATION_REQUIRED]"
+          : supportCode === "MMD-1002" ? "[CHROME_COOKIE_DATABASE_UNAVAILABLE]" : undefined;
         const itemIndex = Number.isSafeInteger(e.fmt?.i) ? e.fmt?.i as number : undefined;
         const itemTotal = Number.isSafeInteger(e.fmt?.t) ? e.fmt?.t as number : undefined;
-        const text = cause && e.key === "log_item_error" && itemIndex !== undefined && itemTotal !== undefined
+        const cause = supportCode ? translate.t(supportCatalog[supportCode].causeKey) : null;
+        const text = cause && itemIndex !== undefined && itemTotal !== undefined
           ? translate.t(e.key, { i: itemIndex, t: itemTotal, err: cause })
           : cause ?? translate.t(e.key, e.key === "log_cookie_file" ? undefined : e.fmt);
-        pushLog(e.level, text, { eventKey: e.key, operationId: e.operation_id, diagnosticCode: code ?? undefined,
-          itemIndex: code ? itemIndex : undefined, itemTotal: code ? itemTotal : undefined });
+        pushLog(e.level, text, { eventKey: e.key, operationId: e.operation_id, diagnosticCode: code,
+          supportCode: supportCode ?? undefined, itemIndex: supportCode ? itemIndex : undefined, itemTotal: supportCode ? itemTotal : undefined });
         if ($activeOperation === "download" && (e.key === "log_item_done" || e.key === "log_item_error") &&
             (typeof e.operation_id !== "string" || !e.operation_id.trim())) return;
         if ($activeOperation === "download" && e.key === "log_item_done") markDownloadItem((e.fmt?.i as number) - 1, "done");
-        else if ($activeOperation === "download" && e.key === "log_item_error") markDownloadItem((e.fmt?.i as number) - 1, "error");
+        else if ($activeOperation === "download" && e.key === "log_item_error") {
+          const itemCode = supportCode && supportCode !== "MMD-9000" && supportCatalog[supportCode].operations.includes("download") ? supportCode : undefined;
+          if (itemCode) markDownloadItem((e.fmt?.i as number) - 1, "error", code, itemCode);
+          else if (code) markDownloadItem((e.fmt?.i as number) - 1, "error", code);
+          else markDownloadItem((e.fmt?.i as number) - 1, "error");
+        }
       } else if (e.type === "progress" && $activeOperation === "download") {
         if (typeof e.operation_id !== "string" || !e.operation_id.trim()) return;
         progress.set({ pct: e.pct, speed: e.speed, eta: e.eta });
@@ -174,13 +191,14 @@
   {/if}
   {#if operationUncertain && showUncertainNotice}
     <div role="alert" class="mx-auto mt-3 flex w-full max-w-3xl items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-      <span>{tr("operation_state_unknown")}</span>
+      <div><span>{tr("operation_state_unknown")}</span><SupportNotice code={outcomeCode} operation={noticeOperation} compact /></div>
       <button type="button" class="underline" onclick={() => (showUncertainNotice = false)}>{tr("dismiss")}</button>
     </div>
   {/if}
   {#if operationOutcome}
     <div role="alert" class="mx-auto mt-3 flex w-full max-w-3xl items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-      <span>{tr(operationOutcome === "result_lost" ? "operation_result_lost" : operationOutcome === "result_unknown" ? "operation_result_unknown" : operationOutcome === "response_error" ? "operation_response_error" : "operation_not_started")}</span>
+      {#if outcomeCode}<SupportNotice code={outcomeCode} operation={noticeOperation} compact />
+      {:else}<span>{tr(operationOutcome === "response_error" ? "operation_response_error" : "operation_not_started")}</span>{/if}
       <button type="button" class="underline" onclick={() => (operationOutcome = null)}>{tr("dismiss")}</button>
     </div>
   {/if}
