@@ -426,8 +426,8 @@ async function prepareRelease(options = {}) {
   const headTree = state.trees.get(state.commits.get(prepared.head).tree.sha);
   // OpenAI-Codex_GitHub_REPO_Manager: keep release provenance fixtures aligned with exact source blobs.
   const pins = [
-    ['.github/workflows/release.yml', '1a95de02695b0282b52096ae0e17b7a273252f47'],
-    ['.github/workflows/release-build.yml', '67e687192d4b5a7052ad1166ed15d298e156650a'],
+    ['.github/workflows/release.yml', 'f5f91beb6d7e73b44fef6431d3b6793769f84212'],
+    ['.github/workflows/release-build.yml', 'b05e98ccef78ecc42130523a6cee5ee6fd0701b4'],
     ['.github/scripts/verify-release-build-source.mjs', 'e24a49e11344c1bb6929e2cfce96ae2e1e1d3266'],
     ['.github/scripts/upload-release-assets.mjs', 'c387b8c408890c4a536d7f3c58f6098d96413137'],
     ['.github/scripts/verify-tag-protection.mjs', '12d61171e87bec08779e52648a77a7d7d5ac62ea'],
@@ -697,8 +697,8 @@ test('verifies published v4.3.27 from historical PR #174 whose tree predates the
     tree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = oldBuildBlob;
   }
   const currentTree = sourceTree.map(entry => ({ ...entry }));
-  currentTree.find(entry => entry.path === '.github/workflows/release.yml').sha = '1a95de02695b0282b52096ae0e17b7a273252f47';
-  currentTree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = '67e687192d4b5a7052ad1166ed15d298e156650a';
+  currentTree.find(entry => entry.path === '.github/workflows/release.yml').sha = 'f5f91beb6d7e73b44fef6431d3b6793769f84212';
+  currentTree.find(entry => entry.path === '.github/workflows/release-build.yml').sha = 'b05e98ccef78ecc42130523a6cee5ee6fd0701b4';
   const verifierPath = '.github/scripts/verify-release-build-source.mjs';
   assert.deepEqual(currentTree.filter(entry => entry.path === verifierPath).map(entry => entry.sha),
     ['e24a49e11344c1bb6929e2cfce96ae2e1e1d3266']);
