@@ -42,7 +42,7 @@ assert.doesNotMatch(empty, /<details/);
 const html = render(Notice, { props: { code: "MMD-1001", operation: "download", itemIndex: 2, itemTotal: 5 } }).body;
 assert.ok(html.includes("MMD-1001") && html.includes(en.support_1001_cause));
 assert.ok(html.includes(en.support_1001_action) && html.includes("<details"));
-assert.ok(!html.includes("github.com"), "Rendering must not open or load GitHub");
+assert.doesNotMatch(html, /\b(?:href|src|srcset|action|formaction)\s*=|https?:\/\//i, "Rendering must not load or navigate to external URLs");
 
 const script = source.match(/<script lang="ts">([\s\S]*?)<\/script>/)?.[1];
 assert.ok(script);
