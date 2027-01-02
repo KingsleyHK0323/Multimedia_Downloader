@@ -5,6 +5,8 @@ import { writable, derived } from "svelte/store";
 import { Translator, DEFAULT_LANG, type Lang } from "./i18n";
 import { redactLog } from "./lib/operation";
 import { get } from "svelte/store";
+import { isSupportCode, supportCatalog, type SupportCode } from "./lib/supportCodes";
+import type { VerificationCode } from "./lib/executionDiagnostics";
 
 const LANGUAGE_KEY = "mmdl_language";
 function savedLanguage(): Lang {
@@ -29,14 +31,14 @@ export const t = derived(lang, ($lang) => {
   return (key: string, params?: Record<string, unknown>) => tr.t(key, params);
 });
 
-export type LogEntry = { level: string; text: string; seq: number; ts: string; eventKey?: string; operationId?: string; diagnosticCode?: string; itemIndex?: number; itemTotal?: number };
+export type LogEntry = { level: string; text: string; seq: number; ts: string; eventKey?: string; operationId?: string; diagnosticCode?: string; supportCode?: SupportCode; itemIndex?: number; itemTotal?: number };
 
 const MAX_LOGS = 2000; // cap so an hours-long batch can't grow memory unbounded
 
 let _seq = 0;
 export const logs = writable<LogEntry[]>([]);
 
-export function pushLog(level: string, text: string, metadata?: Pick<LogEntry, "eventKey" | "operationId" | "diagnosticCode" | "itemIndex" | "itemTotal">): void {
+export function pushLog(level: string, text: string, metadata?: Pick<LogEntry, "eventKey" | "operationId" | "diagnosticCode" | "supportCode" | "itemIndex" | "itemTotal">): void {
   // OpenAI-Codex_app_ui: preserve the existing append path while sanitizing both fields.
   {
     let safeLevel = "info";
@@ -44,25 +46,27 @@ export function pushLog(level: string, text: string, metadata?: Pick<LogEntry, "
     try { if (typeof level === "string") { const value = redactLog(level); if (typeof value === "string") safeLevel = value; } } catch { /* Keep the fallback. */ }
     try { if (typeof text === "string") { const value = redactLog(text); if (typeof value === "string") safeText = value; } } catch { /* Keep the fallback. */ }
     const ts = new Date().toLocaleTimeString(undefined, { hour12: false });
+    function readMetadata(key: keyof LogEntry): unknown {
+      try { return metadata ? Reflect.get(metadata, key) : undefined; } catch { return undefined; }
+    }
+    const eventKey = readMetadata("eventKey"), operationId = readMetadata("operationId");
+    const diagnosticCode = readMetadata("diagnosticCode"), supportCode = readMetadata("supportCode");
+    const itemIndex = readMetadata("itemIndex"), itemTotal = readMetadata("itemTotal");
+    const itemFailure = safeLevel === "err" && (eventKey === "log_item_error" || eventKey === "log_convert_error" || eventKey === "log_no_ffmpeg");
     logs.update((l) => {
       // OpenAI-Codex_Source_Code_3: accept only the fields used to render diagnostics.
       const next = [...l, { level: safeLevel, text: safeText, seq: _seq++, ts,
-        eventKey: typeof metadata?.eventKey === "string" && /^log_[a-z0-9_]{1,100}$/.test(metadata.eventKey) ? metadata.eventKey : undefined,
-        operationId: typeof metadata?.operationId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(metadata.operationId) ? metadata.operationId : undefined,
-        diagnosticCode: metadata?.diagnosticCode === "[YOUTUBE_VERIFICATION_REQUIRED]" || metadata?.diagnosticCode === "[CHROME_COOKIE_DATABASE_UNAVAILABLE]" ? metadata.diagnosticCode : undefined,
-        itemIndex: Number.isSafeInteger(metadata?.itemIndex) ? metadata?.itemIndex : undefined,
-        itemTotal: Number.isSafeInteger(metadata?.itemTotal) ? metadata?.itemTotal : undefined }];
+        eventKey: typeof eventKey === "string" && /^log_[a-z0-9_]{1,100}$/.test(eventKey) ? eventKey : undefined,
+        operationId: typeof operationId === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(operationId) ? operationId : undefined,
+        diagnosticCode: itemFailure && (diagnosticCode === "[YOUTUBE_VERIFICATION_REQUIRED]" || diagnosticCode === "[CHROME_COOKIE_DATABASE_UNAVAILABLE]") ? diagnosticCode : undefined,
+        supportCode: itemFailure && isSupportCode(supportCode) ? supportCode : undefined,
+        itemIndex: itemFailure && typeof itemIndex === "number" && Number.isSafeInteger(itemIndex) && itemIndex > 0 ? itemIndex : undefined,
+        itemTotal: itemFailure && typeof itemTotal === "number" && Number.isSafeInteger(itemTotal) && itemTotal >= (typeof itemIndex === "number" ? itemIndex : 1) ? itemTotal : undefined }];
       return next.length > MAX_LOGS ? next.slice(next.length - MAX_LOGS) : next;
     });
     return;
   }
-  // OpenAI-Codex_app_ui: event levels also appear in exported log text.
-  level = typeof level === "string" ? redactLog(level) : "info";
-  const ts = new Date().toLocaleTimeString(undefined, { hour12: false });
-  logs.update((l) => {
-    const next = [...l, { level, text: redactLog(text), seq: _seq++, ts }];
-    return next.length > MAX_LOGS ? next.slice(next.length - MAX_LOGS) : next;
-  });
+
 }
 
 export function clearLogs(): void {
@@ -86,16 +90,22 @@ export const eventReady = writable(false);
 // listener, which — unlike a per-tab onMount — is never torn down.
 // OpenAI-Codex_web_ai: retain validated terminal errors for the current batch.
 // OpenAI-Codex_Fork_Source_Code: preserve playlist titles alongside per-item URLs.
-export type DownloadItem = { url: string; label?: string; status: "pending" | "running" | "done" | "error" | "skipped"; error?: string };
+export type DownloadItem = { url: string; label?: string; status: "pending" | "running" | "done" | "error" | "skipped"; error?: string; diagnosticCode?: VerificationCode; supportCode?: SupportCode };
 export const downloadItems = writable<DownloadItem[]>([]);
 export const downloadMode = writable<"video" | "audio" | null>(null);
 
-export function markDownloadItem(index: number, status: DownloadItem["status"]): void {
+export function markDownloadItem(index: number, status: DownloadItem["status"], diagnosticCode?: VerificationCode, supportCode?: SupportCode): void {
   downloadItems.update((items) => {
     if (!downloadBatchAcceptsEvents(items)) return items;
-    if (!items[index]) return items;
+    if (!Number.isSafeInteger(index) || index < 0 || index >= items.length || !items[index]) return items;
     const next = [...items];
-    next[index] = { ...next[index], status };
+    const safeCode = diagnosticCode === "[YOUTUBE_VERIFICATION_REQUIRED]" || diagnosticCode === "[CHROME_COOKIE_DATABASE_UNAVAILABLE]" ? diagnosticCode : undefined;
+    // Accept only catalogued, concrete download failures and reject conflicting legacy diagnostics.
+    const expected = safeCode === "[YOUTUBE_VERIFICATION_REQUIRED]" ? "MMD-1001" : safeCode === "[CHROME_COOKIE_DATABASE_UNAVAILABLE]" ? "MMD-1002" : undefined;
+    const itemCode = isSupportCode(supportCode) && supportCode !== "MMD-9000" &&
+      supportCatalog[supportCode].operations.includes("download") && (!expected || expected === supportCode) ? supportCode : undefined;
+    next[index] = { ...next[index], status, diagnosticCode: status === "error" ? safeCode : undefined,
+      supportCode: status === "error" ? itemCode : undefined };
     return next;
   });
 }

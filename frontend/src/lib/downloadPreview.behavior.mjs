@@ -1,5 +1,6 @@
 // OpenAI-Codex_Source_Code: keep imported URLs and preview selection bounded.
 import assert from "node:assert/strict";
+import { supportCodeFor, isSupportCode } from "./supportCodes.ts";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -146,6 +147,7 @@ function deferred() {
 }
 function previewHarness(previewDownloads) {
   const context = createContext({
+  supportCodeFor, isSupportCode,
     // OpenAI-Codex_Source_Code_3: provide the preview deadline timers.
     setTimeout, clearTimeout,
     IS_MOCK: false, urlList: ["https://video.example/one"], urls: "https://video.example/one",

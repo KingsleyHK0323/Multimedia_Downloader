@@ -3,6 +3,7 @@ import { stripTypeScriptTypes } from "node:module";
 // OpenAI-Codex_app_ui: synthetic download-result contract checks.
 // OpenAI-Codex_Source_Code: initialize and exercise the native folder-picker guard.
 import assert from "node:assert/strict";
+import { supportCodeFor, isSupportCode } from "./supportCodes.ts";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { isValidDownloadResult } from "./downloadResult.ts";
@@ -50,10 +51,10 @@ for (const result of [
 const source = readFileSync(new URL("../tabs/DownloadTab.svelte", import.meta.url), "utf8");
 assert.match(source, /if \(!isValidDownloadResult\(startedUrls, result\)\)/);
 // OpenAI-Codex_Source_Code_3: unclassified failures still mark the batch unknown.
-assert.match(source, /catch \(e\) \{[\s\S]*?setDownloadBatchPhase\(batchToken, noticeKey \? "resolved" : "unknown"\);[\s\S]*?downloadResultUnreliable = true;/);
+assert.match(source, /catch \(e\) \{[\s\S]*?setDownloadBatchPhase\(batchToken, noticeKey \|\| busyCode \? "resolved" : "unknown"\);[\s\S]*?downloadResultUnreliable = true;/);
 assert.match(source, /downloadResultUnreliable = false;\s*const startedUrls/);
 assert.match(source, /\{#if !downloadResultUnreliable\}\s*<!-- Per-item batch status -->/);
-assert.match(source, /\{#if downloadResultUnreliable && \$downloadMode === mode\}[\s\S]*?tr\("operation_state_unknown"\)/);
+assert.match(source, /\{#if downloadBatchUnknown\(\$downloadItems, mode\) && \$downloadMode === mode\}[\s\S]*?tr\("support_unconfirmed"\)/);
 assert.match(source, /finally \{\s*(?:if \(isCurrentDownloadBatch\(batchToken\)\) \{\s*)busy\.set\(false\);\s*(?:if \(isCurrentDownloadBatch\(batchToken\)\) \{\s*)activeOperation\.set\(null\);/);
 
 // Execute the actual start handler against fake stores and a synthetic transport.
@@ -80,7 +81,7 @@ function harness(reply, reject = false, pickingSaveFolder = false) {
     toast: (key, kind) => state.toasts.push([key, kind]), tr: (key) => key,
   });
   Object.assign(ctx, {
-    safeAiErrorText, // OpenAI-Codex_app_ui
+    supportCodeFor, isSupportCode, safeAiErrorText, // OpenAI-Codex_app_ui
     beginDownloadBatch: () => ({}), activateDownloadBatch: () => {}, setDownloadBatchPhase: () => {},
     isCurrentDownloadBatch: () => true, isIdleDownloadBatch: () => true,
   });
@@ -117,7 +118,7 @@ for (const reply of [
   assert.equal(state.updates, 0);
   assert.equal(state.toasts.length, 1);
   assert.equal(state.toasts[0][1], "err");
-  assert.match(state.toasts[0][0], /synthetic transport error/);
+  assert.equal(state.toasts[0][0], "support_unconfirmed", "unknown result does not expose transport details");
   assert.equal(state.busy, false);
 }
 for (const [reply, expectedToast, expectedStatuses] of [

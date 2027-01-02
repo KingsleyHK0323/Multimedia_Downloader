@@ -244,6 +244,22 @@ for guides in English, 繁體中文 and 简体中文. Use the
 for bugs and feature requests. Report vulnerabilities privately through
 [Security](SECURITY.md).
 
+<!-- OpenAI-Codex_repo_manager -->
+
+The desktop source includes local support codes and guidance for preview,
+download and conversion problems. Select **View offline solution** for the
+suggested action, or **Report an issue** to review the support summary. These
+changes are not included in the v4.4.0 release.
+
+A confirmed failure and an unconfirmed operation state have different guidance.
+If the result is unknown, check the activity log and existing output before
+repeating the operation. The summary contains the code, app version, platform,
+operation, status and, when available, the item number and total. Copy it
+yourself and paste it into the optional fields on the
+[bug report form](https://github.com/KingsleyHK0323/Multimedia_Downloader/issues/new?template=bug_report.yml).
+Nothing is submitted automatically. Do not include logs, cookies, URLs,
+credentials, file paths or personal information in a public report.
+
 ## License
 
 Copyright (c) Kingsley. Project code is source-available under the

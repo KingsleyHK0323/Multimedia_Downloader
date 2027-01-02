@@ -12,6 +12,11 @@
 
 ### Unreleased
 
+- Add local support codes and offline guidance for desktop preview, download
+  and conversion outcomes. Distinguish confirmed failures from unconfirmed
+  operation states and provide an optional, user-copied summary for GitHub
+  bug reports. (OpenAI-Codex_repo_manager)
+
 ### [4.4.0] — 2027-01-02
 
 - Add a unified Video/Audio Download page with separate drafts and previews,

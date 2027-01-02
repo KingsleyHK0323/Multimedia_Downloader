@@ -6,6 +6,8 @@
   import { api, type EngineDiagnostics } from "../api";
   import { loadAiQueueSummary, subscribeAiQueueSummary, type AiQueueSummary } from "../lib/queueRecovery";
   import { diagnoseExecutionError, latestExecutionFailure } from "../lib/executionDiagnostics";
+  import { supportCatalog, type SupportOperation } from "../lib/supportCodes";
+  import SupportNotice from "../components/SupportNotice.svelte";
   import { redactLog } from "../lib/operation";
 
   const tr = $derived($t);
@@ -25,12 +27,21 @@
     catch { return null; }
   }
 
-  // OpenAI-Codex_Source_Code_3: keep a specific failure with its own batch summary.
+  function operationForLog(line: LogEntry): SupportOperation {
+    return line.eventKey === "log_item_error" ? "download" : (line.eventKey === "log_convert_error" || line.eventKey === "log_no_ffmpeg") ? "convert" : "operation";
+  }
   const latestFailure = $derived(latestExecutionFailure($logs));
-  const latestGuidance = $derived(latestFailure ? diagnoseExecutionError(latestFailure.diagnosticCode ?? latestFailure.text) : null);
-  // OpenAI-Codex_Source_Code_3: retranslate only safe diagnostic fields when the language changes.
+  const latestGuidance = $derived(latestFailure ? diagnoseExecutionError(latestFailure.eventKey === "log_no_ffmpeg" ? "no_ffmpeg" : latestFailure.diagnosticCode ?? latestFailure.text) : null);
+  // Rebuild diagnostic text in the current language without retaining raw errors.
   function displayLog(line: LogEntry): string {
     if (line.eventKey === "log_hint_youtube_verification" || line.eventKey === "log_hint_cookie_database") return tr(line.eventKey);
+    if (line.supportCode) {
+      const cause = tr(supportCatalog[line.supportCode].causeKey);
+      const text = (line.eventKey === "log_item_error" || line.eventKey === "log_convert_error" || line.eventKey === "log_no_ffmpeg") &&
+        line.itemIndex !== undefined && line.itemTotal !== undefined
+        ? tr(line.eventKey, { i: line.itemIndex, t: line.itemTotal, err: cause }) : cause;
+      return line.supportCode + " · " + text;
+    }
     if (!line.diagnosticCode) return line.text;
     const cause = tr(diagnoseExecutionError(line.diagnosticCode).causeKey);
     if (line.eventKey === "log_item_error" && line.itemIndex !== undefined && line.itemTotal !== undefined) {
@@ -125,12 +136,15 @@
     </section>
   {/if}
 
-  {#if latestFailure && latestGuidance}
-    <section class="grid gap-1 rounded-xl border border-red-200 bg-red-50 p-3 text-xs dark:border-red-900 dark:bg-red-950/30" aria-label={tr("diagnostics_latest_failure")}>
-      <h2 class="font-semibold">{tr("diagnostics_latest_failure")}</h2>
-      <p>{tr(latestGuidance.causeKey)}</p>
-      <p>{tr(latestGuidance.actionKey)}</p>
-      {#if !latestFailure.diagnosticCode}<p class="break-all font-mono">{redactLog(latestFailure.text)}</p>{/if}
+  {#if latestFailure?.supportCode || (latestFailure && latestGuidance)}
+    <section class="grid gap-1" aria-label={tr("diagnostics_latest_failure")}>
+      <h2 class="text-xs font-semibold">{tr("diagnostics_latest_failure")}</h2>
+      {#if latestFailure?.supportCode}
+        <SupportNotice code={latestFailure.supportCode} operation={operationForLog(latestFailure)}
+          itemIndex={latestFailure.itemIndex} itemTotal={latestFailure.itemTotal} compact />
+      {:else if latestGuidance}
+        <p>{tr(latestGuidance.causeKey)}</p><p>{tr(latestGuidance.actionKey)}</p>
+      {/if}
     </section>
   {/if}
 
@@ -184,7 +198,15 @@
       {#each filtered as line (line.seq)}
         <div class="flex gap-2 whitespace-pre-wrap">
           <span class="shrink-0 text-zinc-300 select-none dark:text-zinc-600">{line.ts}</span>
-          <span class="{levelColor[line.level] ?? levelColor.info} break-all">{displayLog(line)}</span>
+          <div class="min-w-0 flex-1">
+            <span class="{levelColor[line.level] ?? levelColor.info} break-all">{displayLog(line)}</span>
+            {#if line.supportCode}
+              <details class="mt-1 font-sans whitespace-normal">
+                <summary class="cursor-pointer">{tr("support_notice_title")}</summary>
+                <SupportNotice code={line.supportCode} operation={operationForLog(line)} itemIndex={line.itemIndex} itemTotal={line.itemTotal} compact />
+              </details>
+            {/if}
+          </div>
         </div>
       {/each}
     {/if}

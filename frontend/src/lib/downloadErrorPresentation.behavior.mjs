@@ -2,6 +2,7 @@
 import { stripTypeScriptTypes } from "node:module";
 // OpenAI-Codex_app_ui: exercise download error presentation with synthetic transport failures.
 import assert from "node:assert/strict";
+import { supportCodeFor, isSupportCode } from "./supportCodes.ts";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { isValidDownloadResult } from "./downloadResult.ts";
@@ -36,6 +37,7 @@ function harness({ startCall = async () => success, stopCall = async () => ({ st
   const token = {};
   const state = { items: [], busy: false, active: null, phase: "", current: true, notices: [] };
   const context = createContext({
+    supportCodeFor, isSupportCode,
     Error, String,
     urlList: ["synthetic-input"], $busy: false, $eventReady: true, formats: {},
      validSavePath: true, validCookieFile: true, $activeOperation: "download", $downloadItems: [], pickingSaveFolder, previewNeedsRefresh: false,
@@ -106,7 +108,7 @@ for (const operation of ["start", "stop"]) {
       assert.fail(operation + " " + name + " must show a safe error instead of throwing");
     }
     // OpenAI-Codex_web_ai: stop errors retain context if detail formatting fails.
-    equal(h.state.notices, [{ text: (operation === "stop" ? "btn_stop web_job_error: " : "") + expected, kind: "err" }], operation + " " + name + " notice");
+    equal(h.state.notices, [{ text: operation === "stop" ? "btn_stop web_job_error: " + expected : "support_unconfirmed", kind: "err" }], operation + " " + name + " notice");
     if (operation === "start") {
       equal(h.state.phase, "unknown", name + " start preserves unknown result");
       equal(h.context.downloadResultUnreliable, true, name + " start hides unconfirmed results");
@@ -124,7 +126,8 @@ for (const operation of ["start", "stop"]) {
     const h = harness(options);
     await h.context[operation === "start" ? "startDownload" : "stopDownload"]();
     equal(h.state.notices.length, 1, operation + " secret error shown once");
-    ok(h.state.notices[0].text.includes("[redacted]"), operation + " contains redaction");
+    if (operation === "stop") ok(h.state.notices[0].text.includes("[redacted]"), operation + " contains redaction");
+    else equal(h.state.notices[0].text, "support_unconfirmed", "unknown results contain no diagnostics");
     ok(!h.state.notices[0].text.includes("SYNTHETIC_SECRET"), operation + " hides synthetic secret");
   }
   {
@@ -195,10 +198,10 @@ for (const notice of ["result_lost", "not_started", "result_unknown", "response_
   await h.context.startDownload();
   const key = {
     result_lost: "operation_result_lost", not_started: "operation_not_started",
-    result_unknown: "operation_result_unknown", response_error: "operation_response_error",
+    result_unknown: "support_unconfirmed", response_error: "operation_response_error",
   }[notice];
-  equal(h.state.notices, [{ text: key + (notice === "response_error" ? " synthetic safe detail" : ""), kind: "err" }],
-    notice + " uses the localized outcome and retains only confirmed error detail");
+  equal(h.state.notices, [], notice + " is presented by the application without raw details");
+  equal(h.state.phase, "resolved", notice + " does not leave a running warning");
 }
 
 // OpenAI-Codex_Source_Code_3: recovery clears both global notices.
@@ -208,11 +211,12 @@ for (const notice of ["result_lost", "not_started", "result_unknown", "response_
   assert.ok(subscription, "global operation subscription exists");
   let notify;
   const context = createContext({
-    disposed: false, operationUncertain: false, operationOutcome: null,
+    disposed: false, operationUncertain: false, operationOutcome: null, $activeOperation: "download", noticeOperation: "operation",
     api: { onOperationUncertain: (callback) => { notify = callback; return () => {}; } },
   });
   runInContext(subscription, context);
   notify("uncertain");
+  equal(context.noticeOperation, "download", "uncertainty is associated with the active operation");
   equal(context.operationUncertain, true, "uncertain notice is visible");
   notify("result_lost");
   equal(context.operationOutcome, "result_lost", "resolved outcome is retained");
