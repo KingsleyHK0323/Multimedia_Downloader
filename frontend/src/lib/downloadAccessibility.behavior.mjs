@@ -18,6 +18,23 @@ try {
   const { toasts } = await server.ssrLoadModule("/src/lib/toast.ts");
   const store = await server.ssrLoadModule("/src/store.ts");
   const panel = () => render(DownloadTab, { props: { mode: "video", formats: null } }).body;
+  // OpenAI-Codex_Source_Code: the visible heading and hidden label name the same field.
+  let translate;
+  const unsubscribe = store.t.subscribe((value) => { translate = value; });
+  for (const language of ["en", "zh_tw", "zh_cn"]) {
+    store.lang.set(language);
+    for (const [mode, key] of [["video", "sec_urls"], ["audio", "desktop_audio_urls"]]) {
+      const html = render(DownloadTab, { props: { mode, formats: null } }).body;
+      const title = translate(key);
+      const headings = [...html.matchAll(/<h2\b[^>]*>[\s\S]*?<\/h2>/g)];
+      assert.equal(headings.filter(([heading]) => heading.includes(title)).length, 1);
+      const label = [...html.matchAll(/<label\b[^>]*>[\s\S]*?<\/label>/g)]
+        .find(([element]) => element.includes(`for="download-urls-${mode}"`));
+      assert.ok(label && label[0].includes('class="sr-only"') && label[0].includes(title));
+      assert.ok(html.includes(`id="download-urls-${mode}"`));
+    }
+  }
+  unsubscribe();
   const statusCount = (html) => (html.match(/role="status"/g) ?? []).length;
   function buttonAttributes(label) {
     const button = [...panel().matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)]

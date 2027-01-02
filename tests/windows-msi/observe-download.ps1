@@ -667,6 +667,43 @@ public static class OpenAICodexIssue160NativeWindow {
     } 'the installed application main window' 60
     $evidence.window = Describe-Control $window
 
+    # OpenAI-Codex_Source_Code_4: select the unified Download and Video tabs when present.
+    # The pinned legacy build has no panel-download and retains its original path.
+    $unifiedPanel = Find-ByProperty $window $idProperty 'panel-download'
+    if ($null -ne $unifiedPanel) {
+        function Select-InstalledTab($Tab, [string] $PanelId) {
+            if ($null -eq $Tab -or -not $Tab.Current.IsEnabled) {
+                throw 'The required installed application tab is unavailable.'
+            }
+            $selection = $null
+            if ($Tab.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref] $selection)) {
+                if (-not $selection.Current.IsSelected) { $selection.Select() }
+            } else {
+                $invoke = $null
+                if ($Tab.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $invoke)) {
+                    $invoke.Invoke()
+                } else {
+                    Show-Control $Tab
+                    $Tab.SetFocus()
+                    if (-not $Tab.Current.HasKeyboardFocus) { throw 'The required tab could not be focused.' }
+                    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                }
+            }
+            [void](Wait-For {
+                $current = Find-ByProperty $window $idProperty $PanelId
+                if ($null -ne $current -and -not $current.Current.IsOffscreen) { return $current }
+            } 'the selected installed application panel' 30)
+        }
+        $downloadTab = Wait-For {
+            Find-ByCaption $window ([System.Windows.Automation.ControlType]::TabItem) '\bDownload\s*$'
+        } 'the Download tab'
+        Select-InstalledTab $downloadTab 'panel-download'
+        $videoTab = Wait-For {
+            Find-ByProperty $window $idProperty 'download-mode-video'
+        } 'the Video download mode'
+        Select-InstalledTab $videoTab 'panel-video'
+    }
+
     Set-Stage 'find-video-download-controls'
     $url = Wait-For {
         $field = Find-ByProperty $window $idProperty 'download-urls-video'

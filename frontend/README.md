@@ -17,6 +17,14 @@ before it executes a proposed task queue.
 
 The interface and Python engine share the locale files in `../locales/`.
 
+The Download page has Video and Audio modes with separate draft and preview
+state. Desktop update checks can run at startup, periodically, or on request.
+Installation requires confirmation or an explicit automatic-install opt-in.
+The desktop transport reports update support and progress; the web and mock
+transports do not install desktop updates. Unsupported installations and
+unconfigured signature verification require a manual update.
+<!-- OpenAI-Codex_Source_Code_5 -->
+
 ## Commands
 
 Run these from `frontend/`:

@@ -1,4 +1,4 @@
-# Multimedia Downloader — V4.3.31
+# Multimedia Downloader — V4.4.0
 
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/KingsleyHK0323/Multimedia_Downloader?sort=semver)](https://github.com/KingsleyHK0323/Multimedia_Downloader/releases/latest)
@@ -124,6 +124,33 @@ options. Open the application manual and select **Environment diagnostics**
 to test the native folder picker or WebGL renderer. The picker test discards
 the selected path. WebGL results do not identify the native graphics library.
 Open **Run Log** for dependency status and guidance after a failure.
+<!-- OpenAI-Codex_Source_Code_5 -->
+
+### Desktop updates
+
+The desktop app checks for newer releases at startup and every 6 hours. Use
+**Check for updates** to check manually. A one-time installation requires
+confirmation. Automatic installation is off until you explicitly enable it and
+is attempted only after 5 minutes of inactivity with no active work. Finish
+active work before installing and save your work before confirming, since the
+installer may close the app.
+
+Automatic installation requires a supported installation type and a configured
+signature verification key. If verification or installation is unavailable, use
+the official release page for a manual update. For DEB or RPM installations,
+use the package manager. A completed installation may require restarting the app.
+The web app does not install desktop updates.
+Maintainers can consult the [signed update guide](docs/signed-updates.md).
+
+Tauri's free updater signing uses a project-generated key pair to verify
+updates. It does not replace operating-system publisher certification. Older
+installations must first be updated manually to a version that includes the
+public key. Later automatic installations also require verifiable updater
+data for that release. If verification is unavailable or fails, use the
+official release page. Existing published versions may lack updater support.
+
+The **Download** page switches between Video and Audio. Each mode retains its
+own draft and preview when switching modes.
 <!-- OpenAI-Codex_Source_Code_5 -->
 
 ## Using the AI Assistant

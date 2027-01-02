@@ -15,9 +15,14 @@
   import { beginDownloadBatch, activateDownloadBatch, setDownloadBatchPhase, isCurrentDownloadBatch,
     isIdleDownloadBatch, canDisplayDownloadBatch, downloadBatchUnknown, downloadBatchToken, downloadTerminalSummary } from "../store";
 
-  let { mode, formats }: { mode: "video" | "audio"; formats: Formats | null } = $props();
+  // OpenAI-Codex_Source_Code: expose only activity state to the combined download page.
+  let { mode, formats, previewBusy = $bindable(false), stopping = $bindable(false) }: {
+    mode: "video" | "audio"; formats: Formats | null; previewBusy?: boolean; stopping?: boolean;
+  } = $props();
 
   const tr = $derived($t);
+  // OpenAI-Codex_Source_Code: name the URL field for the selected download type.
+  const urlTitle = $derived(tr(mode === "video" ? "sec_urls" : "desktop_audio_urls"));
   // OpenAI-Codex: render the batch result even after returning to this tab.
   const terminalSummary = $derived(downloadTerminalSummary($downloadItems, mode));
   const liveProgress = $derived($activeOperation === "download" && $downloadMode === mode &&
@@ -33,9 +38,9 @@
   let bitrate = $state("192");
   let savePath = $state("");
   let pickingSaveFolder = $state(false);
+  let choosingUrlList = $state(false);
   let browser = $state("none");
   let cookieFile = $state("");
-  let stopping = $state(false);
   let startButton: HTMLButtonElement;
   let stopButton: HTMLButtonElement;
   let urlInput: HTMLTextAreaElement;
@@ -53,6 +58,7 @@
   let playlistPreviewLoading = $state(false);
   // OpenAI-Codex_Fork_Source_Code: prevent stale previews from stacking requests.
   let playlistPreviewInFlight = $state(false);
+  let previewDetailInFlight = $state(0);
   let playlistPreviewError = $state("");
   // OpenAI-Codex_Source_Code_3: distinguish a bounded wait from a preview failure.
   let playlistPreviewTimedOut = $state(false);
@@ -77,6 +83,10 @@
   let cancelPlaylistPreviewWait: (() => void) | null = null;
   let observedPlaylistPreviewInputKey = "";
   let observedDownloadBatch: object | null = null;
+
+  $effect(() => {
+    previewBusy = playlistPreviewInFlight || previewDetailInFlight > 0 || pickingSaveFolder || choosingUrlList;
+  });
 
   // OpenAI-Codex_Source_Code: use the real native folder chooser on desktop.
   async function chooseSaveFolder() {
@@ -262,12 +272,19 @@
   }
 
   // OpenAI-Codex_Source_Code: read the selected text file locally without uploading it.
+  function openUrlListPicker() {
+    if ($busy || choosingUrlList || !urlListFileInput) return;
+    choosingUrlList = true;
+    try { urlListFileInput.click(); }
+    catch { choosingUrlList = false; }
+  }
+
   async function importUrlList(event: Event) {
     const input = event.currentTarget;
-    if (!(input instanceof HTMLInputElement) || $busy) return;
+    if (!(input instanceof HTMLInputElement) || $busy) { choosingUrlList = false; return; }
     const file = input.files?.[0];
     urlImportError = "";
-    if (!file) return;
+    if (!file) { choosingUrlList = false; return; }
     try {
       if (file.size > 1_048_576) throw new Error(tr("download_import_too_large"));
       urls = appendImportedUrlList(urls, await file.text());
@@ -275,6 +292,7 @@
       urlImportError = safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
     } finally {
       input.value = "";
+      choosingUrlList = false;
     }
   }
 
@@ -317,6 +335,7 @@
     const key = playlistPreviewInputKey;
     const requestId = playlistPreviewRequestId;
     previewDetailLoadingIds = [...previewDetailLoadingIds, entry.entry_id];
+    previewDetailInFlight++;
     try {
       const detail = await api.previewPlaylist({
         url: entry.url, mode, video_fmt: videoFmt, audio_fmt: audioFmt,
@@ -343,6 +362,7 @@
     } catch (e) {
       playlistPreviewError = localizedVerification(e, tr) ?? safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e)));
     } finally {
+      previewDetailInFlight--;
       previewDetailLoadingIds = previewDetailLoadingIds.filter((id) => id !== entry.entry_id);
     }
   }
@@ -514,6 +534,9 @@
       toast(`${stopErrorLabel}: ` + safeAiErrorText(() => redactLog(String(e instanceof Error ? e.message : e))), "err"); }
   }
 
+  // OpenAI-Codex_Source_Code: reuse the existing stop guard from the other mode.
+  export function requestStop() { return stop(); }
+
   // OpenAI-Codex_web_ai: fail closed when formatting an item error.
   function downloadItemErrorText(error: string): string {
     return localizedVerification(error, tr) ?? safeAiErrorText(() => redactLog(error));
@@ -526,8 +549,8 @@
 </script>
 
 <div class="flex flex-col gap-4">
-  <Card title={tr("sec_urls")}>
-    <label class={labelCls} for={`download-urls-${mode}`}>{tr("sec_urls")}</label>
+  <Card title={urlTitle}>
+    <label class="sr-only" for={`download-urls-${mode}`}>{urlTitle}</label>
     <textarea
       bind:this={urlInput}
       id={`download-urls-${mode}`}
@@ -542,12 +565,12 @@
     <!-- OpenAI-Codex_Fork_Source_Code: explain playlist preview and input counts. -->
     <p class="mt-1 text-[11px] leading-snug text-zinc-500 dark:text-zinc-400">{tr("download_playlist_count_note")}</p>
     <div class="mt-3 flex flex-wrap items-center gap-2">
-      <input bind:this={urlListFileInput} class="sr-only" type="file" accept=".txt,text/plain" aria-label={tr("download_import_url_list")} onchange={importUrlList} disabled={$busy} />
+      <input bind:this={urlListFileInput} class="sr-only" type="file" accept=".txt,text/plain" aria-label={tr("download_import_url_list")} onchange={importUrlList} oncancel={() => (choosingUrlList = false)} disabled={$busy} />
       <button
         type="button"
         class="min-h-10 rounded-lg border border-zinc-300 px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-        onclick={() => urlListFileInput?.click()}
-        disabled={$busy}
+        onclick={openUrlListPicker}
+        disabled={$busy || choosingUrlList}
       >{tr("download_import_url_list")}</button>
       <span class="text-xs text-zinc-500 dark:text-zinc-400">{tr("download_import_privacy")}</span>
       <button
@@ -687,13 +710,13 @@
             {#if includeSubtitles && commonLanguages.length > 0}
               <fieldset class="ml-6 max-h-40 overflow-y-auto rounded border border-zinc-300 p-2 dark:border-zinc-700">
                 <legend class="text-xs text-zinc-600 dark:text-zinc-400">{tr("download_subtitle_languages")}</legend>
-                <p id="download-subtitle-choice-help" class="mb-2 text-xs text-zinc-600 dark:text-zinc-400">
+                <p id={`download-subtitle-choice-help-${mode}`} class="mb-2 text-xs text-zinc-600 dark:text-zinc-400">
                   {tr("download_subtitle_language_limit", { limit: SUBTITLE_LANGUAGE_SELECTION_LIMIT })}
                   {tr("download_subtitle_selected_count", { selected: subtitleLanguageChoices.length, limit: SUBTITLE_LANGUAGE_SELECTION_LIMIT })}
                 </p>
                 <div class="flex flex-wrap gap-x-4 gap-y-2">
                 {#each commonLanguages as language (language)}
-                  <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="size-4 accent-indigo-500 disabled:opacity-50" checked={subtitleLanguageChoices.includes(language)} onchange={(event) => toggleSubtitleLanguage(language, event.currentTarget.checked)} aria-describedby="download-subtitle-choice-help" disabled={$busy || (subtitleLanguageChoices.length >= SUBTITLE_LANGUAGE_SELECTION_LIMIT && !subtitleLanguageChoices.includes(language))} />{language}</label>
+                  <label class="flex items-center gap-2 text-xs"><input type="checkbox" class="size-4 accent-indigo-500 disabled:opacity-50" checked={subtitleLanguageChoices.includes(language)} onchange={(event) => toggleSubtitleLanguage(language, event.currentTarget.checked)} aria-describedby={`download-subtitle-choice-help-${mode}`} disabled={$busy || (subtitleLanguageChoices.length >= SUBTITLE_LANGUAGE_SELECTION_LIMIT && !subtitleLanguageChoices.includes(language))} />{language}</label>
                 {/each}
                 </div>
               </fieldset>

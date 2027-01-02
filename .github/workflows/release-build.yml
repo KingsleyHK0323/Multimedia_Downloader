@@ -20,6 +20,9 @@ on:
       verify_only:
         type: boolean
         default: false
+      updater_archive:
+        type: boolean
+        default: false
     outputs:
       artifact_id:
         value: ${{ jobs.build.outputs.artifact_id }}
@@ -27,6 +30,10 @@ on:
         value: ${{ jobs.build.outputs.artifact_digest }}
       job_id:
         value: ${{ jobs.build.outputs.job_id }}
+      updater_id:
+        value: ${{ jobs.build.outputs.updater_id }}
+      updater_digest:
+        value: ${{ jobs.build.outputs.updater_digest }}
 
 permissions: {}
 
@@ -44,12 +51,23 @@ jobs:
         env:
           PLATFORM: ${{ inputs.platform }}
           SOURCE_SHA: ${{ inputs.source_sha }}
+          UPDATER: ${{ inputs.updater_archive }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          SOURCE_TAG: ${{ inputs.source_tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+          EVENT_SHA: ${{ github.sha }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" == KingsleyHK0323/Multimedia_Downloader ]]
           case "$PLATFORM" in ubuntu-22.04|macos-15|windows-latest) ;; *) exit 1 ;; esac
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$UPDATER" == true ]]; then
+            [[ "$PLATFORM" == macos-15 && "$VERIFY_ONLY" == false ]]
+            [[ "$EVENT_NAME" == push && "$SOURCE_TAG" == v4.4.0 ]]
+            [[ "$EVENT_REF" == "refs/tags/$SOURCE_TAG" && "$SOURCE_SHA" == "$EVENT_SHA" ]]
+          fi
           printf 'platform=%s\nsource_sha=%s\n' "$PLATFORM" "$SOURCE_SHA" >> "$GITHUB_OUTPUT"
 
   build:
@@ -63,6 +81,8 @@ jobs:
       artifact_id: ${{ steps.stage.outputs.artifact-id }}
       artifact_digest: ${{ steps.stage.outputs.artifact-digest }}
       job_id: ${{ steps.job_identity.outputs.id }}
+      updater_id: ${{ steps.updater_stage.outputs.artifact-id }}
+      updater_digest: ${{ steps.updater_stage.outputs.artifact-digest }}
     steps:
       - name: Record the current job identity
         id: job_identity
@@ -311,5 +331,122 @@ jobs:
             src-tauri/target/release/bundle/**/*.dmg
             src-tauri/target/release/bundle/**/*.msi
             src-tauri/target/release/bundle/**/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      # OpenAI-Codex_GitHub_REPO_Manager: retain the exact built application separately.
+      - name: Prepare verified macOS updater archive
+        if: inputs.updater_archive && inputs.platform == 'macos-15' && !inputs.verify_only
+        env:
+          SOURCE_SHA: ${{ needs.validate.outputs.source_sha }}
+          SOURCE_TAG: ${{ inputs.source_tag }}
+          CHECK_RUN_ID: ${{ steps.job_identity.outputs.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I - <<'PY'
+          import hashlib, json, os, pathlib, plistlib, stat, subprocess, tarfile
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def digest(stream):
+              h = hashlib.sha256()
+              for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                  h.update(chunk)
+              return h.hexdigest()
+
+          version = os.environ['SOURCE_TAG'][1:]
+          source = os.environ['SOURCE_SHA']
+          require(subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == source, 'Source mismatch')
+          with open('package.json', encoding='utf-8') as f:
+              package = json.load(f)
+          with open('src-tauri/tauri.conf.json', encoding='utf-8') as f:
+              config = json.load(f)
+          require(package.get('version') == version and config.get('version') == version, 'Source version mismatch')
+          app = pathlib.Path('src-tauri/target/release/bundle/macos/Multimedia Downloader.app')
+          require(not app.is_symlink() and app.is_dir(), 'Application bundle missing')
+          root = app.resolve()
+          with (app / 'Contents/Info.plist').open('rb') as f:
+              info = plistlib.load(f)
+          executable = info.get('CFBundleExecutable')
+          require(isinstance(executable, str) and executable and pathlib.PurePath(executable).name == executable, 'Invalid executable')
+          require(info.get('CFBundleShortVersionString') == version and info.get('CFBundleIdentifier') == config.get('identifier'), 'Bundle identity mismatch')
+          binary = app / 'Contents/MacOS' / executable
+          require(not binary.is_symlink() and binary.is_file() and os.access(binary, os.X_OK), 'Executable missing')
+          require(subprocess.check_output(['lipo', '-archs', str(binary)], text=True).split() == ['arm64'], 'Expected arm64 executable')
+
+          def inventory():
+              result = {}
+              def visit(p, name):
+                  mode = p.lstat().st_mode
+                  permissions = stat.S_IMODE(mode)
+                  require(not permissions & 0o7000, 'Special permissions forbidden')
+                  if stat.S_ISLNK(mode):
+                      target = os.readlink(p)
+                      require(not os.path.isabs(target) and p.resolve(strict=True).is_relative_to(root), 'Unsafe link')
+                      result[name] = ['link', target]
+                  elif stat.S_ISDIR(mode):
+                      result[name] = ['dir', permissions]
+                      for child in sorted(p.iterdir()):
+                          visit(child, name + '/' + child.name)
+                  elif stat.S_ISREG(mode):
+                      with p.open('rb') as f:
+                          result[name] = ['file', permissions, digest(f)]
+                  else:
+                      raise SystemExit('Unsupported bundle entry')
+              visit(app, app.name)
+              return result
+
+          expected = inventory()
+          out = pathlib.Path(os.environ['RUNNER_TEMP']) / 'updater-stage'
+          out.mkdir(exist_ok=False)
+          archive = out / ('Multimedia.Downloader_' + version + '_aarch64.app.tar.gz')
+          subprocess.run(['tar', '-czf', str(archive), '-C', str(app.parent), app.name],
+                         env=dict(os.environ, COPYFILE_DISABLE='1'), check=True)
+          actual = {}
+          regular_entries = set()
+          with tarfile.open(archive, 'r:gz') as tar:
+              for entry in tar:
+                  name = entry.name.rstrip('/')
+                  parts = pathlib.PurePosixPath(name).parts
+                  require(parts and parts[0] == app.name and '..' not in parts and name in expected and name not in actual,
+                          'Unexpected archive entry')
+                  if entry.issym():
+                      actual[name] = ['link', entry.linkname]
+                  elif entry.isdir():
+                      actual[name] = ['dir', entry.mode]
+                  elif entry.isfile():
+                      with tar.extractfile(entry) as f:
+                          actual[name] = ['file', entry.mode, digest(f)]
+                      regular_entries.add(name)
+                  elif entry.islnk():
+                      target = entry.linkname
+                      require(target in regular_entries and expected[name][0] == 'file' and
+                              os.path.samefile(app.parent / name, app.parent / target), 'Unsafe hard link')
+                      actual[name] = ['file', entry.mode, actual[target][2]]
+                  else:
+                      raise SystemExit('Unsupported archive entry')
+          require(actual == expected and inventory() == expected, 'Archive differs from built application')
+          with archive.open('rb') as f:
+              checksum = digest(f)
+          receipt = {'schema': 1, 'sourceSha': source, 'version': version, 'platform': 'macos-15',
+                     'runId': os.environ['GITHUB_RUN_ID'], 'attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+                     'checkRunId': os.environ['CHECK_RUN_ID'], 'name': archive.name, 'size': archive.stat().st_size,
+                     'sha256': checksum, 'appTreeSha256': hashlib.sha256(
+                         json.dumps(expected, sort_keys=True, separators=(',', ':')).encode()).hexdigest()}
+          encoded = json.dumps(receipt, sort_keys=True, separators=(',', ':'))
+          (out / 'receipt.json').write_text(encoded + chr(10), encoding='utf-8')
+          print('updater-archive-receipt ' + encoded)
+          PY
+
+      - name: Upload verified macOS updater archive
+        if: inputs.updater_archive && inputs.platform == 'macos-15' && !inputs.verify_only
+        id: updater_stage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: updater-macos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/updater-stage/
           if-no-files-found: error
           retention-days: 7

@@ -1,4 +1,6 @@
+import json
 import unittest
+from pathlib import Path
 from string import Formatter
 
 import _path  # noqa: F401
@@ -41,6 +43,77 @@ ENGINE_LOG_KEYS = [
 
 
 class LoaderTests(unittest.TestCase):
+    # OpenAI-Codex_Source_Code_5: Desktop labels must not reuse icon-bearing TUI labels.
+    def test_desktop_convert_and_audio_labels(self):
+        labels = {
+            "en": ("Convert", "Audio URLs (one per line · batch supported)"),
+            "zh_tw": ("轉換", "音訊連結（每行一個 · 支援批量）"),
+            "zh_cn": ("转换", "音频链接（每行一个 · 支持批量）"),
+        }
+        strings = i18n._load_all()
+        for lang, (convert, audio) in labels.items():
+            with self.subTest(lang=lang):
+                self.assertEqual(strings[lang]["desktop_tab_convert"], convert)
+                self.assertEqual(strings[lang]["desktop_audio_urls"], audio)
+
+    # OpenAI-Codex_Source_Code_5: JSON parsers otherwise silently keep the last duplicate.
+    def test_locale_files_have_unique_keys(self):
+        def unique_pairs(pairs):
+            result = {}
+            for key, value in pairs:
+                self.assertNotIn(key, result, f"Duplicate locale key {key}")
+                result[key] = value
+            return result
+
+        for lang in ("en", "zh_tw", "zh_cn"):
+            with self.subTest(lang=lang):
+                path = Path(i18n._locales_dir()) / f"{lang}.json"
+                json.loads(
+                    path.read_text(encoding="utf-8"), object_pairs_hook=unique_pairs
+                )
+
+    # OpenAI-Codex_Source_Code_5: Keep update guidance and download modes translated.
+    def test_desktop_update_and_download_mode_strings(self):
+        update_keys = (
+            "title check checking current available version offline auto auto_disable "
+            "auto_confirm enable cancel install install_confirm confirm dismiss release "
+            "manual unconfigured package_manager unsupported blocked downloading progress "
+            "progress_unknown installing restart failed verification_failed busy unavailable storage"
+        ).split()
+        expected = {"desktop_update_" + key: set() for key in update_keys}
+        expected.update(
+            {
+                "desktop_update_available": {"version"},
+                "desktop_update_version": {"version"},
+                "desktop_update_install_confirm": {"version"},
+                "desktop_update_progress": {"received", "total"},
+                "desktop_update_progress_unknown": {"received"},
+                "desktop_tab_download": set(),
+                "desktop_tab_convert": set(),
+                "desktop_audio_urls": set(),
+                "tab_download": set(),
+                "nav_download": set(),
+                "download_mode_label": set(),
+                "download_mode_video": set(),
+                "download_mode_audio": set(),
+                "tab_video": set(),
+                "tab_music": set(),
+                "nav_video": set(),
+                "nav_music": set(),
+            }
+        )
+        for lang, strings in i18n._load_all().items():
+            for key, fields in expected.items():
+                with self.subTest(lang=lang, key=key):
+                    self.assertIn(key, strings)
+                    self.assertTrue(strings[key].strip())
+                    actual = {
+                        field
+                        for _, field, _, _ in Formatter().parse(strings[key])
+                        if field is not None
+                    }
+                    self.assertEqual(actual, fields)
+
     def test_three_locales_available(self):
         av = Translator.available()
         self.assertEqual(set(av), {"en", "zh_tw", "zh_cn"})

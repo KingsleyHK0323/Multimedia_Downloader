@@ -12,13 +12,14 @@
   import type { TabId } from "./lib/tabs";
   import Toasts from "./components/Toasts.svelte";
   import UpdateBanner from "./components/UpdateBanner.svelte";
-  import DownloadTab from "./tabs/DownloadTab.svelte";
+  import UnifiedDownload from "./components/UnifiedDownload.svelte";
   import ConvertTab from "./tabs/ConvertTab.svelte";
   import LogTab from "./tabs/LogTab.svelte";
   import AiPanel from "./ai/AiPanel.svelte";
   import ManualPanel from "./components/ManualPanel.svelte";
 
-  let active = $state<TabId>("video");
+  let active = $state<TabId>("download");
+  let downloadPreviewBusy = $state(false);
   let showAi = $state(false);
   let showManual = $state(false);
 
@@ -35,6 +36,7 @@
   let eventState = $state<ConnectionState>("connecting");
   let eventGap = $state(false);
   let operationUncertain = $state(false);
+  let showUncertainNotice = $state(false);
   let operationOutcome = $state<"result_lost" | "not_started" | "result_unknown" | "response_error" | null>(null);
   // Display names (English / 繁體中文 / 简体中文) are static, bundled at build
   // time from the locale JSON's `_meta.name` — no need to round-trip through
@@ -74,9 +76,12 @@
       if (disposed) return;
       if (notice === "recovered") {
         operationUncertain = false;
+        showUncertainNotice = false;
         operationOutcome = null;
-      } else if (notice === "uncertain") operationUncertain = true;
-      else { operationUncertain = false; operationOutcome = notice; }
+      } else if (notice === "uncertain") {
+        operationUncertain = true;
+        showUncertainNotice = true;
+      } else { operationUncertain = false; showUncertainNotice = false; operationOutcome = notice; }
     });
 
     // Single global subscription: engine emits i18n KEYS; we translate here
@@ -138,7 +143,8 @@
   <Header {langNames} onToggleAi={toggleAi} onToggleManual={toggleManual} />
 
   {#if IS_TAURI}
-    <UpdateBanner />
+    <!-- OpenAI-Codex_Source_Code: do not permit updates during work or an unconfirmed operation. -->
+    <UpdateBanner blocked={$busy || $activeOperation !== null || operationUncertain || !$eventReady || downloadPreviewBusy || showAi || showManual} />
   {/if}
 
   {#if IS_MOCK}
@@ -166,10 +172,10 @@
       <button type="button" class="underline" onclick={() => (eventGap = false)}>{tr("dismiss")}</button>
     </div>
   {/if}
-  {#if operationUncertain}
+  {#if operationUncertain && showUncertainNotice}
     <div role="alert" class="mx-auto mt-3 flex w-full max-w-3xl items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
       <span>{tr("operation_state_unknown")}</span>
-      <button type="button" class="underline" onclick={() => (operationUncertain = false)}>{tr("dismiss")}</button>
+      <button type="button" class="underline" onclick={() => (showUncertainNotice = false)}>{tr("dismiss")}</button>
     </div>
   {/if}
   {#if operationOutcome}
@@ -191,9 +197,10 @@
        90% of viewport width, caps at 100rem (1600px) so very long lines
        don't form on ultrawide displays. -->
   <main class="mx-auto w-full max-w-[clamp(64rem,90vw,100rem)] flex-1 px-4 pt-4 {IS_TAURI ? 'pb-8' : 'pb-24 lg:pb-8'}">
-    <div id="panel-video" role="tabpanel" aria-label={tr("tab_video")} hidden={active !== "video"}><DownloadTab mode="video" {formats} /></div>
-    <div id="panel-music" role="tabpanel" aria-label={tr("tab_music")} hidden={active !== "music"}><DownloadTab mode="audio" {formats} /></div>
-    <div id="panel-convert" role="tabpanel" aria-label={tr("tab_convert")} hidden={active !== "convert"}><ConvertTab {formats} active={active === "convert"} /></div>
+    <div id="panel-download" role="tabpanel" aria-label={tr("desktop_tab_download")} hidden={active !== "download"}>
+      <UnifiedDownload {formats} bind:previewBusy={downloadPreviewBusy} />
+    </div>
+    <div id="panel-convert" role="tabpanel" aria-label={tr("desktop_tab_convert")} hidden={active !== "convert"}><ConvertTab {formats} active={active === "convert"} /></div>
     <div id="panel-log" role="tabpanel" aria-label={tr("tab_log")} hidden={active !== "log"}><LogTab /></div>
   </main>
 

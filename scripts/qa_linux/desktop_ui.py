@@ -286,10 +286,41 @@ class Desktop:
     def tab(self, name):
         self.action = "tab"
         click(self.control({"page tab", "tab"}, name))
-        ready_button = {"Video Download": "Start Download", "Convert": "Start Convert"}[
-            name
-        ]
-        self.button(ready_button)
+
+        def selected():
+            tab = next(iter(find_all(self.window(), {"page tab", "tab"}, name)), None)
+            return tab is not None and tab.getState().contains(pyatspi.STATE_SELECTED)
+
+        wait_for(selected, "selected application tab", 10)
+        ready_button = {
+            "Download": "Start Download",
+            "Convert": "Start Convert",
+            "Run Log": None,
+        }[name]
+        if ready_button is not None:
+            self.button(ready_button)
+        else:
+            wait_for(
+                lambda: next(
+                    iter(find_all(self.window(), {"page tab", "tab"}, name)), None
+                ),
+                "visible log tab",
+            )
+
+    def download_mode(self, name):
+        self.action = "download-mode"
+        tab = self.control({"page tab", "tab"}, name)
+        click(tab)
+
+        def selected():
+            current = next(
+                iter(find_all(self.window(), {"page tab", "tab"}, name)), None
+            )
+            return current is not None and current.getState().contains(
+                pyatspi.STATE_SELECTED
+            )
+
+        wait_for(selected, "selected download mode", 10)
 
     def theme_toggle(self):
         window = self.window()
@@ -676,9 +707,13 @@ def check_menus(ui):
     for theme in ("Light", "Dark"):
         ui.action = "theme-" + theme
         ui.theme(theme)
-        ui.tab("Video Download")
+        ui.tab("Download")
+        ui.download_mode("Audio")
+        ui.download_mode("Video")
         ui.popup("English", f"{theme}-language", combo_index=0)
         ui.popup("mp4", f"{theme}-download-format", combo_index=1)
+        ui.tab("Convert")
+        ui.tab("Run Log")
         ui.tab("Convert")
         ui.popup("mp3", f"{theme}-convert-format", combo_index=1)
         ui.popup("mp3", f"{theme}-select-audio", choose=True, combo_index=1)

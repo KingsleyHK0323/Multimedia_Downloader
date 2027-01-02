@@ -142,8 +142,8 @@ export async function inspectMergedPatch({ github, context, workflowSha, anchorP
   // OpenAI-Codex_GitHub_REPO_Manager: check exact release-critical blob pins for new tags.
   // Historical tags may proceed only to read-only verification of their published provenance.
   const trustedFiles = new Map([
-    ['.github/workflows/release.yml', '1a95de02695b0282b52096ae0e17b7a273252f47'],
-    ['.github/workflows/release-build.yml', '67e687192d4b5a7052ad1166ed15d298e156650a'],
+    ['.github/workflows/release.yml', 'f5f91beb6d7e73b44fef6431d3b6793769f84212'],
+    ['.github/workflows/release-build.yml', 'b05e98ccef78ecc42130523a6cee5ee6fd0701b4'],
     ['.github/scripts/verify-release-build-source.mjs', 'e24a49e11344c1bb6929e2cfce96ae2e1e1d3266'],
     ['.github/scripts/upload-release-assets.mjs', 'c387b8c408890c4a536d7f3c58f6098d96413137'],
     ['.github/scripts/verify-tag-protection.mjs', '12d61171e87bec08779e52648a77a7d7d5ac62ea'],

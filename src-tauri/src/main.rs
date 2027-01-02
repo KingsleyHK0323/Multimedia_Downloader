@@ -25,6 +25,9 @@ use tauri::path::BaseDirectory;
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
+// OpenAI-Codex_Source_Code_2: keep update installation behind the engine lock.
+mod desktop_update;
+
 const RESERVATION_TTL: Duration = Duration::from_secs(120);
 const COMPLETED_TTL: Duration = Duration::from_secs(300);
 const COMPLETED_LIMIT: usize = 128;
@@ -238,6 +241,8 @@ impl EngineLifecycle {
 struct EngineState {
     lifecycle: EngineLifecycle,
     child: Option<Child>,
+    update_active: bool,
+    one_shots: usize,
 }
 
 /// Tracks the reserved or active sidecar operation for targeted cancellation.
@@ -300,6 +305,7 @@ fn spawn_sidecar(app: &tauri::AppHandle, req: &Value) -> Result<Child, String> {
 
 /// One-shot request/response (no event stream): formats, locales, strings.
 fn one_shot(app: &tauri::AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
+    let _lease = desktop_update::WorkLease::one_shot(app)?;
     let req = json!({ "id": cmd, "cmd": cmd, "args": args });
     let mut child = spawn_sidecar(app, &req)?;
     let stdout = child.stdout.take().ok_or("no stdout")?;
@@ -391,6 +397,9 @@ fn streaming(app: &tauri::AppHandle, engine: &Engine, cmd: &str, args: Value, op
 {
     {
         let mut state = engine.state.lock().map_err(|_| "engine state is unavailable")?;
+        if state.update_active {
+            return Err("busy".into());
+        }
         state.lifecycle.claim(operation_id, cmd)?;
     }
     // Spawn without sending work so a stop during process startup can be stored.
@@ -668,6 +677,9 @@ async fn prepare_operation(app: tauri::AppHandle, args: Value) -> Result<Value, 
         let command = args.get("command").and_then(Value::as_str).ok_or("command is required")?;
         let engine = app.state::<Engine>();
         let mut state = engine.state.lock().map_err(|_| "engine state is unavailable")?;
+        if state.update_active {
+            return Err("busy".into());
+        }
         let id = state.lifecycle.prepare(command)?;
         Ok(json!({"operation_id": id, "command": command, "expires_in": 120,
                   "instance_id": state.lifecycle.instance_id.as_str()}))
@@ -952,6 +964,7 @@ mod operation_response_tests {
 #[tauri::command]
 async fn select_convert_files(app: tauri::AppHandle) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _lease = desktop_update::WorkLease::one_shot(&app)?;
         app.dialog().file().blocking_pick_files().unwrap_or_default().into_iter()
             .map(|entry| entry.into_path().map_err(|e| e.to_string())
                 .and_then(|path| path.into_os_string().into_string()
@@ -964,6 +977,7 @@ async fn select_convert_files(app: tauri::AppHandle) -> Result<Vec<String>, Stri
 #[tauri::command]
 async fn select_convert_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _lease = desktop_update::WorkLease::one_shot(&app)?;
         app.dialog().file().blocking_pick_folder()
             .map(|entry| entry.into_path().map_err(|e| e.to_string())
                 .and_then(|path| path.into_os_string().into_string()
@@ -987,6 +1001,7 @@ async fn scan_convert_folder(app: tauri::AppHandle, folder: String) -> Result<Va
 #[tauri::command]
 async fn select_output_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _lease = desktop_update::WorkLease::one_shot(&app)?;
         app.dialog().file().blocking_pick_folder()
             .map(|entry| entry.into_path().map_err(|e| e.to_string())
                 .and_then(|path| path.into_os_string().into_string()
@@ -996,10 +1011,13 @@ async fn select_output_folder(app: tauri::AppHandle) -> Result<Option<String>, S
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .manage(Engine::default())
+        .manage(Engine::default());
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .invoke_handler(tauri::generate_handler![
             get_formats,
             get_diagnostics,
@@ -1018,7 +1036,9 @@ fn main() {
             prepare_operation,
             release_operation,
             operation_status,
-            stop_engine
+            stop_engine,
+            desktop_update::desktop_update_support,
+            desktop_update::install_desktop_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

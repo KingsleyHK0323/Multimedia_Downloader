@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Clapperboard, Music, RefreshCw, ScrollText } from "lucide-svelte";
+  import { Download, RefreshCw, ScrollText } from "lucide-svelte";
   import { t } from "../store";
   import { IS_TAURI } from "../api";
   import type { TabId } from "../lib/tabs";
@@ -9,10 +9,10 @@
   const tr = $derived($t);
 
   // Long label (desktop top bar) + short label (mobile bottom nav) per tab.
-  const tabs: { id: TabId; icon: typeof Music; long: string; short: string }[] = $derived([
-    { id: "video", icon: Clapperboard, long: tr("tab_video"), short: tr("nav_video") },
-    { id: "music", icon: Music, long: tr("tab_music"), short: tr("nav_music") },
-    { id: "convert", icon: RefreshCw, long: tr("tab_convert"), short: tr("nav_convert") },
+  // OpenAI-Codex_Source_Code: use one download entry on desktop and mobile.
+  const tabs: { id: TabId; icon: typeof Download; long: string; short: string }[] = $derived([
+    { id: "download", icon: Download, long: tr("desktop_tab_download"), short: tr("nav_download") },
+    { id: "convert", icon: RefreshCw, long: tr("desktop_tab_convert"), short: tr("nav_convert") },
     { id: "log", icon: ScrollText, long: tr("tab_log"), short: tr("nav_log") },
   ]);
 
@@ -73,7 +73,7 @@
     aria-label={tr("sections_label")}
   >
     <!-- OpenAI-Codex_ai_ui_check: name the mobile tab list for assistive technology. -->
-    <div class="grid grid-cols-4" role="tablist" aria-label={tr("sections_label")}>
+    <div class="grid grid-cols-3" role="tablist" aria-label={tr("sections_label")}>
       {#each tabs as tab, index}
         <button
           role="tab"
