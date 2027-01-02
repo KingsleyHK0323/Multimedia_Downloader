@@ -12,6 +12,8 @@
 
 ### Unreleased
 
+### [4.4.0] — 2027-01-02
+
 - Add a unified Video/Audio Download page with separate drafts and previews,
   and desktop update checks with verified installation, explicit consent and
   manual fallback for unsupported or unconfigured installations. Document
