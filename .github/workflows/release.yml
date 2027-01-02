@@ -327,6 +327,8 @@ jobs:
       source_sha: ${{ needs.metadata.outputs.source_sha }}
       source_tag: ${{ needs.metadata.outputs.tag }}
       verify_only: ${{ needs.metadata.outputs.verify_only == 'true' }}
+      # OpenAI-Codex_GitHub_REPO_Manager: opt in only on the authorized tag push.
+      updater_archive: ${{ github.event_name == 'push' && github.ref == 'refs/tags/v4.4.0' && needs.metadata.outputs.tag == 'v4.4.0' && needs.metadata.outputs.verify_only != 'true' && (inputs.only || github.event.inputs.only || 'all') == 'all' }}
 
   build-windows:
     if: >-
@@ -457,6 +459,53 @@ jobs:
           encoded="$(base64 -w 0 "$RUNNER_TEMP/release-staged-manifest.json")"
           [[ ${#encoded} -le 100000 ]]
           printf 'manifest=%s\n' "$encoded" >> "$GITHUB_OUTPUT"
+      # OpenAI-Codex_GitHub_REPO_Manager: publish only non-sensitive verified receipt metadata.
+      - name: Record verified installer receipt
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v4.4.0' && needs.metadata.outputs.verify_only != 'true' && (inputs.only || github.event.inputs.only || 'all') == 'all'
+        env:
+          TAG: ${{ needs.metadata.outputs.tag }}
+          SOURCE_SHA: ${{ needs.metadata.outputs.source_sha }}
+          UPDATER_ID: ${{ needs.build-macos.outputs.updater_id }}
+          UPDATER_DIGEST: ${{ needs.build-macos.outputs.updater_digest }}
+          MAC_CHECK_RUN_ID: ${{ needs.build-macos.outputs.job_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I - <<'PY'
+          import json, os, pathlib, re
+          tag, sha = os.environ['TAG'], os.environ['SOURCE_SHA']
+          if tag != 'v4.4.0' or not re.fullmatch(r'[0-9a-f]{40}', sha):
+              raise SystemExit('Invalid receipt identity')
+          version = tag[1:]
+          expected = {'Multimedia.Downloader-' + version + '-1.x86_64.rpm',
+                      'Multimedia.Downloader_' + version + '_amd64.AppImage',
+                      'Multimedia.Downloader_' + version + '_amd64.deb',
+                      'Multimedia.Downloader_' + version + '_aarch64.dmg',
+                      'Multimedia.Downloader_' + version + '_x64-setup.exe',
+                      'Multimedia.Downloader_' + version + '_x64_en-US.msi'}
+          items = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'release-staged-manifest.json').read_text())
+          if not isinstance(items, list) or len(items) != len(expected):
+              raise SystemExit('Invalid installer receipt')
+          clean = []
+          for item in items:
+              name, size, checksum = item['name'], item['size'], item['digest']
+              if name not in expected or type(size) is not int or size <= 0 or not re.fullmatch(r'sha256:[0-9a-f]{64}', checksum):
+                  raise SystemExit('Invalid installer entry')
+              expected.remove(name)
+              clean.append({'name': name, 'size': size, 'digest': checksum})
+          updater_digest = os.environ['UPDATER_DIGEST']
+          if re.fullmatch(r'[0-9a-f]{64}', updater_digest):
+              updater_digest = 'sha256:' + updater_digest
+          if expected or not re.fullmatch(r'[1-9][0-9]*', os.environ['UPDATER_ID']) or not re.fullmatch(r'sha256:[0-9a-f]{64}', updater_digest) or not re.fullmatch(r'[1-9][0-9]*', os.environ['MAC_CHECK_RUN_ID']):
+              raise SystemExit('Missing updater artifact identity')
+          print('release-installer-receipt ' + json.dumps({
+              'sourceSha': sha, 'version': version, 'runId': os.environ['GITHUB_RUN_ID'],
+              'attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'installers': clean,
+              'updaterArtifactId': os.environ['UPDATER_ID'], 'updaterArtifactDigest': updater_digest,
+              'macCheckRunId': os.environ['MAC_CHECK_RUN_ID'],
+          }, sort_keys=True, separators=(',', ':')))
+          PY
+
       - name: Generate release notes from trusted automation
         id: release_notes
         if: needs.metadata.outputs.tag != 'v4.3.22' && (inputs.only || github.event.inputs.only || 'all') == 'all'

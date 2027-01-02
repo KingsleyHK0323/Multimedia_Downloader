@@ -155,3 +155,19 @@ separately authorized acceptance.
 - [Locked CLI signing option](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.1/crates/tauri-cli/src/signer/sign.rs)
 - [Tauri signing format](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.1/crates/tauri-cli/src/helpers/updater_signature.rs)
 - [Minisign format](https://jedisct1.github.io/minisign/)
+
+## Same-build macOS update archive
+
+The authorized v4.4.0 tag push retains a separate short-lived
+updater-macos-<run>-<attempt> artifact. It contains the arm64 application
+archive and receipt, not an additional installer in release-stage. PR
+verification, other tags, manual dispatch, and partial builds do not opt in.
+The receipt records the source, run, attempt, check-run ID, archive digest, and app
+tree digest. Match the check-run ID to the Actions job's `check_run_url`; it is
+not the Actions job REST ID. Safe archive hard links are checked against the
+original bundle's inode, permissions, and verified file content. The publisher logs the six verified installer digests and the
+updater artifact identity. Retrieve only the artifact from that exact macOS
+job and attempt, and verify its GitHub artifact digest and receipt before
+signing. Check the tag and release identity again before any authorized
+upload. Signing remains offline with the maintainer. No workflow receives
+the updater private key.
